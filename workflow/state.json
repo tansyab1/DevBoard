@@ -1,7 +1,7 @@
 {
   "workflow": "master-ai-app-workflow",
   "version": "2.1",
-  "current_stage": "design",
+  "current_stage": "architecture",
   "status": "not_started",
   "cycle": 1,
   "stages": {
@@ -43,18 +43,28 @@
       ]
     },
     "design": {
-      "status": "in_progress",
-      "approved": false,
-      "approved_by": null,
-      "approved_at": null,
-      "approval_type": null,
-      "gate_report": null,
-      "attempts": 0,
-      "artifacts": [],
-      "evidence": []
+      "status": "completed",
+      "approved": true,
+      "approved_by": "auto:gate-reviewer",
+      "approved_at": "2026-12-23T14:18:22+00:00",
+      "approval_type": "auto",
+      "gate_report": "docs/reports/gates/design.md",
+      "attempts": 2,
+      "artifacts": [
+        "docs/design/ux-spec.md",
+        "docs/design/design-system.md",
+        "docs/design/accessibility.md",
+        "design/tokens.json"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-23T14:18:22+00:00",
+          "text": "check design 4/4 ok; check_tokens.py 278 tokens 0 errors; contrast.py 71 pairs 0 failures; headless Chrome mock-up focus and width measurements reproduced by gate-reviewer; gate PASS on attempt 3 with 2 minor findings carried to specification (InboxItem size/skeletons, absolute-date form); docs/reports/gates/design.md"
+        }
+      ]
     },
     "architecture": {
-      "status": "pending",
+      "status": "in_progress",
       "approved": false,
       "approved_by": null,
       "approved_at": null,
@@ -153,6 +163,35 @@
       "event": "completed",
       "stage": "product",
       "evidence": "check product: brief.md ok, prd.md ok; gate-reviewer iteration 2 Result: PASS (7 prior findings fixed, 1 minor accepted: avatar host in allow-list/CSP for spec stage); report docs/reports/gates/product.md"
+    },
+    {
+      "time": "2026-12-23T13:41:06+00:00",
+      "event": "failed",
+      "stage": "design",
+      "reason": "Gate FAIL: tokens.json aliases unresolved/not DTCG; FR-4 hide has no UI; FR-5 fields dropped at 1024/320; BottomTabBar missing, shell contradiction; +9 minor",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-23T14:01:31+00:00",
+      "event": "failed",
+      "stage": "design",
+      "reason": "Gate FAIL: S2 sticky stack exceeds scroll-padding, hides keyboard focus (WCAG 2.4.11/NFR-4); S2 column widths cannot hold content at 768-1439; +6 minor",
+      "attempts": 2
+    },
+    {
+      "time": "2026-12-23T14:18:22+00:00",
+      "event": "approved",
+      "stage": "design",
+      "by": "auto:gate-reviewer",
+      "kind": "auto",
+      "report": "docs/reports/gates/design.md",
+      "note": ""
+    },
+    {
+      "time": "2026-12-23T14:18:22+00:00",
+      "event": "completed",
+      "stage": "design",
+      "evidence": "check design 4/4 ok; check_tokens.py 278 tokens 0 errors; contrast.py 71 pairs 0 failures; headless Chrome mock-up focus and width measurements reproduced by gate-reviewer; gate PASS on attempt 3 with 2 minor findings carried to specification (InboxItem size/skeletons, absolute-date form); docs/reports/gates/design.md"
     }
   ]
 }

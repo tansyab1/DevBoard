@@ -1,7 +1,7 @@
 {
   "workflow": "master-ai-app-workflow",
   "version": "2.1",
-  "current_stage": "architecture",
+  "current_stage": "specification",
   "status": "not_started",
   "cycle": 1,
   "stages": {
@@ -64,18 +64,27 @@
       ]
     },
     "architecture": {
-      "status": "in_progress",
-      "approved": false,
-      "approved_by": null,
-      "approved_at": null,
-      "approval_type": null,
-      "gate_report": null,
-      "attempts": 0,
-      "artifacts": [],
-      "evidence": []
+      "status": "completed",
+      "approved": true,
+      "approved_by": "auto:gate-reviewer",
+      "approved_at": "2026-12-23T22:08:36+00:00",
+      "approval_type": "auto",
+      "gate_report": "docs/reports/gates/architecture.md",
+      "attempts": 2,
+      "artifacts": [
+        "docs/architecture/architecture.md",
+        "docs/architecture/threat-model.md",
+        "docs/architecture/adr/"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-23T22:08:36+00:00",
+          "text": "check product 2/2, design 4/4, architecture 3/3 ok; gate-reviewer PASS on attempt 3 final artifacts (0 major, 5 minor); reviewer reran on PostgreSQL 18: full-size delete-all 4.7-8.6 s, two-worker takeover without overlap; reviewer reran selected sync simulations: over 15 min net in 194 of 13,920 runs with 2-5 apps in outages, and in a 30-min partial outage (18.88 min), carried to specification with 3 other minors; live GitHub calls not run; PRD wording, clarifications D-F, G3 meaning, RR-1 to RR-7 unconfirmed by user; docs/reports/gates/architecture.md"
+        }
+      ]
     },
     "specification": {
-      "status": "pending",
+      "status": "in_progress",
       "approved": false,
       "approved_by": null,
       "approved_at": null,
@@ -192,6 +201,35 @@
       "event": "completed",
       "stage": "design",
       "evidence": "check design 4/4 ok; check_tokens.py 278 tokens 0 errors; contrast.py 71 pairs 0 failures; headless Chrome mock-up focus and width measurements reproduced by gate-reviewer; gate PASS on attempt 3 with 2 minor findings carried to specification (InboxItem size/skeletons, absolute-date form); docs/reports/gates/design.md"
+    },
+    {
+      "time": "2026-12-23T14:40:25+00:00",
+      "event": "failed",
+      "stage": "architecture",
+      "reason": "Gate FAIL: FR-18 stargazer backfill needs Contents write, conflicts with read-only App (needs human PRD decision); proxy access log retains purged/private repo names; +13 minor",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-23T15:17:56+00:00",
+      "event": "failed",
+      "stage": "architecture",
+      "reason": "Gate FAIL: default 12-min interval lets apps exceed 15-min freshness after import/refresh-all (NFR-3/FR-23); pg-boss job.output retains repo names after purge (FR-4/NFR-8); +9 minor",
+      "attempts": 2
+    },
+    {
+      "time": "2026-12-23T22:08:36+00:00",
+      "event": "approved",
+      "stage": "architecture",
+      "by": "auto:gate-reviewer",
+      "kind": "auto",
+      "report": "docs/reports/gates/architecture.md",
+      "note": ""
+    },
+    {
+      "time": "2026-12-23T22:08:36+00:00",
+      "event": "completed",
+      "stage": "architecture",
+      "evidence": "check product 2/2, design 4/4, architecture 3/3 ok; gate-reviewer PASS on attempt 3 final artifacts (0 major, 5 minor); reviewer reran on PostgreSQL 18: full-size delete-all 4.7-8.6 s, two-worker takeover without overlap; reviewer reran selected sync simulations: over 15 min net in 194 of 13,920 runs with 2-5 apps in outages, and in a 30-min partial outage (18.88 min), carried to specification with 3 other minors; live GitHub calls not run; PRD wording, clarifications D-F, G3 meaning, RR-1 to RR-7 unconfirmed by user; docs/reports/gates/architecture.md"
     }
   ]
 }

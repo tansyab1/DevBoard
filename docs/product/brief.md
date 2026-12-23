@@ -52,7 +52,7 @@ Nothing joins these sources across repos, so the maker can't answer basic questi
 - **Supporting:**
   - **Time to first import:** connecting GitHub to seeing every selected public repo as an app takes under 2 minutes (for up to 100 repos).
   - **Overview load time:** under 2 s at p75 with 50+ apps, served from cached data.
-  - **Data freshness:** at least 99% of scheduled checks find every app synced within 15 minutes, excluding GitHub outages. An on-demand refresh of one app finishes in under 30 s.
+  - **Data freshness:** at least 99% of scheduled checks find every app synced within 15 minutes, excluding GitHub outages, pauses forced by GitHub and time when the background worker is stopped. An on-demand refresh of one app finishes in under 30 s.
   - **Response time to contributors:** median time to the maker's first reply on community issues and PRs is shown in DevBoard and trends down. Target: under 48 h (*Assumption*).
 - **Guardrails:**
   - **Sync reliability:** sync job failure rate below 2% per week.
@@ -72,6 +72,7 @@ Nothing joins these sources across repos, so the maker can't answer basic questi
 - **Out:**
   - Writing to GitHub: no commenting, merging or issue editing. DevBoard links out instead.
   - GitLab and Bitbucket.
+  - Repositories owned by a GitHub organisation. Only the maker's personal account is supported.
   - Hosted multi-tenant SaaS, teams, roles and billing.
   - Email or Slack notifications.
   - Editing roadmaps or journeys inside DevBoard.
@@ -86,6 +87,6 @@ Nothing joins these sources across repos, so the maker can't answer basic questi
 | GitHub API rate limits block a full portfolio sync | High | Conditional requests (ETag), GraphQL batching, incremental sync, webhooks, and a budget cap of 50% of the hourly limit. Covered by NFRs and the architecture stage. |
 | GitHub tokens leak (client, logs, DB dump) | High | Server-side only, encrypted at rest, least-privilege read-only permissions, ASVS L2 controls (PRD NFR-5/NFR-6). Threat model in the architecture stage. |
 | *Assumption:* there is one owner per instance (self-hosted) for the MVP | Med | Single-owner authorisation model. Multi-user is deferred and recorded in the PRD release plan. |
-| *Assumption (corrected):* GitHub exposes star history (stargazers with `starred_at`, via media type `application/vnd.github.star+json`), but backfilling large repos costs API budget | Low | Backfill stars, capped at 5,000 stargazers per repo and within the 50% rate-limit budget (PRD FR-18). Above the cap, history is labelled "partial". Forks, issues and contributors trends start at the first sync. |
+| *Assumption (corrected):* GitHub exposes star history as daily counts (`/stargazers/history`, Metadata read). GitHub announced that the stargazer list with timestamps will be limited to admins and collaborators from July 2026 (effective date not confirmed). | Low | Backfill the daily counts within the 50% rate-limit budget (PRD FR-18). Until it completes, history is labelled "partial". Forks, issues and contributors trends start at the first sync. |
 | Solo maintainer capacity: scope creep stalls the MVP | High | Tight MVP of 5 journeys with explicit non-goals. Everything else goes to the Later release. |
 | *Assumption:* the target of under 48 h to first response is meaningful for a solo maker | Low | Show the trend first. Revisit the target after 4 weeks of dogfooding. |

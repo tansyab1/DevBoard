@@ -128,7 +128,7 @@ Every page has a unique `<title>` (`{Page} · DevBoard`, for example "owner/repo
 
   Nothing flashes more than 3 times per second, and no motion is needed to understand state (2.3.3 is honoured where feasible).
 - **Captions/transcripts:** N/A. DevBoard has no video or audio content. Repo Markdown media is not embedded in the MVP (images and media render as links, A-UX8).
-- **Charts (non-text content):** every `Chart` has a text summary (`aria-label`, for example "Stars over time: 1,204 total, up 86 in the last 30 days, partial history before 3 Dec 2026") and a Chart/Table toggle exposing the same data as a native table (FR-18, NFR-4).
+- **Charts (non-text content):** every `Chart` has a text summary (`aria-label`, for example "Stars over time: 1,204 total, up 86 in the last 30 days, partial history, starts 3 Dec 2026") and a Chart/Table toggle exposing the same data as a native table (FR-18, NFR-4).
 - **Images:** avatars next to a visible login use `alt=""`; standalone avatars have a descriptive accessible name; the decorative sign-in preview and dot-grid texture are `aria-hidden`.
 
 ## 6. Forms & errors

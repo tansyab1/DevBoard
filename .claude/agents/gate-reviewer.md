@@ -43,7 +43,7 @@ Use PASS only when there are zero blocker or major findings.
 ## Rules
 - Write only the gate report. Never edit artifacts, code or `workflow/`.
 - Do not run `approve`, `auto-approve`, `complete`, `fail`, `route` or `init`.
-- No `{{…}}` placeholders in the report.
+- No unfilled template placeholders in the report. When you mention placeholder syntax (for example in a grep you ran), put it inside backticks: the orchestrator ignores code, but rejects a report with a bare double-brace placeholder.
 
 ## Return
 `Result: PASS|FAIL`, the report path, and the numbered findings list.

@@ -18,6 +18,18 @@ import yaml
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = re.compile(r"\{\{[^{}\n]+\}\}")
+CODE_FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.MULTILINE | re.DOTALL)
+CODE_SPAN = re.compile(r"`[^`\n]+`")
+
+
+def find_placeholders(text: str, markdown: bool = True) -> list[str]:
+    """Unfilled template placeholders. In Markdown, code (fenced blocks, `inline`) is ignored,
+    so JSX such as style={{...}} or a quoted placeholder is not reported."""
+    if markdown:
+        text = CODE_SPAN.sub("", CODE_FENCE.sub("", text))
+    return PLACEHOLDER.findall(text)
+
+
 DEFAULT_MAX_RETRIES = 3
 MIN_EVIDENCE_CHARS = 10
 
@@ -153,7 +165,7 @@ class Workflow:
         text = path.read_text(encoding="utf-8")
         if not text.strip():
             return "empty file"
-        found = PLACEHOLDER.findall(text)
+        found = find_placeholders(text, markdown=path.suffix == ".md")
         if found:
             return f"unfilled placeholder(s): {', '.join(sorted(set(found))[:3])}"
         if path.suffix == ".json":
@@ -240,7 +252,7 @@ class Workflow:
             raise WorkflowError(f"Gate report not found: {report}")
         text = path.read_text(encoding="utf-8")
         verdict = re.search(rf"Stage:\s*{re.escape(stage)}\b.*Result:\s*PASS\b", text)
-        if not verdict or PLACEHOLDER.search(text):
+        if not verdict or find_placeholders(text):
             raise WorkflowError(f"Gate report must contain 'Stage: {stage} ... Result: PASS' and no placeholders.")
 
     def complete(self, stage: str, evidence: str = "") -> str:

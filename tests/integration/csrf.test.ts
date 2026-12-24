@@ -5,6 +5,7 @@ import { sessionCookie } from "@/features/auth/domain/session";
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
+import { signInWithLock } from "@/platform/db/instance-lock";
 import { ownerProfile } from "@/platform/db/schema";
 import { noContent } from "@/platform/http/respond";
 import { expectContractResponse } from "@/tests/helpers/contract";
@@ -37,7 +38,7 @@ beforeEach(async () => {
   const { app: db } = await postgres.createDatabase();
   getWebDatabase.mockReturnValue(db);
   await db.insert(ownerProfile).values({ githubUserId: OWNER_ID, login: "some-owner" });
-  const token = await db.transaction((tx) => createSession(tx));
+  const token = await signInWithLock(db, (tx) => createSession(tx));
   cookie = sessionCookie(token, APP_URL).split(";")[0] ?? "";
 });
 

@@ -15,6 +15,11 @@
     "reason": "Database address with the password"
   },
   {
+    "path": "lib/github-addresses.ts",
+    "task": "T-029",
+    "reason": "Hosts of avatars and of links to GitHub"
+  },
+  {
     "path": "proxy.ts",
     "task": "T-011",
     "reason": "Host check and headers"

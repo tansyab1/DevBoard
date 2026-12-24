@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  allowedAvatar,
   attemptCookie,
   checkAnswer,
   endedAttemptCookie,
@@ -121,29 +120,6 @@ describe("the owner", () => {
     expect(checkOwner(account, 7)).toBe(account);
     expect(checkOwner(account, 8)).toBeUndefined();
     expect(checkOwner({ ...account, githubUserId: "7" as unknown as number }, 7)).toBeUndefined();
-  });
-});
-
-describe("avatars", () => {
-  it("only from the host of ADR-0006", () => {
-    expect(allowedAvatar(AVATAR)).toBe(AVATAR);
-  });
-
-  it.each([
-    "",
-    "/u/7",
-    "http://avatars.githubusercontent.com/u/7",
-    "https://avatars.githubusercontent.com.evil.test/u/7",
-    "https://evilavatars.githubusercontent.com/u/7",
-    "https://evil.avatars.githubusercontent.com/u/7",
-    "https://avatars.githubusercontent.com:8443/u/7",
-    "https://evil@avatars.githubusercontent.com/u/7",
-    "https://:evil@avatars.githubusercontent.com/u/7",
-    "blob:https://avatars.githubusercontent.com/u/7",
-    "javascript:alert(1)",
-    `${AVATAR}${"&".repeat(500)}`,
-  ])("not %j", (address) => {
-    expect(allowedAvatar(address)).toBeNull();
   });
 });
 

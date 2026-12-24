@@ -14,18 +14,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { sharpAvatar } from "@/lib/github-addresses";
 import { reloadWhenRestored } from "@/lib/leave-owner-pages";
 import type { OwnerAccount } from "../domain/session";
 import { useSignOut } from "./sign-out";
 
 const AVATAR_SIZE = 32;
-
-/** The picture in twice its size on the screen (ux-spec.md §6). */
-function sharpAvatar(address: string): string {
-  const url = new URL(address);
-  url.searchParams.set("s", String(2 * AVATAR_SIZE));
-  return url.href;
-}
 
 export type OwnerMenuProps = Pick<OwnerAccount, "login" | "displayName" | "avatarUrl">;
 
@@ -47,7 +41,7 @@ export function OwnerMenu({ login, displayName, avatarUrl }: OwnerMenuProps) {
           {/* Text and not `aria-label`: axe compares that with the initials, although they are hidden. */}
           <span className="sr-only">{t("accountMenu", { login })}</span>
           <Avatar size={AVATAR_SIZE}>
-            <AvatarImage src={avatarUrl && sharpAvatar(avatarUrl)} />
+            <AvatarImage src={sharpAvatar(avatarUrl, AVATAR_SIZE)} />
             <AvatarFallback name={displayName ?? login} />
           </Avatar>
         </Button>

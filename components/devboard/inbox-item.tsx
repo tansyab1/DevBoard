@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ageText } from "@/lib/datetime/age";
 import { useServerNow } from "@/lib/datetime/server-clock-provider";
+import { githubPage, sharpAvatar } from "@/lib/github-addresses";
 import { cn } from "@/lib/utils";
 import type { components } from "@/platform/http/api-types.gen";
 import { DateTimeText } from "./date-time-text";
@@ -43,19 +44,13 @@ const ICON_BUTTON = "size-(--density-control-lg) md:size-(--density-control-sm)"
 /** `button` of the middle mouse button, which opens a link in the background. */
 const MIDDLE_BUTTON = 1;
 
-/** The picture for screens with twice the pixels. */
-function avatarSource(address: string | null | undefined): string | null {
-  if (!address || !URL.canParse(address)) return null;
-  const url = new URL(address);
-  url.searchParams.set("s", String(2 * AVATAR_SIZE));
-  return url.href;
-}
-
 /**
  * One issue or pull request that waits for the owner, as a row of a `ul`.
  *
  * Below 768 px the waiting time and the buttons are the first line, and the title has the full width of
  * the second. The meta line wraps and the row grows; only the title is cut.
+ *
+ * With an address that is not on GitHub, the title is plain text and there is no button to open it.
  */
 export function InboxItem({
   item,
@@ -69,8 +64,9 @@ export function InboxItem({
   const t = useTranslations("inbox");
   const KindIcon = KIND_ICONS[item.kind];
   const name = `${item.app.name} #${item.number}`;
-  const openLink = {
-    href: item.url,
+  const address = githubPage(item.url);
+  const openLink = address !== null && {
+    href: address,
     target: "_blank",
     rel: "noopener noreferrer",
     onClick: () => onOpen?.(item.id),
@@ -103,13 +99,15 @@ export function InboxItem({
         isLate={item.isOverThreshold && !item.isDismissed}
       />
       <div className="order-3 -mt-2 -me-2 ms-auto flex md:col-start-4 md:row-start-1 md:m-0 md:gap-1">
-        <IconAction tip={t("openOnGithub")}>
-          <Button asChild variant="ghost" size="icon-lg" className={ICON_BUTTON}>
-            <a {...openLink} aria-label={t("openNamed", { item: name })}>
-              <ExternalLinkIcon aria-hidden="true" />
-            </a>
-          </Button>
-        </IconAction>
+        {openLink && (
+          <IconAction tip={t("openOnGithub")}>
+            <Button asChild variant="ghost" size="icon-lg" className={ICON_BUTTON}>
+              <a {...openLink} aria-label={t("openNamed", { item: name })}>
+                <ExternalLinkIcon aria-hidden="true" />
+              </a>
+            </Button>
+          </IconAction>
+        )}
         {item.isDismissed
           ? onRestore && (
               <IconAction tip={t("restore")}>
@@ -142,25 +140,34 @@ export function InboxItem({
   );
 }
 
-function Title({ item, link }: { item: InboxItemData; link: ComponentProps<"a"> }) {
+function Title({ item, link }: { item: InboxItemData; link: ComponentProps<"a"> | false }) {
   const t = useTranslations("common");
+  const className = cn(
+    "flex min-w-0 rounded-sm py-0.5 text-sm font-medium",
+    item.isDismissed && "text-muted-foreground",
+  );
+  const title = (
+    // Its own direction decides on which side a long title is cut.
+    <span dir="auto" className="truncate">
+      {item.title}
+    </span>
+  );
 
   return (
     <div className="order-4 flex min-w-0 basis-full items-center gap-2 md:col-start-2 md:row-start-1">
-      <a
-        {...link}
-        data-slot="inbox-item-title"
-        className={cn(
-          "flex min-w-0 rounded-sm py-0.5 text-sm font-medium underline-offset-4 hover:underline",
-          item.isDismissed && "text-muted-foreground",
-        )}
-      >
-        {/* Its own direction decides on which side a long title is cut. */}
-        <span dir="auto" className="truncate">
-          {item.title}
-        </span>{" "}
-        <span className="sr-only">{t("opensGithub")}</span>
-      </a>
+      {link ? (
+        <a
+          {...link}
+          data-slot="inbox-item-title"
+          className={cn(className, "underline-offset-4 hover:underline")}
+        >
+          {title} <span className="sr-only">{t("opensGithub")}</span>
+        </a>
+      ) : (
+        <span data-slot="inbox-item-title" className={className}>
+          {title}
+        </span>
+      )}
       <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
     </div>
   );
@@ -186,7 +193,7 @@ function Meta({ item }: { item: InboxItemData }) {
       <span className="flex min-w-0 items-center gap-1.5">
         <Avatar size={AVATAR_SIZE}>
           <AvatarFallback name={item.author ? login : ""} />
-          <AvatarImage src={avatarSource(item.author?.avatarUrl)} />
+          <AvatarImage src={sharpAvatar(item.author?.avatarUrl, AVATAR_SIZE)} />
         </Avatar>
         <bdi className="min-w-0 wrap-anywhere">{login}</bdi>
       </span>

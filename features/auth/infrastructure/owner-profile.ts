@@ -1,7 +1,7 @@
 import "server-only";
+import { allowedAvatar } from "@/lib/github-addresses";
 import type { Database } from "@/platform/db";
 import { ownerProfile } from "@/platform/db/schema";
-import { allowedAvatar } from "../domain/attempt";
 import type { OwnerAccount } from "../domain/session";
 
 export type OwnerProfile = Pick<OwnerAccount, "login" | "displayName" | "avatarUrl">;

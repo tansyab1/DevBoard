@@ -80,8 +80,9 @@ describe("the sealed file", () => {
   test("leaves nothing behind when the disk is full, so the next run works", () => {
     const path = newPath();
     const before = readdirSync(folder);
-    vi.mocked(writeFileSync).mockImplementationOnce((file, text, options) => {
-      writeFileSync(file, (text as string).slice(0, 20), options);
+    vi.mocked(writeFileSync).mockImplementationOnce((file, text) => {
+      // Without `flush`: only the product has to wait for the disk.
+      writeFileSync(file, (text as string).slice(0, 20), { flag: "wx" });
       throw Object.assign(new Error("full"), { code: "ENOSPC" });
     });
 

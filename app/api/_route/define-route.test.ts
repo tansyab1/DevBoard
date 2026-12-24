@@ -61,7 +61,7 @@ beforeEach(() => {
   lines = [];
   const capture = createLogger((line) => {
     lines.push(JSON.parse(line) as Record<string, unknown>);
-  });
+  }, "debug");
   vi.spyOn(logger, "child").mockImplementation((fields) => capture.child(fields));
   for (const guard of [checkRateLimit, checkCsrf, checkOwner]) {
     vi.mocked(guard).mockReset().mockResolvedValue(undefined);
@@ -575,6 +575,71 @@ describe("request log", () => {
     await failingWith(new ProblemError("rolled_back", { cause }))(get(EXCLUDED), withParams());
 
     expect(lines).toMatchObject([{ level: "error", status: 503, err: { sqlState: "40P01" } }]);
+  });
+
+  describe("of a route for probes", () => {
+    const probe = (handler: () => Response) =>
+      defineRoute({
+        route: "/readyz",
+        access: "public",
+        successLogLevel: "debug",
+        failureResponse: () => Response.json({ status: "unavailable" }, { status: 503 }),
+        handler,
+      });
+    const ok = () => Response.json({ status: "ok" });
+
+    it("has a success at level debug, with the usual fields", async () => {
+      await probe(ok)(get("/readyz"), withParams());
+
+      expect(lines).toMatchObject([
+        { level: "debug", msg: "request", method: "GET", route: "/readyz", status: 200 },
+      ]);
+    });
+
+    it.each([
+      ["info", 302],
+      ["info", 404],
+      ["error", 503],
+    ])("keeps level %s for an answer with status %i", async (level, status) => {
+      await probe(() => new Response(null, { status }))(get("/readyz"), withParams());
+      expect(lines).toMatchObject([{ level, status }]);
+    });
+
+    it("keeps the level and the answer of a refusal", async () => {
+      vi.mocked(checkRateLimit).mockRejectedValue(
+        new ProblemError("rate_limited", { retryAfterSeconds: 1 }),
+      );
+      const answer = await probe(ok)(get("/readyz"), withParams());
+
+      expect(answer.headers.get("Content-Type")).toBe("application/problem+json");
+      expect(lines).toMatchObject([{ level: "info", status: 429 }]);
+    });
+
+    it("answers a failure with its own response, and writes one line with the error", async () => {
+      const answer = await probe(() => {
+        throw new TypeError("marker");
+      })(get("/readyz"), withParams());
+
+      expect(answer.status).toBe(503);
+      expect(answer.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(await answer.json()).toEqual({ status: "unavailable" });
+      expect(lines).toMatchObject([{ level: "error", status: 503, err: { class: "TypeError" } }]);
+      expect(JSON.stringify(lines)).not.toContain("marker");
+    });
+
+    it("logs a failure as error, also if its own response looks like a success", async () => {
+      const route = defineRoute({
+        route: "/readyz",
+        access: "public",
+        successLogLevel: "debug",
+        failureResponse: ok,
+        handler: () => {
+          throw new TypeError("marker");
+        },
+      });
+      await route(get("/readyz"), withParams());
+      expect(lines).toMatchObject([{ level: "error", err: { class: "TypeError" } }]);
+    });
   });
 });
 

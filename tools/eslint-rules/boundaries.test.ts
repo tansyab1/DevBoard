@@ -31,6 +31,7 @@ const TARGETS = [
   "platform/http/api-types.gen.ts",
   "platform/http/client.ts",
   "platform/http/outbound.ts",
+  "platform/seal/index.ts",
   "tests/factories/app.ts",
   "tools/fake-github/server.ts",
   "worker/register.ts",
@@ -100,6 +101,9 @@ const ALLOWED: Case[] = [
   ],
   ["the restore calls a use case", "db/after-restore.ts", "features/usage/application/totals"],
   ["a tool uses platform", "tools/github-app/seal-key.ts", "platform/config/index"],
+  ["the worker opens the App key", "worker/open-key.ts", "platform/seal/index"],
+  ["a setup command seals the App key", "tools/github-app/register.ts", "platform/seal/index"],
+  ["sealing uses platform", "platform/seal/app-key.ts", "platform/config/index"],
   ["a test beside its source may import helpers", "lib/a.test.ts", "tests/factories/app"],
   [
     "a test may import every layer",
@@ -174,6 +178,22 @@ const REFUSED: Case[] = [
   ["lib may not import platform", "lib/x19.ts", "platform/db/index"],
   ["runtime code may not import a test file", "platform/x20.ts", "tests/factories/app"],
   ["runtime code may not import a tool", "app/x21.ts", "tools/fake-github/server"],
+  // Architecture §8: `web` never holds APP_ENCRYPTION_KEY. These are all ways from `web` to the seal.
+  ["app/ may not open the seal", "app/x22.ts", "platform/seal/index"],
+  ["a root entry may not open the seal", "instrumentation-client.ts", "platform/seal/index"],
+  ["a use case may not open the seal", "features/inbox/application/x23.ts", "platform/seal/index"],
+  [
+    "an adapter may not open the seal",
+    "features/inbox/infrastructure/x24.ts",
+    "platform/seal/index",
+  ],
+  [
+    "a port may not open the seal",
+    "features/inbox/application/ports/x25.ts",
+    "platform/seal/index",
+  ],
+  ["other platform code may not open the seal", "platform/http/x26.ts", "platform/seal/index"],
+  ["the GitHub gateway may not open the seal", "platform/github/x27.ts", "platform/seal/index"],
 ];
 
 /** Every way to name a module. */

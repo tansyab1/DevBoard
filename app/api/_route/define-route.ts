@@ -67,6 +67,16 @@ export type RouteDefinition<P extends Schema, Q extends Schema, B extends Schema
   readonly body?: B;
   /** Returns `success()` or `noContent()`, and throws a `ProblemError` to refuse. */
   readonly handler: (input: RouteInput<P, Q, B>) => Response | Promise<Response>;
+  /**
+   * For routes that a probe calls every few seconds: a 2xx answer is logged at this level, not `info`.
+   * Refusals and failures keep their level.
+   */
+  readonly successLogLevel?: "debug";
+  /**
+   * The answer to an unexpected error, if the contract declares another one than a problem. The error is
+   * logged as usual. A `ProblemError` still becomes a problem.
+   */
+  readonly failureResponse?: () => Response;
 };
 
 interface RouteContext {
@@ -108,7 +118,7 @@ export function defineRoute<
       requestId,
       log,
     });
-    log[response.status >= 500 ? "error" : "info"](
+    log[levelOf(response, failure, definition.successLogLevel)](
       "request",
       {
         method: request.method,
@@ -127,6 +137,15 @@ interface Outcome {
   readonly response: Response;
   /** What was thrown, if the server is to blame. A tuple, because `undefined` can be thrown too. */
   readonly failure: [] | [error: unknown];
+}
+
+function levelOf(
+  { ok, status }: Response,
+  failure: Outcome["failure"],
+  successLogLevel: "debug" | "info" = "info",
+): "debug" | "info" | "error" {
+  if (failure.length > 0 || status >= 500) return "error";
+  return ok ? successLogLevel : "info";
 }
 
 /** The types already refuse these mistakes. The check also holds for a cast, and runs at load. */
@@ -171,6 +190,9 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
     const response = await definition.handler({ ...checked, headers, requestId, log });
     return { response: withoutCaching(response), failure: [] };
   } catch (error) {
+    if (definition.failureResponse && !(error instanceof ProblemError)) {
+      return { response: withoutCaching(definition.failureResponse()), failure: [error] };
+    }
     const problem =
       error instanceof ProblemError ? error : new ProblemError("internal_error", { cause: error });
     return {

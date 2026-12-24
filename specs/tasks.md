@@ -31,7 +31,7 @@ Sizes: **S** is up to half a day, **M** up to one day. They are estimates for on
 
 | ID | Task | Req | Depends on | Files / area | Size | Parallel | Status |
 |---|---|---|---|---|---|---|---|
-| T-001 | Scaffold: Next.js, TypeScript strict, Vitest projects, every pinned package, every script of the constitution | NR-021 | — | `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vitest.config.ts`, `next.config.ts`, `app/layout.tsx`, `.nvmrc`, `.prettierrc`, `pnpm-workspace.yaml`, `eslint.config.mjs`, `playwright.config.ts`, `app/(owner)/page.tsx`, `app/theme.css`, `worker/main.ts`, `tests/unit/`, `tests/helpers/axe.ts` | M | M0.1 | todo |
+| T-001 | Scaffold: Next.js, TypeScript strict, Vitest projects, every pinned package, every script of the constitution | NR-021 | — | `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vitest.config.ts`, `next.config.ts`, `app/layout.tsx`, `.nvmrc`, `.prettierrc`, `pnpm-workspace.yaml`, `eslint.config.mjs`, `playwright.config.ts`, `app/(owner)/page.tsx`, `app/theme.css`, `worker/main.ts`, `tests/unit/`, `tests/helpers/axe.ts` | M | M0.1 | done |
 | T-002 | Lint rules: module boundaries, no raw visual values, no literal UI text, no raw SQL, limited `process.env` and `fetch` | NR-018, NR-021, NR-024, NR-025 | T-001 | `eslint.config.mjs`, `tools/eslint-rules/` | M | [P] M0.2 | todo |
 | T-003 | CI pipeline part 1 from the template: quality and security jobs | NR-021 | T-002 | `.github/workflows/{ci,weekly-audit}.yml`, `tools/requirements-ci.txt`, `.github/dependabot.yml`, `tests/unit/ci-workflow.test.ts` | M | [P] M0.3 | todo |
 | T-004 | Token build: tests, dark and light roles, base styles | NR-025, R-041 | T-001 | `app/theme.css`, `app/globals.css`, `tools/tokens/` | S | [P] M0.2 | todo |

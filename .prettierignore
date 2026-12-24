@@ -1,0 +1,15 @@
+# Generated
+pnpm-lock.yaml
+*.gen.ts
+
+# Documents, frozen design files and the build workflow, which are not formatted by Prettier
+*.md
+.claude/
+design/
+docs/
+openspec/
+scripts/
+specs/
+standards/
+templates/
+workflow/

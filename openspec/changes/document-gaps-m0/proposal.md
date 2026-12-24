@@ -10,6 +10,8 @@
 Checked against `build/devboard` at `5cc8864`. Line numbers refer to that commit.
 
 > **[Added 2026-12-24, second addition]** §9 is new. It adds three decisions: rows B (7 details as they are built), rows E (6 technical rules for later tasks) and DG-5 (wide tables on a phone). It also solves C-1. Group A and DG-1 to DG-4 are unchanged, so an answer to them stays valid.
+>
+> **[Added 2026-12-24, third addition]** §10 is new. It adds one decision: rows F (26 technical corrections found by trying things out). All other rows are unchanged, so an answer to them stays valid.
 
 ## Summary for the user
 While M0 was built, the approved documents were silent, unclear or contradictory in 19 places (`docs/reports/implementation-report.md` §7). The tasks T-025 (database tables) and T-145 (menus and toasts) found some more. **You need to make five decisions: one for the whole of group A, and four small choices.**
@@ -260,6 +262,7 @@ After the decision, for the accepted items only:
 | User | **Rows B:** B-1 to B-7, describe what is built [Added 2026-12-24, second addition] | Accept all | Pending | Pending |
 | User | **Rows E:** E-1 to E-6, technical rules for later tasks, with C-1 [Added 2026-12-24, second addition] | Accept all | Pending | Pending |
 | User | **DG-5:** wide tables scroll inside their own box [Added 2026-12-24, second addition] | Accept | Pending | Pending |
+| User | **Rows F:** F-1 to F-26, technical corrections found by trying it out [Added 2026-12-24, third addition] | Accept all | Pending | Pending |
 | None | **C-1 to C-4:** nothing to decide now. C-1 comes back with a solution | None | None | None |
 | Orchestrator | **No approval recorded.** No approval command was run | None | None | None |
 
@@ -488,3 +491,213 @@ After the decision, for the accepted items only:
 - No test, build or browser was run for this addition, because only this document changed.
 
 **Sources:** hand-backs of T-026, T-028 and T-036. GitHub: https://docs.github.com/public/fpt/schema.docs.graphql. WCAG 2.2, 1.4.10: https://www.w3.org/WAI/WCAG22/Understanding/reflow.html. Both read on 2026-12-24.
+
+## 10. Third addition
+[Added 2026-12-24, third addition]
+
+Checked against `build/devboard` at `5188e65`. Rows A, B and E and DG-1 to DG-5 are unchanged.
+
+| Decision | Question | We recommend |
+|---|---|---|
+| **Rows F** | May the documents take over 26 technical corrections that were found by trying things out? | Accept in one go. You can take out single rows |
+
+None of them is a matter of taste. You can notice F-14 to F-16 when you install DevBoard, and F-25 when a file cannot be shown.
+
+### Rows F: technical corrections found by trying it out
+**"Start"** says whether the task may begin before you decide:
+- **Yes:** the approved text is silent or less precise, and the row only adds to it.
+- **Wait:** the approved text says something else.
+- **Built:** the code is already like this.
+
+#### Background jobs
+Source: `docs/spikes/pg-boss.md`. pg-boss is the library that runs DevBoard's background jobs.
+
+| # | Approved text | What was found | Proposed text | Task | Start |
+|---|---|---|---|---|---|
+| **F-1** | ADR-0004: `defineJob()` "catches every error" | pg-boss also stores errors of its own database statements, past `defineJob()` | "pg-boss gets its database access through an adapter in `platform/jobs` that passes on only the code of an error" | T-037 | Yes |
+| **F-2** | ADR-0004: "pg-boss's own timeout entry holds only its fixed message and file paths of the code" | True, but T-037 asks for no message at all | "`defineJob()` ends the work with a deadline of its own, shorter than the expiry of the queue, and the code `timeout`. For the two sync queues it is 270 seconds. pg-boss's entry appears only if a handler ignores the signal" | T-037 | Yes |
+| **F-3** | ADR-0004: "Finished jobs are deleted after 1 day". Architecture §6: "1 day after they finish, or 1 day waiting" | pg-boss cleans up once a day, so a job can stay for almost 2 days, and rows of its own queue for 7 | "… after 1 day, by a clean-up of pg-boss that runs every hour while the worker runs, so after about 25 hours at most. This includes the queue `__pgboss__send-it`." NR-013, "Retention": "jobs are cleaned up by pg-boss, not by `maintenance`" | T-037, T-040 | Yes. It comes closer to the approved day than the default |
+| **F-4** | ADR-0004: "manual 10, webhook 5, import 3" | A job that already waits keeps its low priority, so your "Refresh" would wait behind all webhooks | See below | T-037; used by T-100 and T-102 | Yes |
+| **F-5** | ADR-0004: "Both sync queues have a pg-boss retry limit of 0". Nothing on the others | They would get pg-boss's 2 retries, and `stately` can lose one of them | "All other queues have 0 too, unless their task sets a limit. `daily-snapshot` sets one, because a missed day cannot be read later" | T-037, T-088 | Yes |
+| **F-6** | ADR-0004: "gives active jobs 25 seconds". No document names Docker's own limit | Docker kills after 10 seconds. With a silent database, pg-boss's stop never ends | ADR-0004: "The process exits after 28 seconds in any case." ADR-0008: "`worker` has `stop_grace_period: 30s`" | T-038 | Yes |
+| **F-7** | Architecture §8: "10 connections `web`, 10 `worker`", and one for the lock. ADR-0007: "no writer transaction may last longer than 10 seconds" | pg-boss needs connections of its own. Its clean-up sets a lock limit of 30 seconds, which does not fit into 10 | "pg-boss in `worker` has 4 more connections, with limits of 60 seconds. Its clean-up takes no lock on `instance_state`" | T-040 | **Wait**, for this pool only |
+
+**F-4, proposed text for ADR-0004:** "If a job for the same key already waits, the same transaction updates it, and raises its priority if the new request has a higher one. If that job has started meanwhile, the request is sent again, at most 3 times."
+- The spike proposed only the higher priority. The update is needed **in every case**: it locks the waiting job, so the worker cannot start it before our transaction is complete. Otherwise "Unhide and re-import" could be lost: the waiting reconcile starts, still sees the exclusion, and no second one follows.
+- This follows from the source of pg-boss and was not tried. T-037 needs a test for it.
+
+**F-7, until you decide:** T-037 takes the pool as a parameter. T-040 may give pg-boss 4 of the approved 10 connections, with the approved limits. Whether its clean-up works under 10 seconds was not tried.
+
+#### Deleting
+
+| # | Approved text | What was found | Proposed text | Task | Start |
+|---|---|---|---|---|---|
+| **F-8** | ADR-0007, step 2: one transaction deletes "every row of the pg-boss job table" | pg-boss replaces the row of a job that fails at that moment. 8 of 300 deletions left such rows | See below | T-109 | Yes for this row. T-109 itself **waits for RF-4** |
+| **F-9** | R-008: "no table holds a row of that repository except its ID in `excluded_repositories`". Architecture §6 lets jobs stay for a day | After a purge, jobs with DevBoard's random app ID stay for up to about 25 hours | R-008: "… apart from jobs, which hold only DevBoard's own random ID and go after about 25 hours" | T-066 | Yes. Architecture §6 already allows it |
+| **F-10** | `plan.md` §4.2 does not list the reading of a deletion result. T-031: "in share mode only a sign-in may skip the check" | ADR-0007 asks for exactly such a read: `FOR KEY SHARE`, 1 second, no check | One line in §4.2: "web, result of a deletion, reads only, T-110, `FOR KEY SHARE`, waits 1 second, no check". T-031: "only a sign-in and the result of a deletion" | T-110 | **Wait.** T-110 also waits for RF-4 |
+| **F-11** | Architecture §8 gives the limit of 5 seconds only for `web` | `worker` has the same limit (`platform/db/index.ts`, line 15) | "5 s in `web` and `worker`. A write of `worker` that waits longer for a deletion fails without a change. This does not count as a failure of the app" | T-157 for the last sentence | Built |
+| **F-12** | ADR-0007: "sets `SET LOCAL transaction_timeout` to the time left" | That alone does not move the limit of 10 seconds that already runs | "… sets it to 0 first and then to the time left" (`instance-lock.ts`, function `setDeadline`) | T-109 | Built |
+| **F-13** | ADR-0007 and architecture §6: no planner samples of columns with "text from GitHub or the owner" | Numeric IDs from GitHub stayed in the samples after everything was deleted | "… text or an ID from GitHub or the owner. The number of an issue or milestone is not such an ID" | None | Built, in `0002_core` and `0003_content` |
+
+**F-8, proposed text for ADR-0007:** "The job rows are deleted last. A new statement then checks whether any is left, and both are repeated until none is, at most 10 times, in the same transaction and within the same deadline. If rows are still left, everything is rolled back (`rolled_back`). `pgboss.queue.singletons_active` is cleared. The job table is never emptied with `TRUNCATE` or locked as a whole."
+- **Does it end?** Yes. The lock keeps DevBoard from adding jobs, and a job with retry limit 0 is replaced only once. Schedules can add a job without content each minute. The spike's text had no limit; the limit of 10 is new. In 300 trials most needed 2 passes.
+- **Time:** the 30 seconds of ADR-0007 cover the repeats. With F-7, pg-boss's own clean-up can hold rows for longer than that. The deletion is then rolled back, and you can try again.
+- **`TRUNCATE`:** ADR-0007 allows it for a slow host. For the job table it would need the lock that led to a deadlock in the spike.
+- **`singletons_active`:** a count of pg-boss that runs at the same moment can write the random IDs back. The next count, about a minute later, removes them.
+- **RF-4** changes only how the deadline is read. **RF-3** is not touched.
+
+**F-9, does this fit the promise?** For names, yes: NR-013 looks for the name of the repository, and jobs never hold it. Read word for word, R-008 is stricter than architecture §6, so the two already disagree today. The random ID leads to nothing once the app is gone. Only a backup from before the purge could connect the two, and backups are kept for 14 days anyway.
+
+#### Installation
+
+| # | Approved text | What was found | Proposed text | Task | Start |
+|---|---|---|---|---|---|
+| **F-14** | ADR-0008: `web` is "bound to localhost when `proxy` is off". `.env.example`: leave `COMPOSE_PROFILES` empty | Compose cannot open a port only in that case. With the empty value alone, `web` cannot be reached | "Without the proxy, set `COMPOSE_FILE=compose.yaml:ops/compose/no-proxy.yaml` as well." `.env.example` gets the line, switched off by a `#` | New small task | Yes |
+| **F-15** | `.env.example` says neither which role names the database addresses need, nor where a `*_FILE` path is | Both are only in the header of `compose.yaml` | In `.env.example`: the names `devboard_app` and `devboard_owner`, two different passwords, and "a `*_FILE` path is a path on this computer" | The same task | Yes |
+| **F-16** | Nothing on changing a database password | The roles are made only at the first start. A new password in `.env` alone locks DevBoard out | In the operating guide: "Change it with `\password` in `psql` inside the `db` container, then in `.env`, then recreate the services" | T-133 | Yes |
+| **F-17** | No document limits memory or processes | One service can use up the whole host. F-23 also relies on such a limit | ADR-0008: "Each service has a limit for memory and for processes. The values come from the load tests" | New small task after T-065 | Yes |
+
+**F-17:** a limit is needed, but no value is proposed, because a guess that is too low would end healthy services. It must be there before the first release.
+
+#### Interface and pages
+
+| # | Approved text | What was found | Proposed text | Task | Start |
+|---|---|---|---|---|---|
+| **F-18** | ux-spec, line 228: "persisted in a cookie". No list of cookies exists; the theme cookie has no name either | The sidebar stores nothing yet | See below | T-034, T-035 | Yes |
+| **F-19** | ux-spec, line 229, gives the count badge no look in the rail | A dot, with the number in the tooltip and in the name of the link (`sidebar.tsx`, line 216) | That sentence | None | Built |
+| **F-20** | ADR-0006: `dangerouslySetInnerHTML` is allowed "in shadcn's chart style block" | Our chart does not need it | Take the exception out, also in `eslint.config.mjs`, line 155 | New small task | Yes |
+| **F-21** | accessibility.md, line 87, has ⌘B / Ctrl B. The list of shortcuts in ux-spec, line 442, does not | The catalogue has the action, "Show or hide the navigation", but no hint for the button | Add ⌘B / Ctrl B to the list for `ShortcutDialog`. The button gets no hint, so no new text is needed | T-107 | Yes |
+| **F-22** | Architecture §8 limits "our endpoints" and "Reads: 300 per minute". NR-009 has no page | Nothing says whether a page counts. Without a limit, 1,000 page requests gave 1,000 database queries | "A page counts as a read, in the same counter, also when the browser loads it in advance." What the browser shows above the limit is not described either. The fix that is being built has to name it | The fix for finding M2 | Yes |
+
+**F-18, proposed text:** "Display settings are in cookies without personal data: `devboard_sidebar` (`open` or `closed`) and `devboard_theme`. `Path=/`, `SameSite=Lax`, one year. With `https` they are `Secure` and their names start with `__Host-`, like the session cookie. They are not `HttpOnly`, because the page writes them itself. Any other value counts as the default."
+
+#### Markdown files from your repositories
+Source: T-050 and a trial of our own on 2026-12-24. DevBoard reads roadmaps, plans and release notes. It reads no README (`plan.md`, C-9).
+
+| # | Approved text | What was found | Proposed text | Task | Start |
+|---|---|---|---|---|---|
+| **F-23** | ADR-0006: "Each parse runs in a Node worker thread with a 5-second limit and a memory cap" | Node cannot guarantee the cap of a thread. If one large list reaches it, the whole worker process ends | See below | New small task | **Wait**, for the change. **T-051 may start** |
+| **F-24** | ADR-0006 and R-018: files up to 1 MB | On the busy test computer, ordinary text of 250 KB took up to 4.7 seconds, and 500 KB passed the 5 seconds | "1 MB is the limit for the download. Large files can reach the 5 seconds earlier" | None | Built |
+| **F-25** | No limit for the finished HTML. No text for the code `failed` | More than 5 MB of HTML gives `too_large`, whose text says "larger than 1 MB". That is wrong for a small file. Too much memory gives `failed` | "More than 5 MB of HTML gives `failed`." Two new texts: "{file} wasn't read: it couldn't be processed." and "The release notes aren't shown: they couldn't be processed." | T-081, T-084; one line in `pipeline.ts` | Yes |
+| **F-26** | NR-018: "All strings in `messages/en.json`" | A few words are stored inside the HTML, such as "(opens GitHub)", "Done:" and "Footnotes" | "Except the fixed words in stored HTML, which are in `platform/markdown`. Changing one raises `RENDERER_VERSION`" | None | Built, against the letter of NR-018 |
+
+F-25 adds `failed` to the codes `too_large` and `too_slow` of E-2. It changes nothing else there.
+
+**F-23, proposed text for ADR-0006:** "Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 seconds. Any end without an answer gives a code, and the sync goes on." The row on Markdown in architecture §10 and T13 in the threat model get the same words.
+
+**Can this happen with a real file?**
+- **As built today, not seen.** T-050 watches the memory from outside and stops the thread at 512 MB. About 270 runs with Markdown, 218 of them random 1 MB files made to be difficult, did not end the process. One artificial loop that is no Markdown did.
+- **Without that watch, easily.** A plain 1 MB file of `---` lines or list items was enough at 128 and at 256 MB.
+- **What remains:** the watch works only while the thread answers in time, and the parser reached 2.4 GB in 5 seconds. A computer with little memory can fail before that.
+- **Who could do it:** only somebody who can write to your repository, or whose pull request you merge.
+- **How bad:** no data is lost or leaked. But the worker would start again, read the same file and end again, so **all** syncs could stop until the file is changed. That is why we recommend the change although the case is unlikely.
+
+**Does a process of its own really hold?** Tried with Node 24.24.0 and the same parser:
+
+| Case | What the worker process saw |
+|---|---|
+| One endless list, heap limit 256 or 512 MB | The child ended with `SIGABRT` |
+| 1 MB of list items | The child ended with `SIGABRT` |
+| Endless loop | `SIGKILL` after 5 seconds |
+| Memory outside the heap, in a container with 500 MB | The kernel ended the child with `SIGKILL` |
+
+- The parent went on in every case. The container was read-only, without extra rights and with `no-new-privileges`, as in `compose.yaml`, with Node 24.22.3.
+- **Its limits:** `resourceLimits` exists only for threads, so the child gets `--max-old-space-size`. That does not count memory outside the heap. Only a memory limit of the container catches the rest (F-17), and the kernel then usually ends the largest process, which need not be the child.
+- **Cost:** 0.1 to 0.3 seconds for each document, about the same as a thread in the same trial, and about 70 MB for a small file. Only changed files are read. The import of 100 repositories must be measured again (T-065). The build already makes the entry file, and only `thread.ts`, `render.worker.ts` and their tests change.
+
+| Other way | Why not |
+|---|---|
+| Count lines or list items before parsing | Many kinds of text cause it: rules, lists, quotes, brackets, definitions, tabs. A list of patterns is never complete |
+| A smaller limit, such as 250 KB | Makes it rarer, does not rule it out, and shuts out real files |
+| Another parser | New risk for the safety of the HTML, and it can run out of memory too |
+
+**If F-23 is rejected:** the thread stays as built, ADR-0006 says "a watched memory limit, without a guarantee", and the risk goes to architecture §10.
+
+### What must wait, and what may start
+
+| Must wait for your decision | Because |
+|---|---|
+| T-040, **only** pg-boss's own connections (F-7) | The approved numbers are 10 connections and 10 seconds |
+| T-110 (F-10; also RF-4) | `plan.md` allows this read to nobody but a sign-in |
+| The change from a thread to a process (F-23) | ADR-0006 names a thread |
+
+| Coming soon | May it start? |
+|---|---|
+| **T-037** | **Yes**, all of it. F-1 to F-5 only add to the approved text |
+| **T-040** | **Yes**, except the pool of F-7. It also needs T-038 |
+| **T-109** | **No**, because of RF-4 and not because of rows F |
+| **T-152** | **Yes.** No row touches it. F-6, F-14 and F-17 change Compose files too, so they should not be built at the same time |
+| T-034, T-038, T-051 | Yes |
+
+### If a row is rejected
+- **F-1 to F-6 and F-8:** the approved promise would not hold, or somebody has to find another way to keep it.
+- **F-7:** pg-boss shares the 10 connections of `worker`. T-040 must then show that its clean-up works within 10 seconds.
+- **F-26:** the words move to `messages/en.json`, and T-050's code changes.
+- **All others:** the document stays silent or wrong at that point.
+
+### Impact
+- **Documents:** ADR-0004 (F-1 to F-6), ADR-0006 (F-20, F-23 to F-25), ADR-0007 (F-8, F-12, F-13), ADR-0008 (F-6, F-14, F-17), architecture §6, §8 and §10 (F-3, F-7, F-11, F-13, F-22, F-23), threat model T13 (F-23), ux-spec (F-18, F-19, F-21), R-008, R-018, R-021, NR-009, NR-013 and NR-018 (F-3, F-9, F-22, F-24 to F-26), `plan.md` §4.2 (F-10). The PRD does not change.
+- **Migrations:** none.
+- **Route:** design (F-18, F-19, F-21, F-25) and architecture (the rest), then specification.
+
+### Acceptance criteria
+```gherkin
+# F-1, F-2, NR-013
+Scenario: pg-boss cannot save the end of a job
+  When its own statement fails, or the deadline of a job passes and the handler obeys
+  Then the job table holds only a code
+
+# F-4
+Scenario: A more urgent request
+  Given a waiting job with the priority 3
+  When a manual refresh asks for the same app
+  Then the one waiting job has the priority 10
+
+Scenario: The waiting job does not start too early
+  Given a waiting reconcile and an open transaction that asks for another one
+  Then a reconcile runs after that transaction is complete, and sees its changes
+
+# F-6
+Scenario: The database is silent when the worker stops
+  Then the process ends within 28 seconds after SIGTERM
+
+# F-8, R-039
+Scenario: A job fails during "Delete all data"
+  Then no job row is left after the commit
+
+Scenario: Job rows keep coming back
+  Given a row is left after the 10th pass
+  Then nothing is deleted, and the answer is 503 with `rolled_back`
+
+# F-22, NR-009
+Scenario: Too many pages
+  When one address asks for 301 pages in a minute without a session
+  Then the 301st causes no database query
+
+# F-23, NR-010
+Scenario: A file uses up the memory
+  When a parse reaches its memory limit in one large list
+  Then the file gets a warning code, the worker goes on, and the next app syncs
+```
+
+### Tasks (draft)
+After the decision, for the accepted rows only:
+- [ ] Edit the approved texts, through the stages above
+- [ ] F-14 and F-15: `.env.example`, and `COMPOSE_FILE` in the list `COMPOSE_ONLY` of `platform/config/config.test.ts`
+- [ ] F-6: `compose.yaml` in the files of T-038
+- [ ] F-17: limits in `compose.yaml`, after the load tests
+- [ ] F-20: `eslint.config.mjs`
+- [ ] F-23: `thread.ts`, `render.worker.ts` and their tests, before the first release
+- [ ] F-25: one line in `pipeline.ts`, two texts in `messages/en.json`
+
+### Not verified
+- **The spike's results** were taken from its document and not repeated. `docker stop` on the worker was not tried there either.
+- **F-4 and F-8:** the lock on the waiting job, the limit of 10 passes and the late count of `singletons_active` come from reading pg-boss 12.43.0.
+- **F-7:** whether pg-boss's clean-up works with 10 seconds, or with 4 of the 10 connections.
+- **F-14:** `no-proxy.yaml` was never started as a running stack, only its settings were tested.
+- **F-16:** the steps come from the hand-back of T-022 and were not tried.
+- **F-22:** the numbers come from the security review of `dc18b14`. The fix was not looked at.
+- **F-23:** the trial used the libraries of T-050 but not its code, on a busy computer. That the same file would stop all syncs again and again is reasoned, not tried.
+- No test or build of the product was run for this addition, because only this document changed.
+
+**Sources:** `docs/spikes/pg-boss.md`; hand-backs of T-022, T-026, T-031, T-050 and T-146; security review of `dc18b14`; source of pg-boss 12.43.0.

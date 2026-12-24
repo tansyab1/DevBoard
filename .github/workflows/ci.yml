@@ -1,0 +1,96 @@
+# Checks of every pull request and of main. The commands are those of specs/constitution.md §2.
+#
+# Part 1: jobs quality and security (T-003). Not here yet, because their files come later:
+#   coverage:branches, coverage:critical ... tools of T-151, connected by T-140
+#   api:lint, api:types:check, db:check, test:e2e, test:a11y, test:visual, test:system, size,
+#   stubs:check ............................ T-140
+#   test:sim ............................... T-055
+#   test:lighthouse, test:load ............. T-129
+#   image build and image scan ............. T-138
+#
+# Rules, tested in tests/unit/ci-workflow.test.ts: actions are pinned to a commit, the token can only
+# read, no secret is used, and no expression stands inside a shell command.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push replaces the run of a pull request. On main every commit keeps its result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash # Stops at the first error, also inside a pipe
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # coverage:diff compares with origin/main
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: pnpm install --frozen-lockfile
+      - name: Install Python tools
+        run: "python -m pip install --require-hashes --only-binary :all: -r tools/requirements-ci.txt"
+      # tokens:build alone accepts a missing dark role. The unit tests in check find it.
+      - name: Format, lint, types, token build, unit and component tests
+        run: pnpm check
+      - name: Token values and contrast
+        run: pnpm tokens:check
+      - name: Unit, component and integration tests with coverage
+        run: pnpm test:coverage
+      - name: Coverage of changed lines
+        run: pnpm coverage:diff
+      - name: Build
+        run: pnpm build
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Dependabot does not update these two. The checksum is the one of the release.
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks reads every commit
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # The binary and not the action: that one needs a token, and a licence in an organisation.
+      - name: Install gitleaks
+        run: |
+          archive="${RUNNER_TEMP}/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --output "${archive}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check
+          mkdir "${RUNNER_TEMP}/gitleaks"
+          tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}/gitleaks" gitleaks
+          echo "${RUNNER_TEMP}/gitleaks" >> "${GITHUB_PATH}"
+      - name: Secret scan
+        run: gitleaks detect --no-banner --redact
+      - name: Dependency audit
+        if: ${{ !cancelled() }} # A found secret must not hide a vulnerable package
+        run: pnpm audit --audit-level high

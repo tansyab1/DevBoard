@@ -2,88 +2,38 @@ import { generateDrizzleJson, generateMigration } from "drizzle-kit/api";
 import { getTableColumns, getTableName, is, sql } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { getConstructionPlans, PgBoss } from "pg-boss";
-import { afterAll, beforeAll, describe, expect, expectTypeOf, test } from "vitest";
-import type { Database } from "@/platform/db";
+import { describe, expect, expectTypeOf, test } from "vitest";
 import { applyMigrations, rollbackLastMigration } from "@/platform/db/migrator";
 import * as schema from "@/platform/db/schema";
 import type { components } from "@/platform/http/api-types.gen";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
+import {
+  answer,
+  CHECK,
+  copyMigrations,
+  DENIED,
+  insertApp,
+  newApp,
+  plannerSamples,
+  present,
+  rows,
+  runtimeRights,
+  textColumns,
+  UNIQUE,
+} from "./support/schema";
 
 type Contract = components["schemas"];
 
-const CHECK = "23514";
-const UNIQUE = "23505";
-const DENIED = "42501";
 const MARKER = "marker-value";
+const MARKER_ID = 7_654_321_000;
+const DELIVERY_PREFIX = "facade00";
 
 const postgres = setupPostgres();
 
 /** This migration with those before it, so that later ones do not change what these tests see. */
-let upToCore: string;
-let upToRoles: string;
-beforeAll(() => {
-  const copy = (...names: string[]) => {
-    const folder = mkdtempSync(join(tmpdir(), "devboard-schema-"));
-    for (const name of names) {
-      cpSync(join("db", "migrations", name), join(folder, name), { recursive: true });
-    }
-    return folder;
-  };
-  upToRoles = copy("0001_roles");
-  upToCore = copy("0001_roles", "0002_core");
-});
-afterAll(() => {
-  for (const folder of [upToRoles, upToCore]) rmSync(folder, { recursive: true, force: true });
-});
-
-async function rows<T extends Record<string, unknown>>(
-  database: Database,
-  query: ReturnType<typeof sql>,
-): Promise<T[]> {
-  return (await database.execute(query)).rows as T[];
-}
-
-/** The SQLSTATE that PostgreSQL answers, or "accepted". */
-async function answer(statement: PromiseLike<unknown>): Promise<unknown> {
-  try {
-    await statement;
-    return "accepted";
-  } catch (error) {
-    return ((error as Error).cause as { code?: unknown }).code;
-  }
-}
-
-/** Fails the test if a value that must be there is missing. */
-function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("The value is missing");
-  return value;
-}
-
-let repositories = 0;
-const newApp = (values: Partial<typeof schema.apps.$inferInsert> = {}) => ({
-  githubRepoId: ++repositories,
-  ownerLogin: "some-owner",
-  name: `repo-${repositories}`,
-  isPrivate: false,
-  isArchived: false,
-  syncSlot: 0.5,
-  ...values,
-});
-
-async function insertApp(
-  { app }: TestDatabase,
-  values: Parameters<typeof newApp>[0] = {},
-): Promise<string> {
-  const [row] = await app
-    .insert(schema.apps)
-    .values(newApp(values))
-    .returning({ id: schema.apps.id });
-  return present(row).id;
-}
+const upToCore = copyMigrations("0001_roles", "0002_core");
+const upToRoles = copyMigrations("0001_roles");
 
 async function insertRun({ app }: TestDatabase): Promise<string> {
   const [row] = await app
@@ -174,23 +124,7 @@ describe("the rights of the runtime role", () => {
     const database = await postgres.createDatabase({ migrated: false });
     await applyMigrations({ connectionString: database.ownerUrl }, upToCore);
 
-    // Every table, view and sequence, also one without a right, so that a forgotten one fails.
-    const found = await rows<{ name: string; rights: string }>(
-      database.owner,
-      sql`
-        SELECT c.oid::regclass::text AS name, concat_ws(', ',
-          (SELECT string_agg(a.privilege_type, ', ' ORDER BY a.privilege_type)
-            FROM aclexplode(c.relacl) a
-            WHERE a.grantee IN (0, 'devboard_app'::regrole)),
-          (SELECT string_agg(a.privilege_type || ' ' || t.attname, ', ' ORDER BY t.attname)
-            FROM pg_attribute t, aclexplode(t.attacl) a
-            WHERE t.attrelid = c.oid AND a.grantee IN (0, 'devboard_app'::regrole))) AS rights
-        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
-          AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`,
-    );
-
-    expect(Object.fromEntries(found.map(({ name, rights }) => [name, rights]))).toEqual({
+    expect(await runtimeRights(database)).toEqual({
       apps: ALL,
       excluded_repositories: "DELETE, INSERT, SELECT",
       github_connection: ALL,
@@ -246,19 +180,7 @@ describe("the rights of the runtime role", () => {
 
 describe("what every table keeps to", () => {
   test("outside text has statistics 0", async () => {
-    const { owner } = await postgres.createDatabase();
-    // Every column and every index expression that can hold text, whatever its source.
-    const found = await rows<{ name: string; sampled: boolean }>(
-      owner,
-      sql`
-        SELECT c.relname || '.' || a.attname AS name,
-          a.attstattarget IS DISTINCT FROM 0 AS sampled
-        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
-        LEFT JOIN pg_index i ON i.indexrelid = c.oid
-        WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
-          AND a.atttypid::regtype::text ~ '^(text|character|json|xml|bytea|name|"char")'
-          AND (c.relkind IN ('r', 'p') OR (i.indkey[a.attnum - 1] = 0))`,
-    );
+    const found = await textColumns(await postgres.createDatabase());
     expect(found.map(({ name }) => name)).toContain("apps.topics");
     expect(found.filter(({ sampled }) => sampled)).toEqual([]);
   });
@@ -280,12 +202,91 @@ describe("what every table keeps to", () => {
     await database.owner.execute(sql`ANALYZE`);
     await database.app.delete(schema.apps);
 
-    const samples = await rows<{ text: string }>(
-      database.owner,
-      sql`SELECT string_agg(pg_stats::text, ' ') AS text FROM pg_stats WHERE schemaname = 'public'`,
+    const samples = await plannerSamples(database);
+    expect(samples).toContain("sync_generation");
+    expect(samples).not.toContain(MARKER);
+  });
+
+  test("every ID from GitHub has statistics 0, and no statistics span columns", async () => {
+    const { owner } = await postgres.createDatabase();
+    // Every `bigint` in these tables is such an ID. A later count needs a decision here.
+    const found = await rows<{ name: string; target: number | null }>(
+      owner,
+      sql`
+        SELECT c.relname || '.' || a.attname AS name, a.attstattarget AS target
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+          AND a.attnum > 0 AND NOT a.attisdropped
+          AND (a.atttypid = 'bigint'::regtype OR a.attname = 'delivery_id')
+        ORDER BY c.relname, a.attname`,
     );
-    expect(samples[0]?.text).toContain("sync_generation");
-    expect(samples[0]?.text).not.toContain(MARKER);
+    expect(found).toEqual(
+      [
+        "activity_items.author_id",
+        "app_contributors.github_user_id",
+        "apps.github_repo_id",
+        "excluded_repositories.github_repo_id",
+        "github_connection.account_id",
+        "github_connection.installation_id",
+        "github_users.github_user_id",
+        "granted_repositories.github_repo_id",
+        "owner_profile.github_user_id",
+        "releases.github_release_id",
+        "webhook_deliveries.delivery_id",
+      ].map((name) => ({ name, target: 0 })),
+    );
+    expect(await rows(owner, sql`SELECT stxname FROM pg_statistic_ext`)).toEqual([]);
+  });
+
+  test("leaves no sample of an ID from GitHub after all rows are deleted", async () => {
+    const database = await postgres.createDatabase();
+    const { app, owner } = database;
+    const ids = Array.from({ length: 50 }, (_, index) => MARKER_ID + index);
+    await app
+      .insert(schema.apps)
+      .values(ids.map((githubRepoId) => newApp({ githubRepoId, stars: githubRepoId % 5 })));
+    await app.insert(schema.grantedRepositories).values(
+      ids.map((githubRepoId) => ({
+        githubRepoId,
+        fullName: MARKER,
+        isPrivate: false,
+        isFork: false,
+        isArchived: false,
+      })),
+    );
+    await app
+      .insert(schema.excludedRepositories)
+      .values(ids.map((githubRepoId) => ({ githubRepoId })));
+    await app.insert(schema.webhookDeliveries).values(
+      ids.map((id) => ({
+        deliveryId: `${DELIVERY_PREFIX}-0000-4000-8000-00${id}`,
+        event: "push",
+        outcome: "accepted",
+      })),
+    );
+    await app.insert(schema.ownerProfile).values({ githubUserId: MARKER_ID, login: MARKER });
+    await app
+      .insert(schema.githubConnection)
+      .values({ installationId: MARKER_ID, accountId: MARKER_ID, status: "connected" });
+    await owner.execute(sql`ANALYZE`);
+    for (const table of [
+      schema.apps,
+      schema.grantedRepositories,
+      schema.excludedRepositories,
+      schema.webhookDeliveries,
+      schema.ownerProfile,
+      schema.githubConnection,
+    ]) {
+      await app.delete(table);
+    }
+    // It skips the columns of an empty table, so it does not remove what the first one kept.
+    await owner.execute(sql`ANALYZE`);
+
+    const samples = await plannerSamples(database);
+    expect(samples).toContain("stars");
+    // Written in full or without its last digits.
+    expect(samples).not.toContain(String(MARKER_ID).slice(0, 7));
+    expect(samples).not.toContain(DELIVERY_PREFIX);
   });
 
   test("every time has a time zone", async () => {

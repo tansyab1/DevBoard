@@ -27,6 +27,9 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 type Schema = z.ZodType | undefined;
 type Output<S extends Schema> = S extends z.ZodType ? z.output<S> : undefined;
 
+/** Every parameter as it came: names and values are unchecked, may repeat, and must reach no log or address. */
+export type UncheckedQuery = readonly (readonly [name: string, value: string])[];
+
 /** What a handler gets. Input without a schema is missing here, so nothing unchecked is used. */
 export interface RouteInput<P extends Schema, Q extends Schema, B extends Schema> {
   readonly params: Output<P>;
@@ -59,14 +62,32 @@ type Access =
    */
   | ({ readonly access: "signature" } & SignatureCheck);
 
-export type RouteDefinition<P extends Schema, Q extends Schema, B extends Schema> = Access & {
+type Handler<Input> = (input: Input) => Response | Promise<Response>;
+
+type QueryAndHandler<P extends Schema, Q extends Schema, B extends Schema> =
+  | {
+      readonly query?: Q;
+      readonly rawQuery?: never;
+      /** Returns `success()` or `noContent()`, and throws a `ProblemError` to refuse. */
+      readonly handler: Handler<RouteInput<P, Q, B>>;
+    }
+  /**
+   * Only for a route whose contract has no 422, so that it must answer a wrong query itself. The route
+   * inventory lists each one.
+   */
+  | {
+      readonly query?: never;
+      readonly rawQuery: true;
+      readonly handler: Handler<
+        RouteInput<P, undefined, B> & { readonly uncheckedQuery: UncheckedQuery }
+      >;
+    };
+
+interface Common<P extends Schema, B extends Schema> {
   /** The path in the contract, which stands in the log instead of the address. */
   readonly route: RouteTemplate;
   readonly params?: P;
-  readonly query?: Q;
   readonly body?: B;
-  /** Returns `success()` or `noContent()`, and throws a `ProblemError` to refuse. */
-  readonly handler: (input: RouteInput<P, Q, B>) => Response | Promise<Response>;
   /**
    * For routes that a probe calls every few seconds: a 2xx answer is logged at this level, not `info`.
    * Refusals and failures keep their level.
@@ -78,7 +99,11 @@ export type RouteDefinition<P extends Schema, Q extends Schema, B extends Schema
    * no usable answer or a 2xx.
    */
   readonly failureResponse?: () => Response;
-};
+}
+
+export type RouteDefinition<P extends Schema, Q extends Schema, B extends Schema> = Access &
+  Common<P, B> &
+  QueryAndHandler<P, Q, B>;
 
 interface RouteContext {
   readonly params: Promise<unknown>;
@@ -103,6 +128,9 @@ export function defineRoute<
   // A copy, so that a later change of the object cannot open a route.
   const definition = { ...given };
   assertAccess(definition);
+  if (definition.rawQuery && definition.query) {
+    throw new TypeError("A route has either a schema for its query or rawQuery.");
+  }
   const { route, access = "owner" } = definition;
   for (const schema of [definition.params, definition.query, definition.body]) {
     if (schema) assertExplicitObjects(schema);
@@ -181,14 +209,18 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
   const { request, requestId, log } = input;
   try {
     await runGuards(definition.access ?? "owner", input);
-    const { params, query } = definition;
+    const { params, query, rawQuery } = definition;
+    const { searchParams } = new URL(request.url);
     const checked = {
       params: params && validate(params, await context.params),
-      query: query && validateQuery(query, new URL(request.url).searchParams),
+      query: query && validateQuery(query, searchParams),
       body: await checkBody(definition, input),
     } as Pick<RouteInput<P, Q, B>, "params" | "query" | "body">;
     const { headers } = request;
-    const response = await definition.handler({ ...checked, headers, requestId, log });
+    const unchecked = rawQuery && { uncheckedQuery: readOnly(searchParams) };
+    // The two forms of a definition differ only in the input that was made for each above.
+    const handler = definition.handler as Handler<RouteInput<P, Q, B>>;
+    const response = await handler({ ...checked, headers, requestId, log, ...unchecked });
     return { response: withoutCaching(response), failure: [] };
   } catch (error) {
     const isProblem = error instanceof ProblemError;
@@ -203,10 +235,13 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
   }
 }
 
+const readOnly = (query: URLSearchParams): UncheckedQuery =>
+  Object.freeze([...query].map((parameter) => Object.freeze(parameter)));
+
 /** `undefined` without a usable one. A success is not usable: the error may come from a guard. */
 function failureResponseOf({
   failureResponse,
-}: Pick<RouteDefinition<Schema, Schema, Schema>, "failureResponse">): Response | undefined {
+}: Pick<Common<Schema, Schema>, "failureResponse">): Response | undefined {
   if (!failureResponse) return undefined;
   try {
     const response = withoutCaching(failureResponse());

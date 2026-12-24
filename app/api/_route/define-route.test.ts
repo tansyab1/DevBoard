@@ -13,7 +13,7 @@ import {
   usageEvent,
 } from "@/tests/fixtures/http/samples";
 import { expectContractResponse } from "@/tests/helpers/contract";
-import { defineRoute } from "./define-route";
+import { defineRoute, type UncheckedQuery } from "./define-route";
 import { checkCsrf } from "./guards/csrf";
 import { checkOwner } from "./guards/owner";
 import { checkRateLimit } from "./guards/rate-limit";
@@ -701,6 +701,88 @@ describe("request log", () => {
         expect(JSON.stringify(lines)).not.toContain("marker");
       },
     );
+  });
+});
+
+describe("a query that the route checks itself", () => {
+  const CALLBACK = "/auth/github/callback";
+  const MARKER = "marker-raw-query";
+  const handler = vi.fn<(input: { uncheckedQuery: UncheckedQuery }) => Response>();
+  const route = defineRoute({ route: CALLBACK, access: "public", rawQuery: true, handler });
+
+  beforeEach(() => {
+    handler.mockReset().mockImplementation(() => noContent());
+  });
+
+  it("is handed over as it came, also with repeated and unknown parameters", async () => {
+    await route(get(`${CALLBACK}?a=1&a=2&b=%20x`), withParams());
+
+    expect(handler.mock.calls[0]?.[0]).toMatchObject({
+      query: undefined,
+      uncheckedQuery: [
+        ["a", "1"],
+        ["a", "2"],
+        ["b", " x"],
+      ],
+    });
+  });
+
+  it("cannot be changed", async () => {
+    await route(get(`${CALLBACK}?a=1`), withParams());
+
+    const query = handler.mock.calls[0]?.[0].uncheckedQuery;
+    expect(Object.isFrozen(query)).toBe(true);
+    expect(query?.every((pair) => Object.isFrozen(pair))).toBe(true);
+  });
+
+  it("is off by default", async () => {
+    const usual = vi.fn(() => noContent());
+
+    await defineRoute({ route: "/github/setup", handler: usual })(
+      get(`/github/setup?a=${MARKER}`),
+      withParams(),
+    );
+
+    expect(usual).toHaveBeenCalledOnce();
+    expect(JSON.stringify(usual.mock.calls)).not.toContain(MARKER);
+    expect(Object.keys((usual.mock.calls as unknown[][])[0]?.[0] as object)).not.toContain(
+      "uncheckedQuery",
+    );
+  });
+
+  it("is not read before the rate limit", async () => {
+    vi.mocked(checkRateLimit).mockRejectedValue(
+      new ProblemError("rate_limited", { retryAfterSeconds: 3 }),
+    );
+
+    const answer = await route(get(`${CALLBACK}?a=1&a=2`), withParams());
+
+    expect(answer.status).toBe(429);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["repeated", `state=${MARKER}&state=${MARKER}`],
+    ["unknown", `${MARKER}=${MARKER}`],
+    ["over-long", `state=${MARKER.repeat(100)}`],
+  ])("a marker in a parameter that is %s reaches no log and no answer", async (_case, query) => {
+    const works = await route(get(`${CALLBACK}?${query}`), withParams());
+    handler.mockImplementation(({ uncheckedQuery }) => {
+      throw new Error(JSON.stringify(uncheckedQuery));
+    });
+    const fails = await route(get(`${CALLBACK}?${query}`), withParams());
+
+    expect([works.status, fails.status]).toEqual([204, 500]);
+    const seen = [works, fails].map(async (answer) => [[...answer.headers], await answer.text()]);
+    expect(JSON.stringify([lines, await Promise.all(seen)])).not.toContain(MARKER);
+    expect(lines).toHaveLength(2);
+  });
+
+  it("is refused together with a schema for the query", () => {
+    const both = { route: CALLBACK, query: z.strictObject({}), rawQuery: true, handler } as const;
+
+    // @ts-expect-error The types refuse it too.
+    expect(() => defineRoute(both)).toThrow("either");
   });
 });
 

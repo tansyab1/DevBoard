@@ -183,6 +183,21 @@ describe("a route handler", () => {
     expect(problemsOf(file, source("DELETE"))).not.toEqual([]);
   });
 
+  test("only the sign-in callback may read its query without the check of the kit", () => {
+    const source = (path: string, field: string) =>
+      `${KIT}export const GET = defineRoute({ route: "${path}", access: "public", ${field}, handler });`;
+    const callback = "app/auth/github/callback/route.ts";
+    const start = "app/auth/github/start/route.ts";
+
+    expect(problemsOf(callback, source("/auth/github/callback", "rawQuery: true"))).toEqual([]);
+    for (const field of ["rawQuery: true", '"rawQuery": true', "rawQuery", "rawQuery: isRaw"]) {
+      expect(problemsOf(start, source("/auth/github/start", field))).toEqual([
+        `${start}: GET reads its query without a check, which only a listed route may`,
+      ]);
+      expect(problemsOf(EVENTS, event(`${owned}, ${field}`))).toHaveLength(1);
+    }
+  });
+
   test("the webhook must check its signature", () => {
     const file = "app/api/webhooks/github/route.ts";
     const source = (access: string) =>

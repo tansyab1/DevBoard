@@ -225,7 +225,10 @@ describe("the owner", () => {
     expect(await statusOfInstance()).toBe("onboarding");
   });
 
-  test("a sign-in stores one session_started without fields", async () => {
+  // T-113 replaces the port, which stores nothing until then.
+  test.todo("a sign-in stores one session_started without fields");
+
+  test("a sign-in asks once to store session_started, after its own transaction", async () => {
     recordUsageEvent.mockImplementation(async () => {
       // After the action: the session is already there for every other connection.
       expect(await db.$count(sessions)).toBe(1);
@@ -568,6 +571,14 @@ describe("a broken answer of GitHub", () => {
     await expectFailed(await browser.signIn(), browser, "github_error");
     await expectNothingStored();
     expect(revocations()).toEqual([204]);
+  });
+
+  test("a redirect of the account request is not followed", async () => {
+    answerInstead("user", "", 302, { location: `${fake.urls.api}/user?again` });
+    const browser = new Browser();
+
+    await expectFailed(await browser.signIn(), browser, "github_error");
+    expect([requestsTo("user"), revocations()]).toEqual([1, [204]]);
   });
 
   /** Lets the time limit pass as soon as the fake has this request, without waiting for it. */

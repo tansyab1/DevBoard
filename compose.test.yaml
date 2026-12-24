@@ -47,7 +47,6 @@ services:
         aliases: [github.test]
 
   worker:
-    restart: on-failure
     environment:
       <<: *settings
       GITHUB_API_URL: http://github.test:4010

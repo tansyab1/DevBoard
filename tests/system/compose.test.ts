@@ -52,14 +52,25 @@ test("compose.test.yaml starts proxy, web, worker, migrate, db and the fake GitH
   for (const service of ["proxy", "web", "db", "fake-github"] as const) {
     expect((await stack.inspect(service)).State.Status, service).toBe("running");
   }
-  // `worker` is an empty entry point until T-038, so it ends at once, and without an error.
-  for (const service of ["migrate", "worker"] as const) {
-    expect((await stack.inspect(service)).State, service).toMatchObject({
-      Status: "exited",
-      ExitCode: 0,
-    });
-  }
+  expect((await stack.inspect("migrate")).State).toMatchObject({ Status: "exited", ExitCode: 0 });
   expect(await stack.logs("migrate")).toContain("Applied 0001_roles");
+});
+
+test("worker works at its first start, and says so only inside its container", async () => {
+  const ask = `fetch("http://127.0.0.1:9464/healthz")
+    .then(async (answer) => console.log(answer.status, await answer.text()), () => process.exit(1))`;
+  // `standby` until it has held the lock for 15 seconds.
+  await vi.waitFor(async () => {
+    const answer = await stack.exec("worker", ["node", "-e", ask]);
+    expect(answer.trim()).toBe('200 {"status":"ok"}');
+  }, WAIT);
+
+  const format = "{{.State.Status}} {{.RestartCount}} {{json .NetworkSettings.Ports}}";
+  const state = await docker("inspect", "--format", format, await idOf("worker"));
+  const [status, restarts, ports = ""] = state.trim().split(" ");
+  expect([status, restarts]).toEqual(["running", "0"]);
+  // An exposed port that is not published has the value null.
+  expect(Object.values(JSON.parse(ports) as Record<string, unknown>).filter(Boolean)).toEqual([]);
 });
 
 const idOf = async (service: Service) =>
@@ -72,7 +83,7 @@ test("the fake GitHub answers under the names that web and worker use", async ()
     const own = await stack.exec("web", ["node", "-e", ask("http://localhost:4010/zen-missing")]);
     expect(Number(own)).toBeGreaterThanOrEqual(400);
   }, WAIT);
-  // `worker` has ended, so a new container of the same service asks.
+  // Not the running worker but a new container of the same service asks, with the same network and names.
   const command = ["run", "--rm", "--no-deps", "worker", "node", "-e"];
   for (const port of [4010, 4012, 4013, 4014]) {
     const status = await stack.compose([...command, ask(`http://github.test:${port}/missing`)]);

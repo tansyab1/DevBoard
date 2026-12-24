@@ -92,8 +92,6 @@ services:
 
   worker:
     <<: *app
-    # An empty entry point until T-038: it ends at once with 0, and Docker starts it again, at most once a
-    # minute after some tries. T-038 brings `/healthz` on port 9464, which the health check then calls.
     command: [node, --conditions=react-server, --enable-source-maps, dist/worker/main.js]
     environment:
       <<: *settings
@@ -101,6 +99,7 @@ services:
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
       APP_ENCRYPTION_KEY_FILE: ${APP_ENCRYPTION_KEY_FILE:+/run/secrets/app_encryption_key}
     secrets: [database_url, github_app_key, app_encryption_key]
+    volumes: ["db-authority:/run/db-authority:ro"]
     networks: [outbound, data]
     depends_on:
       db: { condition: service_healthy }

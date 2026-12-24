@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { basename, extname, join, relative } from "node:path";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 import ts from "typescript";
 
 /*
@@ -35,19 +35,39 @@ export const PUBLIC_ROUTES: ReadonlyMap<string, "public" | "signature"> = new Ma
   ["/healthz", "public"],
   ["/readyz", "public"],
 ]);
-/** Files around every page, also the public ones. They must show nothing of the owner. */
-const PUBLIC_SHELLS = ["app/layout.tsx"];
+/**
+ * Files around every page, also the public ones, with what each may import beside `VIEW_ONLY`. They must
+ * show nothing of the owner.
+ */
+const PUBLIC_SHELLS: ReadonlyMap<string, readonly string[]> = new Map([
+  [
+    "app/layout.tsx",
+    [
+      "next",
+      "react-dom",
+      "@/i18n/intl-provider",
+      "@/i18n/catalogue",
+      "./fonts.css",
+      "./globals.css",
+    ],
+  ],
+]);
 /** Files of metadata routes, such as an icon. They are public, so each one is listed here. */
 const PUBLIC_METADATA: readonly string[] = [];
+/** Files of `public/`. Next.js serves them to everybody, so each one is listed here. */
+const PUBLIC_FILES: readonly string[] = [];
 /** Pages that get their check later. Until then they may use nothing, so there is nothing to protect. */
 const WAITING_FOR_CHECK: ReadonlyMap<string, string> = new Map([["app/(owner)/page.tsx", "T-034"]]);
 
 const KIT = "@/app/api/_route/define-route";
 const PAGE_GUARD = "@/features/auth/infrastructure/owner-page";
+const PAGE_GUARD_NAME = "requireOwnerPage";
 
 const METHODS = new Set(["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]);
 const READS = new Set(["GET", "HEAD"]);
 const CODE = new Set([".ts", ".tsx", ".js", ".jsx"]);
+/** Next.js makes no route of these, but other files can import them. */
+const OTHER_MODULES = new Set([".mjs", ".cjs", ".mts", ".cts"]);
 const STYLES = ".css";
 const TEST = /\.test\.tsx?$/;
 const GUARDED = new Set(["page", "layout", "template", "default"]);
@@ -62,23 +82,67 @@ const FALLBACKS = new Set([
   "unauthorized",
 ]);
 /** What a fallback may import: nothing that reads data. */
-const VIEW_ONLY = /^(?:react|next\/link|next-intl|lucide-react|@\/(?:components|hooks|lib)\/.+)$/;
+const VIEW_ONLY =
+  /^(?:react|next\/link|next-intl|lucide-react|@\/(?:components|hooks|lib)(?:\/[\w-]+(?:\.[\w-]+)*)+)$/;
+/** What reaches data without an import. */
+const DATA_GLOBALS = new Set(["fetch", "process", "globalThis"]);
+/** `..` behind the alias leaves the folder that the path seems to name. */
+const WAY_UP = /^@\/(?:.*\/)?\.\.(?:\/|$)/;
 const METADATA =
   /^(?:favicon|robots|manifest|sitemap|(?:icon|apple-icon|opengraph-image|twitter-image)\d*)\.(?:alt\.)?\w+$/;
 const FIXED_PAGE_EXPORTS = new Set(["metadata", "viewport", "dynamic", "runtime", "maxDuration"]);
 const COMPUTED_PAGE_EXPORTS = new Set(["generateMetadata", "generateViewport"]);
 
-/** Reads the files of these folders. Throws for a link, because its target could be anywhere. */
-export function readFiles(root: string, folders: readonly string[]): SourceFile[] {
-  return folders.flatMap((folder) =>
-    readdirSync(join(root, folder), { recursive: true, withFileTypes: true }).flatMap((item) => {
-      const path = relative(root, join(item.parentPath, item.name)).replaceAll("\\", "/");
-      if (item.isDirectory()) return [];
-      if (!item.isFile()) throw new Error(`${path} is no ordinary file`);
-      const isCode = CODE.has(extname(path));
-      return [{ path, source: isCode ? readFileSync(join(root, path), "utf8") : "" }];
-    }),
+/** In the root folder: other routers, what runs before every page, and what configures Next.js. */
+const ROOT_ENTRY = /^(?:pages|src|(?:proxy|middleware|next\.config)\..+)$/;
+/** `proxy.ts` comes with T-011. A test reads `next.config.ts`. */
+const KNOWN_ROOT_ENTRIES = new Set(["proxy.ts", "next.config.ts"]);
+/** Folders that tools fill. Names with a dot at the start are left out as well. */
+const NOT_SOURCE = new Set([
+  "node_modules",
+  "coverage",
+  "dist",
+  "build",
+  "out",
+  "playwright-report",
+  "test-results",
+]);
+
+/** Reads files, and all files of folders. Throws for a link, because its target could be anywhere. */
+export function readFiles(root: string, names: readonly string[]): SourceFile[] {
+  return names.flatMap((name) => {
+    const item = lstatSync(join(root, name));
+    if (item.isDirectory()) {
+      return readFiles(
+        root,
+        readdirSync(join(root, name)).map((child) => `${name}/${child}`),
+      );
+    }
+    if (!item.isFile()) throw new Error(`${name} is no ordinary file`);
+    const isCode = CODE.has(extname(name)) || OTHER_MODULES.has(extname(name));
+    return [{ path: name, source: isCode ? readFileSync(join(root, name), "utf8") : "" }];
+  });
+}
+
+/** Every file of the project that can hold code. A new folder counts without being named here. */
+export function readSources(root: string): SourceFile[] {
+  const isSource = (name: string) => !name.startsWith(".") && !NOT_SOURCE.has(name);
+  return readFiles(root, readdirSync(root).filter(isSource));
+}
+
+/** What Next.js serves or runs beside `app/`: one text for each file that nobody has listed. */
+export function inspectRoot(root: string): string[] {
+  const names = readdirSync(root);
+  const entries = names.filter(
+    (name) => ROOT_ENTRY.test(name) && !TEST.test(name) && !KNOWN_ROOT_ENTRIES.has(name),
   );
+  const served = readFiles(root, names.includes("public") ? ["public"] : [])
+    .map(({ path }) => path)
+    .filter((path) => !PUBLIC_FILES.includes(path));
+  return [
+    ...entries.map((name) => `${name}: Next.js would serve it, run it or read its settings`),
+    ...served.map((path) => `${path}: a public file must be listed`),
+  ];
 }
 
 /** What answers requests, and one text for each problem. */
@@ -93,7 +157,7 @@ export function inspectApp(files: readonly SourceFile[]): { entries: Entry[]; pr
 }
 
 interface Result {
-  readonly entry?: Entry;
+  readonly entry?: Entry | undefined;
   readonly problems: readonly string[];
 }
 
@@ -104,7 +168,13 @@ function inspectFile(file: SourceFile): Result {
   if (TEST.test(path)) return { problems: [] };
   if (isServerAction(file))
     return { problems: ["a server action is an entry point without a guard"] };
+  const { entry, problems } = inspectKind(file, name, extension);
+  const isUp = CODE.has(extension) && modulesOf(parse(file)).some((from) => WAY_UP.test(from));
+  return { entry, problems: [...problems, ...(isUp ? ["an import with `..` behind `@/`"] : [])] };
+}
 
+function inspectKind(file: SourceFile, name: string, extension: string): Result {
+  const { path } = file;
   // Next.js serves nothing from a folder whose name starts with an underscore.
   const isPrivate = path
     .split("/")
@@ -125,7 +195,7 @@ function inspectFile(file: SourceFile): Result {
     const entry = { file: path, url, kind, methods: {} };
     return { entry, problems: pageProblems(file, kind, url) };
   }
-  return { problems: FALLBACKS.has(kind) ? fallbackProblems(file) : [] };
+  return { problems: FALLBACKS.has(kind) ? viewProblems(file) : [] };
 }
 
 /** The address as the contract writes it. Next.js drops groups and slots and decodes the rest. */
@@ -226,14 +296,17 @@ function accessOf(definition: ts.Expression, url: string): Access | undefined {
 }
 
 function pageProblems(file: SourceFile, kind: string, url: string): string[] {
-  const isPublic =
-    kind === "page" ? PUBLIC_ROUTES.get(url) === "public" : PUBLIC_SHELLS.includes(file.path);
-  if (isPublic) return [];
+  if (kind === "page" && PUBLIC_ROUTES.get(url) === "public") return [];
+  const shellImports = PUBLIC_SHELLS.get(file.path);
+  if (shellImports) return viewProblems(file, shellImports);
   const tree = parse(file);
   if (WAITING_FOR_CHECK.has(file.path) && usesNothing(tree)) return [];
 
-  const guard = localNameOf(tree, PAGE_GUARD, "requireOwnerPage");
+  const guard = localNameOf(tree, PAGE_GUARD, PAGE_GUARD_NAME);
   const problems: string[] = [];
+  if (some(tree, isOtherUseOfGuard)) {
+    problems.push(`${PAGE_GUARD_NAME} may only be imported under this name and called`);
+  }
   let hasView = false;
   for (const node of tree.statements) {
     if (ts.isExportDeclaration(node) || ts.isExportAssignment(node)) {
@@ -252,24 +325,81 @@ function pageProblems(file: SourceFile, kind: string, url: string): string[] {
       }
       continue;
     }
-    const names = ts.isVariableStatement(node)
-      ? node.declarationList.declarations.map(({ name }) => name.getText(tree))
-      : ["of an unknown kind"];
-    for (const name of names) {
-      if (!FIXED_PAGE_EXPORTS.has(name)) problems.push(`the export ${name}`);
+    if (!ts.isVariableStatement(node)) {
+      problems.push("the export of an unknown kind");
+      continue;
+    }
+    const isConst = (node.declarationList.flags & ts.NodeFlags.Const) !== 0;
+    for (const { name, initializer } of node.declarationList.declarations) {
+      const text = name.getText(tree);
+      if (!FIXED_PAGE_EXPORTS.has(text)) problems.push(`the export ${text}`);
+      // The module runs without a check, so what it computes is there for everybody.
+      if (!isConst || !isLiteral(initializer) || some(tree, isOtherUseOf(name, text))) {
+        problems.push(`${text} must be a constant of literal values that nothing else uses`);
+      }
     }
   }
   return hasView ? problems : [...problems, "no page was found"];
 }
 
 function startsWithGuard(node: ts.FunctionDeclaration, guard: string | undefined): boolean {
-  // A default value would run before the check.
-  if (node.parameters.some(({ initializer }) => initializer)) return false;
+  // A default value or a computed name would run before the check, however deep it stands.
+  if (node.parameters.some((parameter) => some(parameter, runsCode))) return false;
   const first = node.body?.statements[0];
   if (!first || !ts.isExpressionStatement(first) || !ts.isAwaitExpression(first.expression)) {
     return false;
   }
   return callOf(first.expression.expression, guard) !== undefined;
+}
+
+const runsCode = (node: ts.Node): boolean =>
+  ts.isComputedPropertyName(node) ||
+  ((ts.isParameter(node) || ts.isBindingElement(node)) && node.initializer !== undefined);
+
+/**
+ * Every place with the name of the guard, except its import and a call. Anything else could give the name
+ * another meaning: an inner function, a parameter, a variable or another import.
+ */
+function isOtherUseOfGuard(node: ts.Node): boolean {
+  if (!ts.isIdentifier(node) || node.text !== PAGE_GUARD_NAME) return false;
+  const { parent } = node;
+  if (ts.isCallExpression(parent)) return parent.expression !== node;
+  // An import of this name from elsewhere is found too, because the page then starts with no guard.
+  return !ts.isImportSpecifier(parent) || parent.propertyName !== undefined;
+}
+
+/** Another place with this name that is not only the name of a property. */
+const isOtherUseOf =
+  (declared: ts.Node, text: string) =>
+  (node: ts.Node): boolean =>
+    ts.isIdentifier(node) &&
+    node.text === text &&
+    node !== declared &&
+    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+    !(ts.isPropertyAssignment(node.parent) && node.parent.name === node) &&
+    !ts.isPropertySignature(node.parent);
+
+/** A value that stands in the file as it is, without a name, a call or a getter. */
+function isLiteral(node: ts.Expression | undefined): boolean {
+  if (!node) return false;
+  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return isLiteral(node.expression);
+  if (ts.isPrefixUnaryExpression(node)) return ts.isNumericLiteral(node.operand);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.every(isLiteral);
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.every(
+      (property) =>
+        ts.isPropertyAssignment(property) &&
+        !ts.isComputedPropertyName(property.name) &&
+        isLiteral(property.initializer),
+    );
+  }
+  return (
+    ts.isStringLiteralLike(node) ||
+    ts.isNumericLiteral(node) ||
+    [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(
+      node.kind,
+    )
+  );
 }
 
 function some(node: ts.Node, test: (node: ts.Node) => boolean): boolean {
@@ -293,15 +423,39 @@ const usesNothing = (tree: ts.SourceFile): boolean =>
       ts.isAwaitExpression(node),
   );
 
-function fallbackProblems(file: SourceFile): string[] {
+/** A view that everybody can get: it may show what is the same for all, and reach no data. */
+function viewProblems(file: SourceFile, furtherImports: readonly string[] = []): string[] {
   const tree = parse(file);
-  if (some(tree, isDynamicImport)) return ["a view without a check may not load other modules"];
-  return tree.statements.flatMap((node) => {
-    if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) return [];
-    const from = node.moduleSpecifier;
-    if (!from || (ts.isStringLiteral(from) && VIEW_ONLY.test(from.text))) return [];
-    return [`a view without a check may not use ${from.getText(tree)}`];
-  });
+  const problems = modulesOf(tree)
+    .filter((from) => !VIEW_ONLY.test(from) && !furtherImports.includes(from))
+    .map((from) => `a view without a check may not use ${from}`);
+  if (some(tree, isDynamicImport)) problems.push("a view without a check may not load modules");
+  if (some(tree, namesDataGlobal)) {
+    problems.push(`a view without a check may not use ${[...DATA_GLOBALS].join(", ")}`);
+  }
+  return problems;
+}
+
+const namesDataGlobal = (node: ts.Node): boolean =>
+  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && DATA_GLOBALS.has(node.text);
+
+/** The modules that a file names, in every way of loading one. */
+function modulesOf(tree: ts.SourceFile): string[] {
+  const modules: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const from =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? node.moduleSpecifier
+        : ts.isExternalModuleReference(node)
+          ? node.expression
+          : isDynamicImport(node)
+            ? (node as ts.CallExpression).arguments[0]
+            : undefined;
+    if (from && ts.isStringLiteralLike(from)) modules.push(from.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return modules;
 }
 
 /** Whether `"use server"` stands at the start of the file or of a function in it. */

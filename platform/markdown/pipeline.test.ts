@@ -407,12 +407,18 @@ describe("limits", () => {
   });
 
   test("the limit of the HTML counts bytes, not characters", () => {
-    const markdown = "é".repeat(MAX_HTML_BYTES / 2);
-    expect(render(markdown, FILE)).toEqual({ ok: false, code: "too_large" });
-    // The limit itself is allowed: the tags take 7 bytes, and one "a" makes the number even.
-    const fits = `a${markdown.slice(4)}`;
-    expect(render(fits, FILE)).toEqual({ ok: true, html: `<p>${fits}</p>` });
-    expect(render(`a${fits}`, FILE)).toEqual({ ok: false, code: "too_large" });
+    // Most of it is one address used often, which is quick to parse.
+    const links = "[a] ".repeat(500);
+    const address = `[a]: https://example.com/${"a".repeat(10_000)}`;
+    const ofBytes = (bytes: number) =>
+      render(`${links}\n\n${"a".repeat(bytes % 2)}${"é".repeat(bytes / 2)}\n\n${address}`, FILE);
+
+    const least = ofBytes(2);
+    const left = MAX_HTML_BYTES - Buffer.byteLength(least.ok ? least.html : "") + 2;
+    expect(left).toBeGreaterThan(10_000);
+    // Two bytes for each "é", so both are far from the limit in characters.
+    expect(ofBytes(left)).toMatchObject({ ok: true });
+    expect(ofBytes(left + 1)).toEqual({ ok: false, code: "too_large" });
   });
 
   /** The limit is 5 seconds. The rest is for a busy machine, which takes longer to stop a thread. */

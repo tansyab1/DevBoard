@@ -1,14 +1,12 @@
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { readConfig } from "@/platform/config";
 import { loadAppKey } from "@/platform/seal";
-import { watchOutput } from "../../tests/helpers/child-output";
 import {
   ADDRESS,
   ANSWER,
@@ -21,18 +19,17 @@ import {
   attack,
   attackerCode,
   bare,
+  createApp,
+  finish,
   formOf,
   openForm,
   printedSettings,
-  send,
   visit,
 } from "../../tests/helpers/register-pages";
 import { OWNER } from "../fake-github/app";
 import { startFakeGithub, type FakeGithub } from "../fake-github/server";
 
-const PROCESS_TIMEOUT = 60_000;
 const HALF_HOUR = 30 * 60_000;
-const ROOT = resolve(import.meta.dirname, "../..");
 const ENCRYPTION_KEY = randomBytes(32).toString("base64");
 const APP_URL = "http://localhost:3000";
 const KEY_FILE = "github-app.key.sealed";
@@ -83,19 +80,6 @@ afterEach(async () => {
   await fake.close();
   fs.rmSync(base, { recursive: true, force: true });
 });
-
-/** What the owner's browser does, up to the address to which GitHub sends it back. */
-async function createApp(address: string) {
-  const { cookie, page: first } = await openForm(address);
-  const form = formOf(first.text);
-  const confirm = formOf((await send(form.action, form.fields)).text);
-  const created = await send(new URL(confirm.action, fake.urls.web), confirm.fields);
-  const manifest = JSON.parse(form.fields.manifest ?? "") as Record<string, unknown>;
-  return { cookie, callback: String(created.headers.location), manifest, first };
-}
-
-const finish = ({ callback, cookie }: { callback: string; cookie: string }) =>
-  visit(callback, { headers: { cookie } });
 
 const answerWith = (body: unknown, status = 201) =>
   fake.control.addFault({
@@ -155,7 +139,7 @@ const expectNothingSaved = () => expect(fs.readdirSync(base)).toEqual(["devboard
 describe("registers the App", () => {
   test("the manifest asks for four read permissions and no write, and the App is private", async () => {
     const command = start(target);
-    const app = await createApp(await command.address());
+    const app = await createApp(await command.address(), fake.urls.web);
     await finish(app);
     await command.ended;
 
@@ -166,7 +150,7 @@ describe("registers the App", () => {
   test("the key is sealed and never printed", async () => {
     answerWith(ANSWER);
     const command = start(target);
-    const app = await createApp(await command.address());
+    const app = await createApp(await command.address(), fake.urls.web);
     const last = await finish(app);
     const { exitCode } = await command.ended;
 
@@ -193,7 +177,7 @@ describe("registers the App", () => {
     const umask = process.umask(0);
     try {
       const command = start(target);
-      await finish(await createApp(await command.address()));
+      await finish(await createApp(await command.address(), fake.urls.web));
       await command.ended;
     } finally {
       process.umask(umask);
@@ -209,7 +193,7 @@ describe("registers the App", () => {
 
   test("web and worker accept the settings that it prints", async () => {
     const command = start(target);
-    await finish(await createApp(await command.address()));
+    await finish(await createApp(await command.address(), fake.urls.web));
     const { output } = await command.ended;
     const settings = printedSettings(output);
     const common = { DEVBOARD_ENV: "production", APP_URL: "https://devboard.example.com" };
@@ -233,7 +217,7 @@ describe("registers the App", () => {
   test("without a webhook secret there is no file and no setting for it", async () => {
     answerWith({ ...ANSWER, webhook_secret: null });
     const command = start(target);
-    await finish(await createApp(await command.address()));
+    await finish(await createApp(await command.address(), fake.urls.web));
     const { output, exitCode } = await command.ended;
 
     expect(exitCode).toBe(0);
@@ -244,7 +228,7 @@ describe("registers the App", () => {
   test("a path with a space is printed in quotes", async () => {
     target = join(base, "my app");
     const command = start(target);
-    await finish(await createApp(await command.address()));
+    await finish(await createApp(await command.address(), fake.urls.web));
     const { output } = await command.ended;
     expect(output).toContain(`GITHUB_APP_KEY_SEALED_FILE='${join(target, KEY_FILE)}'`);
   });
@@ -254,7 +238,7 @@ describe("registers the App", () => {
     const text = `APP_ENCRYPTION_KEY=${ENCRYPTION_KEY}\nOWNER_GITHUB_ID=${OWNER.id}\nGITHUB_APP_ID=\n`;
     fs.writeFileSync(".env", text);
     const command = start(target);
-    await finish(await createApp(await command.address()));
+    await finish(await createApp(await command.address(), fake.urls.web));
     const { output, exitCode } = await command.ended;
 
     expect(exitCode).toBe(0);
@@ -265,7 +249,7 @@ describe("registers the App", () => {
   test("says so when another account than the one in .env made the App", async () => {
     fs.writeFileSync(".env", "OWNER_GITHUB_ID=5\n");
     const command = start(target);
-    await finish(await createApp(await command.address()));
+    await finish(await createApp(await command.address(), fake.urls.web));
     expect((await command.ended).output).toContain("another GitHub account");
   });
 });
@@ -445,7 +429,7 @@ describe("the page on this computer", () => {
 
   test("a wrong or missing state, cookie or code goes no further, and the right one still works", async () => {
     const command = start(target);
-    const { cookie, callback } = await createApp(await command.address());
+    const { cookie, callback } = await createApp(await command.address(), fake.urls.web);
     const change = (edit: (url: URL) => void) => {
       const url = new URL(callback);
       edit(url);
@@ -476,7 +460,7 @@ describe("the page on this computer", () => {
     });
     const command = start(target);
     const address = await command.address();
-    const app = await createApp(address);
+    const app = await createApp(address, fake.urls.web);
     const first = finish(app);
     await vi.waitFor(() =>
       expect(fake.control.requests({ kind: "manifest_conversion" })).toHaveLength(1),
@@ -514,7 +498,7 @@ describe("another program on this computer", () => {
     expect(fake.control.requests({ kind: "manifest_conversion" })).toEqual([]);
 
     // The owner can still go on.
-    await finish(await createApp(address));
+    await finish(await createApp(address, fake.urls.web));
     const { output, exitCode } = await command.ended;
     expect(exitCode).toBe(0);
     expect(printedSettings(output).OWNER_GITHUB_ID).toBe(String(OWNER.id));
@@ -539,7 +523,7 @@ describe("the question before anything is saved", () => {
   /** Runs the flow up to the question. */
   async function ask() {
     const command = start(target);
-    const last = await finish(await createApp(await command.address()));
+    const last = await finish(await createApp(await command.address(), fake.urls.web));
     // The browser does not wait for the terminal.
     expect(last.status).toBe(200);
     await vi.waitFor(() => expect(command.output()).toMatch(/\n> /));
@@ -645,7 +629,7 @@ describe("ends without an App", () => {
   /** The whole flow with a failure at its end. The browser hears about one of GitHub's answer too. */
   async function fail(prepare: () => void = () => undefined, status = 502) {
     const command = start(target);
-    const app = await createApp(await command.address());
+    const app = await createApp(await command.address(), fake.urls.web);
     prepare();
     const last = await finish(app);
     const result = await command.ended;
@@ -752,7 +736,7 @@ describe("ends without an App", () => {
       fake.control.addFault({ match: { kind: "manifest_conversion" }, effect: { type: "hang" } });
       const listeners = process.listenerCount(signal);
       const command = start(target);
-      const last = finish(await createApp(await command.address()));
+      const last = finish(await createApp(await command.address(), fake.urls.web));
       await vi.waitFor(() =>
         expect(fake.control.requests({ kind: "manifest_conversion" })).toHaveLength(1),
       );
@@ -773,7 +757,7 @@ describe("ends without an App", () => {
   test("with a browser that is gone", async () => {
     answerWith(ANSWER);
     const command = start(target);
-    const app = await createApp(await command.address());
+    const app = await createApp(await command.address(), fake.urls.web);
     const request = httpRequest(app.callback, { headers: { cookie: app.cookie } });
     request.on("error", () => undefined);
     fake.control.clearFaults();
@@ -798,33 +782,3 @@ describe("ends without an App", () => {
     expect(output).toContain("unexpected");
   });
 });
-
-test(
-  "runs as a process, without a secret in its arguments, and ends by itself",
-  async () => {
-    const args = [
-      join(ROOT, "node_modules/tsx/dist/cli.mjs"),
-      `--tsconfig=${join(ROOT, "tsconfig.json")}`,
-      "--conditions=react-server",
-      join(ROOT, "tools/github-app/register.ts"),
-      target,
-    ];
-    // A pipe that says it is a terminal. The rest is the real process.
-    const terminal = "data:text/javascript,process.stdin.isTTY = true";
-    args.splice(2, 0, "--import", terminal);
-    const child = spawn(process.execPath, args);
-    const { until, exited, output } = watchOutput(child);
-    const address = await until((text) => ADDRESS.exec(text)?.[0]);
-    await finish(await createApp(address));
-    await until((text) => /\n> $/.exec(text)?.[0]);
-    child.stdin.write(`save ${OWNER.login}\n`);
-
-    expect(await exited).toBe(0);
-    for (const secret of [read(CLIENT_FILE), read(WEBHOOK_FILE), ENCRYPTION_KEY]) {
-      expect(output()).not.toContain(secret);
-      expect(child.spawnargs.join(" ")).not.toContain(secret);
-    }
-    expect(output()).not.toContain("PRIVATE KEY");
-  },
-  PROCESS_TIMEOUT,
-);

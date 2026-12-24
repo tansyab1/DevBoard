@@ -5,8 +5,10 @@ import { afterAll, beforeAll } from "vitest";
 import { openDatabase, type Database } from "@/platform/db";
 import { applyMigrations } from "@/platform/db/migrator";
 import { certificatePath, PostgresContainer, SUPERUSER } from "./container";
+import { startWithin, type ContainerStart } from "./start";
 
-const OWNER_ROLE = "devboard_owner";
+/** Runs the migrations. */
+export const OWNER_ROLE = "devboard_owner";
 /** The name that `db/migrations/0001_roles` gives the runtime role. */
 export const RUNTIME_ROLE = "devboard_app";
 const TEMPLATE = "devboard_template";
@@ -39,11 +41,18 @@ export interface TestPostgres {
  * one, so tests can also run at the same time.
  */
 export function setupPostgres(): TestPostgres {
+  let start: ContainerStart<StartedPostgreSqlContainer> | undefined;
   let server: Server | undefined;
   beforeAll(async () => {
-    server = await startServer();
+    const password = randomBytes(16).toString("hex");
+    start = startWithin(new PostgresContainer(password));
+    server = await setUpServer(await start.ready, password);
   });
-  afterAll(() => server?.stop());
+  // Vitest calls this also when the hook above has failed or taken too long.
+  afterAll(async () => {
+    await server?.closePools();
+    await start?.cleanUp();
+  });
 
   const running = () => {
     if (!server) throw new Error("PostgreSQL runs only inside tests and hooks of this file.");
@@ -58,12 +67,13 @@ export function setupPostgres(): TestPostgres {
 }
 
 interface Server extends TestPostgres {
-  stop(): Promise<void>;
+  closePools(): Promise<void>;
 }
 
-async function startServer(): Promise<Server> {
-  const password = randomBytes(16).toString("hex");
-  const container = await new PostgresContainer(password).start();
+async function setUpServer(
+  container: StartedPostgreSqlContainer,
+  password: string,
+): Promise<Server> {
   const pools: Database[] = [];
 
   const url = (role: string, database: string) =>
@@ -95,28 +105,20 @@ async function startServer(): Promise<Server> {
     return { name, appUrl, ownerUrl, app: open(appUrl), owner: open(ownerUrl) };
   }
 
-  async function stop(): Promise<void> {
-    await Promise.all(pools.map((pool) => pool.$client.end()));
-    // Docker removes the container itself once it has stopped.
-    await container.stop({ remove: false });
-  }
+  // An ordinary role, so that the migrations are tested without the rights of a superuser.
+  await asSuperuser(`CREATE ROLE ${OWNER_ROLE} LOGIN CREATEROLE PASSWORD '${password}'`);
+  await asSuperuser(`CREATE DATABASE ${TEMPLATE} OWNER ${OWNER_ROLE}`);
+  await applyMigrations({ connectionString: url(OWNER_ROLE, TEMPLATE) });
+  await asSuperuser(`ALTER ROLE ${RUNTIME_ROLE} LOGIN PASSWORD '${password}'`);
 
-  try {
-    // An ordinary role, so that the migrations are tested without the rights of a superuser.
-    await asSuperuser(`CREATE ROLE ${OWNER_ROLE} LOGIN CREATEROLE PASSWORD '${password}'`);
-    await asSuperuser(`CREATE DATABASE ${TEMPLATE} OWNER ${OWNER_ROLE}`);
-    await applyMigrations({ connectionString: url(OWNER_ROLE, TEMPLATE) });
-    await asSuperuser(`ALTER ROLE ${RUNTIME_ROLE} LOGIN PASSWORD '${password}'`);
-  } catch (error) {
-    await stop();
-    throw error;
-  }
   return {
     createDatabase,
     dumpSchema: ({ name }) => dumpSchema(container, name),
     asSuperuser,
     certificate: (name) => run(container, ["cat", certificatePath(name)]),
-    stop,
+    closePools: async () => {
+      await Promise.all(pools.map((pool) => pool.$client.end()));
+    },
   };
 }
 

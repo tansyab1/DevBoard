@@ -1,7 +1,13 @@
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { randomUUID } from "node:crypto";
+import { getContainerRuntimeClient } from "testcontainers";
 
 export const SUPERUSER = "postgres";
 const IMAGE = "postgres:18";
+/** On every container of this file, with a value of its own, so that nothing else is ever removed. */
+const LABEL = "devboard.test-container";
+/** Docker's answers when a container does not exist, or when its removal has already begun. */
+const GONE = [404, 409];
 const CERTIFICATES = "/tmp/devboard-tls";
 
 /** Longer than any test file. The container then ends and removes itself, also after a killed run. */
@@ -47,6 +53,10 @@ exec timeout ${MAX_LIFETIME_SECONDS} docker-entrypoint.sh "$@"
  * - Testcontainers' own clean-up container is off: it is one more image and needs the Docker socket.
  */
 export class PostgresContainer extends PostgreSqlContainer {
+  readonly label = `${LABEL}=${randomUUID()}`;
+  /** What Docker is doing during `start()`. */
+  step = "creating the container";
+
   constructor(password: string) {
     super(IMAGE);
     this.withUsername(SUPERUSER)
@@ -58,7 +68,37 @@ export class PostgresContainer extends PostgreSqlContainer {
         "postgres",
         ...Object.entries(SETTINGS).flatMap(([name, value]) => ["-c", `${name}=${value}`]),
       ])
+      .withLabels(Object.fromEntries([this.label.split("=")]) as Record<string, string>)
       .withAutoCleanup(false);
+  }
+
+  protected override containerCreated(): Promise<void> {
+    this.step = "starting the container";
+    return Promise.resolve();
+  }
+
+  protected override containerStarting(): Promise<void> {
+    this.step = "waiting for PostgreSQL in the container";
+    return Promise.resolve();
+  }
+
+  /** The IDs of what Docker still has of this container: one or none, in any state. */
+  async remains(): Promise<string[]> {
+    const { dockerode } = (await getContainerRuntimeClient()).container;
+    const found = await dockerode.listContainers({ all: true, filters: { label: [this.label] } });
+    return found.map(({ Id }) => Id);
+  }
+
+  /** Removes it in any state. Does nothing if Docker has already done so, or is doing it. */
+  async remove(): Promise<void> {
+    const { dockerode } = (await getContainerRuntimeClient()).container;
+    for (const id of await this.remains()) {
+      try {
+        await dockerode.getContainer(id).remove({ force: true, v: true });
+      } catch (error) {
+        if (!GONE.includes((error as { statusCode?: number }).statusCode ?? 0)) throw error;
+      }
+    }
   }
 
   protected override beforeContainerCreated(): Promise<void> {

@@ -104,6 +104,18 @@ services:
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # 200 also for a standby. It fails when no tick has finished for 3 minutes (ADR-0008).
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1:9464/healthz")
+          .then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
 
   migrate:
     <<: *app

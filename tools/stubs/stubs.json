@@ -1,0 +1,317 @@
+[
+  {
+    "file": "app/api/_route/guards/rate-limit.ts",
+    "createdBy": "T-014",
+    "replacedBy": "T-015"
+  },
+  {
+    "file": "app/api/_route/guards/owner.ts",
+    "createdBy": "T-014",
+    "replacedBy": "T-028"
+  },
+  {
+    "file": "app/api/_route/guards/csrf.ts",
+    "createdBy": "T-014",
+    "replacedBy": "T-028"
+  },
+  {
+    "file": "worker/heartbeat.ts",
+    "createdBy": "T-038",
+    "replacedBy": "T-158"
+  },
+  {
+    "file": "worker/register.ts",
+    "createdBy": "T-038",
+    "replacedBy": "T-040"
+  },
+  {
+    "file": "worker/metrics.ts",
+    "createdBy": "T-038",
+    "replacedBy": "T-119"
+  },
+  {
+    "file": "worker/worker-stop.ts",
+    "createdBy": "T-158",
+    "replacedBy": "T-039"
+  },
+  {
+    "file": "platform/github/breaker/index.ts",
+    "createdBy": "T-043",
+    "replacedBy": "T-044"
+  },
+  {
+    "file": "platform/github/budget/index.ts",
+    "createdBy": "T-043",
+    "replacedBy": "T-045"
+  },
+  {
+    "file": "platform/github/probe.ts",
+    "createdBy": "T-043",
+    "replacedBy": "T-153"
+  },
+  {
+    "file": "features/sync/application/waiting-items.ts",
+    "createdBy": "T-047",
+    "replacedBy": "T-054"
+  },
+  {
+    "file": "app/(owner)/_slots/freshness.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-099"
+  },
+  {
+    "file": "app/(owner)/_slots/refresh-all.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-101"
+  },
+  {
+    "file": "app/(owner)/_slots/refresh-action.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-101"
+  },
+  {
+    "file": "app/(owner)/_slots/theme-toggle.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-035"
+  },
+  {
+    "file": "app/(owner)/_slots/inbox-badge.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-095"
+  },
+  {
+    "file": "app/(owner)/_slots/sync-center.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-101"
+  },
+  {
+    "file": "app/(owner)/_slots/stale-banner.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-101"
+  },
+  {
+    "file": "app/(owner)/_slots/command-palette.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-106"
+  },
+  {
+    "file": "app/(owner)/_slots/shortcuts.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-107"
+  },
+  {
+    "file": "app/(owner)/_slots/owner-menu.tsx",
+    "createdBy": "T-034",
+    "replacedBy": "T-112"
+  },
+  {
+    "file": "features/onboarding/ui/slots/scope.tsx",
+    "createdBy": "T-061",
+    "replacedBy": "T-062"
+  },
+  {
+    "file": "features/onboarding/ui/slots/import.tsx",
+    "createdBy": "T-061",
+    "replacedBy": "T-063"
+  },
+  {
+    "file": "features/portfolio/ui/slots/strip.tsx",
+    "createdBy": "T-073",
+    "replacedBy": "T-074"
+  },
+  {
+    "file": "features/portfolio/ui/slots/states.tsx",
+    "createdBy": "T-073",
+    "replacedBy": "T-074"
+  },
+  {
+    "file": "features/portfolio/ui/slots/toolbar.tsx",
+    "createdBy": "T-073",
+    "replacedBy": "T-076"
+  },
+  {
+    "file": "features/portfolio/ui/slots/cards.tsx",
+    "createdBy": "T-073",
+    "replacedBy": "T-075"
+  },
+  {
+    "file": "features/portfolio/ui/slots/row-actions.tsx",
+    "createdBy": "T-073",
+    "replacedBy": "T-077"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_header-slots/config-warning.tsx",
+    "createdBy": "T-078",
+    "replacedBy": "T-080"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/roadmap.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-081"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/journeys.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-082"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/stage.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-083"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/packages.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-087"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/releases.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-084"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/community.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-090"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/trends.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-091"
+  },
+  {
+    "file": "app/(owner)/apps/[owner]/[repo]/_slots/response-time.tsx",
+    "createdBy": "T-079",
+    "replacedBy": "T-096"
+  },
+  {
+    "file": "app/(owner)/settings/account/_slots/connection.tsx",
+    "createdBy": "T-104",
+    "replacedBy": "T-154"
+  },
+  {
+    "file": "app/(owner)/settings/account/_slots/sign-out.tsx",
+    "createdBy": "T-104",
+    "replacedBy": "T-154"
+  },
+  {
+    "file": "app/(owner)/settings/account/_slots/delete-all.tsx",
+    "createdBy": "T-104",
+    "replacedBy": "T-111"
+  },
+  {
+    "file": "features/inbox/ui/slots/dismiss.tsx",
+    "createdBy": "T-095",
+    "replacedBy": "T-097"
+  },
+  {
+    "file": "features/inbox/ui/slots/states.tsx",
+    "createdBy": "T-095",
+    "replacedBy": "T-098"
+  },
+  {
+    "file": "features/inbox/ui/slots/response-time.tsx",
+    "createdBy": "T-095",
+    "replacedBy": "T-096"
+  },
+  {
+    "file": "features/packages/application/ports/refresh-versions.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-086"
+  },
+  {
+    "file": "features/trends/application/ports/snapshot.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-060"
+  },
+  {
+    "file": "features/trends/application/ports/queue-backfill.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-089"
+  },
+  {
+    "file": "features/inbox/application/ports/waiting.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-092"
+  },
+  {
+    "file": "features/sync/application/ports/start-run.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-054"
+  },
+  {
+    "file": "features/sync/application/ports/queue-app.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-053"
+  },
+  {
+    "file": "features/sync/application/ports/change-interval.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-047"
+  },
+  {
+    "file": "features/repo-content/application/ports/store-documents.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-051"
+  },
+  {
+    "file": "features/repo-content/application/ports/app-settings.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-080"
+  },
+  {
+    "file": "features/portfolio/application/ports/delete-app-data.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-066"
+  },
+  {
+    "file": "features/usage/application/ports/record-event.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-113"
+  },
+  {
+    "file": "features/usage/application/ports/record-freshness.ts",
+    "createdBy": "T-139",
+    "replacedBy": "T-115"
+  },
+  {
+    "file": "worker/handlers/tick.ts",
+    "createdBy": "T-040",
+    "replacedBy": "T-047"
+  },
+  {
+    "file": "worker/handlers/installation-reconcile.ts",
+    "createdBy": "T-040",
+    "replacedBy": "T-058"
+  },
+  {
+    "file": "worker/handlers/app-sync.ts",
+    "createdBy": "T-040",
+    "replacedBy": "T-053"
+  },
+  {
+    "file": "worker/handlers/app-enrich.ts",
+    "createdBy": "T-040",
+    "replacedBy": "T-088"
+  },
+  {
+    "file": "worker/handlers/star-backfill.ts",
+    "createdBy": "T-040",
+    "replacedBy": "T-089"
+  },
+  {
+    "file": "worker/handlers/daily-snapshot.ts",
+    "createdBy": "T-040",
+    "replacedBy": "T-088"
+  },
+  {
+    "file": "worker/handlers/maintenance.ts",
+    "createdBy": "T-040",
+    "replacedBy": "T-114"
+  },
+  {
+    "file": "app/(owner)/settings/apps/page.tsx",
+    "createdBy": "T-104",
+    "replacedBy": "T-105"
+  }
+]

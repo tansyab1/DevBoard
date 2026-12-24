@@ -10,6 +10,14 @@ export const ABSOLUTE_LIMIT_HOURS = 30 * DAY_HOURS;
  */
 export const LAST_USE_STEP_HOURS = 1;
 
+/** The GitHub account that signs in, as GitHub describes it. */
+export interface OwnerAccount {
+  readonly githubUserId: number;
+  readonly login: string;
+  readonly displayName: string | null;
+  readonly avatarUrl: string | null;
+}
+
 const TOKEN_BYTES = 32;
 /** 32 bytes in base64url. */
 const TOKEN = /^[\w-]{43}$/;

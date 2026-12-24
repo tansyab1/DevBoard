@@ -1,9 +1,17 @@
 import { vi } from "vitest";
+import type { OwnerAccount } from "@/features/auth/domain/session";
 import { createLogger, logger } from "@/platform/logging";
 
 /** A configuration of `web`, for routes with real guards. One proxy, so that a test has its own address. */
 export const APP_URL = "https://devboard.test";
 export const OWNER_ID = 4711;
+/** The account of `OWNER_GITHUB_ID`. */
+export const OWNER: OwnerAccount = {
+  githubUserId: OWNER_ID,
+  login: "some-owner",
+  displayName: null,
+  avatarUrl: null,
+};
 const SETTINGS = {
   DEVBOARD_ENV: "test",
   APP_URL,

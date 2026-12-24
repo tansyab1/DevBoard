@@ -9,6 +9,7 @@ import {
   hashSessionToken,
   IDLE_LIMIT_HOURS,
   LAST_USE_STEP_HOURS,
+  type OwnerAccount,
 } from "../domain/session";
 
 const hours = (count: number): SQL => sql`make_interval(hours => ${count})`;
@@ -22,8 +23,9 @@ const isAlive = () =>
   );
 
 /**
- * Whether the token belongs to a session that has not ended, and the owner is still the account that
- * signed in. After a change of `OWNER_GITHUB_ID` the sessions of the previous owner are refused.
+ * Whether the token belongs to a session that has not ended, and the account that signed in last is still
+ * the one of `OWNER_GITHUB_ID`. This refuses the sessions of a previous owner until the new one signs in.
+ * From then on they are gone, because `createSession()` deletes them.
  *
  * Use extends the idle limit. That is an update, so it cannot bring back a session that was deleted
  * in the meantime, and only one of several requests at the same time writes.
@@ -50,16 +52,32 @@ export async function isSessionActive(
 }
 
 /**
- * Stores a new session and returns its token, which exists only in the cookie from then on. Ends the
- * previous session of the same browser, if its cookie holds one.
+ * Signs `owner` in: stores the profile and a new session, and returns the token, which exists only in the
+ * cookie from then on. Ends the previous session of the same browser, if its cookie holds one.
  *
- * The transaction holds the lock on `instance_state`, so "Delete all data" cannot miss the session. The
- * sign-in also writes the owner's profile in it, and all of it counts or nothing (ADR-0007).
+ * A session does not say whose it is. So if the stored profile is of another account, or there is none,
+ * this ends every session first: none of them may count for the new owner. The caller has checked that
+ * the account is the one of `OWNER_GITHUB_ID`.
+ *
+ * The transaction holds the lock on `instance_state`, so "Delete all data" cannot miss the session, and
+ * all of this counts or nothing (ADR-0007).
  */
 export async function createSession(
   tx: LockedTransaction,
+  owner: OwnerAccount,
   previousToken?: string,
 ): Promise<string> {
+  const { githubUserId, login, displayName, avatarUrl } = owner;
+  const profile = { githubUserId, login, displayName, avatarUrl };
+  // Of two sign-ins at the same time, the second waits here and then sees the row of the first.
+  const [stored] = await tx
+    .insert(ownerProfile)
+    .values(profile)
+    .onConflictDoUpdate({ target: ownerProfile.onlyRow, set: profile })
+    .returning({
+      isSameOwner: sql<boolean>`old.github_user_id is not distinct from ${githubUserId}`,
+    });
+  if (!stored?.isSameOwner) await tx.delete(sessions);
   if (previousToken !== undefined) await tx.delete(sessions).where(isSessionOf(previousToken));
   const token = createSessionToken();
   await tx.insert(sessions).values({

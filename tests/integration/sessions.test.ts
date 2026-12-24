@@ -5,6 +5,7 @@ import {
   createSessionToken,
   hashSessionToken,
   sessionCookie,
+  type OwnerAccount,
 } from "@/features/auth/domain/session";
 import { requireOwnerPage } from "@/features/auth/infrastructure/owner-page";
 import {
@@ -32,7 +33,7 @@ import {
   writerFirst,
 } from "../support/deletion-race";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
-import { APP_URL, captureLog, newClient, OWNER_ID, stubWebSettings } from "./support/web";
+import { APP_URL, captureLog, newClient, OWNER, OWNER_ID, stubWebSettings } from "./support/web";
 
 const { getWebDatabase, pageHeaders } = vi.hoisted(() => ({
   getWebDatabase: vi.fn<() => Database>(),
@@ -62,11 +63,10 @@ beforeEach(async () => {
   database = await postgres.createDatabase();
   db = database.app;
   getWebDatabase.mockReturnValue(db);
-  await db.insert(ownerProfile).values({ githubUserId: OWNER_ID, login: "some-owner" });
 });
 
-const signIn = (previousToken?: string) =>
-  signInWithLock(db, (tx) => createSession(tx, previousToken));
+const signIn = (previousToken?: string, account: OwnerAccount = OWNER) =>
+  signInWithLock(db, (tx) => createSession(tx, account, previousToken));
 const cookieOf = (token: string) => sessionCookie(token, APP_URL).split(";")[0] ?? "";
 const get = (cookie?: string) =>
   route(
@@ -277,8 +277,6 @@ describe("a request without a valid session", () => {
   test("the answer and the log do not tell the cases apart", async () => {
     const answers = new Set<string>();
     for (const [, prepare] of refused) {
-      await db.delete(ownerProfile);
-      await db.insert(ownerProfile).values({ githubUserId: OWNER_ID, login: "some-owner" });
       const answer = await get(await prepare());
       const { requestId, ...problem } = (await answer.json()) as Record<string, unknown>;
       expect(requestId).toBeTypeOf("string");
@@ -358,7 +356,7 @@ describe("A new token at each sign-in", () => {
 
     await expect(
       signInWithLock(db, async (tx) => {
-        await createSession(tx, first);
+        await createSession(tx, OWNER, first);
         throw new Error("a later step failed");
       }),
     ).rejects.toThrow("a later step failed");
@@ -375,6 +373,110 @@ describe("A new token at each sign-in", () => {
     >();
     expectTypeOf<Database>().not.toExtend<Parameters<typeof createSession>[0]>();
     expectTypeOf<Database>().not.toExtend<Parameters<typeof endAllSessions>[0]>();
+  });
+});
+
+describe("a change of the owner", () => {
+  const NEXT: OwnerAccount = {
+    githubUserId: OWNER_ID + 1,
+    login: "next-owner",
+    displayName: "Next Owner",
+    avatarUrl: "https://avatars.test/next",
+  };
+  const profile = async () => (await db.select().from(ownerProfile))[0];
+  const hashes = async () => (await db.select().from(sessions)).map(({ tokenHash }) => tokenHash);
+
+  test("the old sessions stay refused after the new owner signs in, and after a change back", async () => {
+    const old = [await signIn(), await signIn()];
+    /** Which of the old sessions and of the new one get in with this `OWNER_GITHUB_ID`. */
+    const activeFor = (ownerId: number, ...tokens: string[]) =>
+      Promise.all([...old, ...tokens].map((token) => isSessionActive(db, token, ownerId)));
+
+    expect(await activeFor(OWNER_ID)).toEqual([true, true]);
+    expect(await activeFor(NEXT.githubUserId)).toEqual([false, false]);
+
+    const next = await signIn(undefined, NEXT);
+    expect(await activeFor(NEXT.githubUserId, next)).toEqual([false, false, true]);
+    expect(await activeFor(OWNER_ID, next)).toEqual([false, false, false]);
+
+    const again = await signIn();
+    expect(await activeFor(OWNER_ID, next, again)).toEqual([false, false, false, true]);
+    expect(await statusOf(old[0] ?? "")).toBe(401);
+    expect(await statusOf(again)).toBe(204);
+  });
+
+  test("the profile is the one of the account that signed in", async () => {
+    await signIn();
+    expect(await profile()).toEqual({ onlyRow: true, ...OWNER });
+
+    await signIn(undefined, NEXT);
+    expect(await profile()).toEqual({ onlyRow: true, ...NEXT });
+  });
+
+  test("the same owner keeps the other sessions, also under a new login name", async () => {
+    const first = await signIn();
+
+    const second = await signIn(undefined, { ...OWNER, login: "renamed" });
+
+    expect([await statusOf(first), await statusOf(second)]).toEqual([204, 204]);
+    expect(await profile()).toMatchObject({ login: "renamed" });
+  });
+
+  test("sessions without a profile belong to nobody, so a sign-in ends them", async () => {
+    const orphan = await signIn();
+    await db.delete(ownerProfile);
+
+    const token = await signIn();
+
+    expect([await statusOf(orphan), await statusOf(token)]).toEqual([401, 204]);
+  });
+
+  test("a sign-in of the new owner that fails ends nothing and changes no profile", async () => {
+    const old = await signIn();
+
+    await expect(
+      signInWithLock(db, async (tx) => {
+        await createSession(tx, NEXT);
+        throw new Error("a later step failed");
+      }),
+    ).rejects.toThrow("a later step failed");
+
+    expect(await statusOf(old)).toBe(204);
+    expect(await profile()).toMatchObject({ githubUserId: OWNER_ID });
+    expect(await db.$count(sessions)).toBe(1);
+  });
+
+  /** Runs both sign-ins so that the second one waits for the first, and gives their tokens. */
+  async function inOrder(first: OwnerAccount, second: OwnerAccount): Promise<[string, string]> {
+    const { token, waiting } = await signInWithLock(db, async (tx) => {
+      const created = await createSession(tx, first);
+      const started = track(signIn(undefined, second));
+      await waitBehind(database.owner, await backendOf(tx), started, "wait for the first sign-in");
+      return { token: created, waiting: started };
+    });
+    const end = await waiting.settled;
+    if (end.status === "rejected") throw end.reason;
+    return [token, end.value];
+  }
+
+  test("two sign-ins of the new owner at the same time: both stay, the old session goes", async () => {
+    await signIn();
+
+    const tokens = await inOrder(NEXT, NEXT);
+
+    expect((await hashes()).toSorted()).toEqual(tokens.map(hashSessionToken).toSorted());
+  });
+
+  test.each([
+    ["with a stored profile", true],
+    ["on an empty database", false],
+  ])("two accounts at the same time, %s: only the stored one has a session", async (_case, has) => {
+    if (has) await signIn();
+
+    const [, second] = await inOrder(OWNER, NEXT);
+
+    expect(await profile()).toMatchObject({ githubUserId: NEXT.githubUserId });
+    expect(await hashes()).toEqual([hashSessionToken(second)]);
   });
 });
 

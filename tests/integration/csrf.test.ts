@@ -6,11 +6,10 @@ import { createSession } from "@/features/auth/infrastructure/sessions";
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
 import { signInWithLock } from "@/platform/db/instance-lock";
-import { ownerProfile } from "@/platform/db/schema";
 import { noContent } from "@/platform/http/respond";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import { setupPostgres } from "./support/postgres";
-import { APP_URL, captureLog, newClient, OWNER_ID, stubWebSettings } from "./support/web";
+import { APP_URL, captureLog, newClient, OWNER, stubWebSettings } from "./support/web";
 
 const { getWebDatabase, recordSecurityEvent } = vi.hoisted(() => ({
   getWebDatabase: vi.fn<() => Database>(),
@@ -37,8 +36,7 @@ beforeEach(async () => {
   recordSecurityEvent.mockClear();
   const { app: db } = await postgres.createDatabase();
   getWebDatabase.mockReturnValue(db);
-  await db.insert(ownerProfile).values({ githubUserId: OWNER_ID, login: "some-owner" });
-  const token = await signInWithLock(db, (tx) => createSession(tx));
+  const token = await signInWithLock(db, (tx) => createSession(tx, OWNER));
   cookie = sessionCookie(token, APP_URL).split(";")[0] ?? "";
 });
 

@@ -47,6 +47,14 @@ describe("the limits of architecture §8", () => {
     expect(allowed(limit + 5, CLIENT, group)).toBe(limit);
   });
 
+  it("pages have a counter of their own with the limit of the reads", () => {
+    const { take, allowed } = limiterAt();
+    const pages = () => take("pages", CLIENT) === undefined;
+
+    expect(allowed(300, CLIENT, "reads")).toBe(300);
+    expect(Array.from({ length: 305 }, pages).filter(Boolean)).toHaveLength(300);
+  });
+
   it("has no other group", () => {
     expect(Object.keys(RATE_LIMITS)).toHaveLength(7);
   });

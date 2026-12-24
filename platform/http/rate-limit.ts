@@ -58,10 +58,11 @@ const ROUTE_GROUPS: Readonly<Record<keyof paths, RouteGroups>> = {
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
- * What the limiter counts apart. Probes are reads with the same limit, but without trusted proxies all
- * clients share a counter, and nobody may use up the one of the probes by reading other routes.
+ * What the limiter counts apart. Probes and pages are reads with the same limit, but without trusted
+ * proxies all clients share a counter, and nobody may use up the one of the probes or of the pages by
+ * reading other routes.
  */
-export type RateLimitCounter = RateLimitGroup | "probes";
+export type RateLimitCounter = RateLimitGroup | "probes" | "pages";
 const PROBES = new Set<keyof paths>(["/healthz", "/readyz"]);
 
 export function rateLimitGroupOf(route: keyof paths, method: string): RateLimitGroup {
@@ -76,7 +77,7 @@ export function rateLimitCounterOf(route: keyof paths, method: string): RateLimi
 }
 
 const limitOf = (counter: RateLimitCounter): number =>
-  RATE_LIMITS[counter === "probes" ? "reads" : counter];
+  RATE_LIMITS[counter === "probes" || counter === "pages" ? "reads" : counter];
 
 interface Counters {
   /** Times of the accepted requests of each client. The client with the oldest last one is first. */

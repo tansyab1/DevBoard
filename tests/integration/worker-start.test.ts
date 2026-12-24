@@ -301,7 +301,8 @@ describe.concurrent("the real entry point", () => {
       "a wrong encryption key",
       () => ({
         change: { APP_ENCRYPTION_KEY: randomBytes(32).toString("base64") },
-        names: "GITHUB_APP_KEY_SEALED_FILE does not open",
+        names:
+          "GITHUB_APP_KEY_SEALED_FILE does not open with APP_ENCRYPTION_KEY, because the key is wrong",
       }),
     ],
     [

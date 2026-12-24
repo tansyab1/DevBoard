@@ -199,8 +199,9 @@ describe("the certificates of db", () => {
     }
   });
 
-  test("two starts at once make one authority", async () => {
-    const both = `(${CERTIFICATES} & ${CERTIFICATES} & wait)`;
+  test("starts at the same time make one authority", async () => {
+    // With two of them a missing lock would show in few runs only.
+    const both = `(for i in {1..8}; do ${CERTIFICATES} & done; wait)`;
     const output = await inFolder("both", `${both}; ls keys public; ${VERIFY}`);
     expect(output.match(/new authority/g)).toHaveLength(1);
     expect(output).toContain("server.pem: OK");

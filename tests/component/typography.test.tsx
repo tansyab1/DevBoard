@@ -55,7 +55,7 @@ describe("typography", () => {
     faces = readFontFaces(postcss.parse(readFileSync(FONTS_PATH, "utf8")));
     const themeCss = buildTheme(readTokens()).themeCss ?? "";
     const input = `${readFileSync(GLOBALS_PATH, "utf8").replace(THEME_IMPORT, "")}\n${themeCss}
-      @source inline("font-mono");`; // Tailwind leaves out the variables that no class uses.
+      @source inline("[font-family:var(--font-mono)]");`; // Tailwind leaves out unused variables.
     const result = await postcss([tailwindcss({ optimize: false })]).process(input, {
       from: GLOBALS_PATH,
     });

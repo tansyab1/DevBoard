@@ -1,10 +1,13 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import OverviewPage from "@/app/(owner)/page";
 import { expectNoAxeViolations } from "./axe";
 
 test("a page without findings passes", async () => {
-  const { container } = render(<OverviewPage />);
+  const { container } = render(
+    <main>
+      <h1>DevBoard</h1>
+    </main>,
+  );
 
   expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
   await expectNoAxeViolations(container);

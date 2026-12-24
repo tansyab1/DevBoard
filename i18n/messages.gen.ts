@@ -116,6 +116,7 @@ export type Messages = {
     "settings": "Settings",
     "inboxBadgeOverflow": "99+",
     "inboxWithCount": "Inbox, {count, plural, one {# item waiting} other {# items waiting}}",
+    "inboxWaiting": ", {count, plural, one {# item waiting} other {# items waiting}}",
     "openSearch": "Search apps and actions",
     "searchShortcut": "⌘K",
     "searchShortcutOther": "Ctrl K",

@@ -29,6 +29,9 @@
 @layer base {
   :root {
     color-scheme: light;
+
+    /* Keeps the focus outline away from the edge. `shell.css` adds the bars of the owner pages. */
+    scroll-padding-block: var(--space-2);
   }
 
   .dark {

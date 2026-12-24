@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, test, vi } from "vitest";
 import { LIMITS, renderInThread, threadFile } from "./thread";
 
@@ -10,6 +12,9 @@ const running = (code: string) => ({
   execArgv: [],
 });
 const PORT = 'import { parentPort, workerData } from "node:worker_threads";';
+const ANSWER = "const answer = (html) => parentPort.postMessage({ ok: true, html });";
+/** Ends a program that hangs. A busy machine needs some of it for the start alone. */
+const PROGRAM_MS = 60_000;
 
 describe("the parse thread", () => {
   test("renders", async () => {
@@ -17,19 +22,51 @@ describe("the parse thread", () => {
   });
 
   test("has the approved limits", () => {
-    expect(LIMITS.timeMs).toBe(5_000);
-    expect(LIMITS.memoryMb).toBeGreaterThan(0);
+    expect(LIMITS).toEqual({ timeMs: 5_000, memoryMb: 512 });
   });
 
   test("gets the source and the file, and no environment variable", async () => {
     vi.stubEnv("DEVBOARD_TEST_MARKER", "marker");
     const thread = running(
-      `${PORT} parentPort.postMessage({ env: Object.keys(process.env), workerData });`,
+      `${PORT} ${ANSWER} answer(JSON.stringify({ env: Object.keys(process.env), workerData }));`,
     );
     expect(await renderInThread("text", FILE, LIMITS, thread)).toEqual({
-      env: [],
-      workerData: { markdown: "text", file: FILE },
+      ok: true,
+      html: JSON.stringify({ env: [], workerData: { markdown: "text", file: FILE } }),
     });
+  });
+
+  test("has a limit of Node's own far above the watched one", async () => {
+    const thread = running(
+      `import { resourceLimits } from "node:worker_threads";
+       ${PORT} ${ANSWER} answer(String(resourceLimits.maxOldGenerationSizeMb));`,
+    );
+    expect(await renderInThread("", FILE, LIMITS, thread)).toEqual({ ok: true, html: "4096" });
+  });
+
+  test.each([
+    ["null", "null"],
+    ["a text", '"<p>a</p>"'],
+    ["no fields", "{}"],
+    ["HTML that is no text", "{ ok: true, html: { toString: 1 } }"],
+    ["no HTML", '{ ok: true, code: "failed" }'],
+    ["an unknown code", '{ ok: false, code: "marker" }'],
+    ["no code", '{ ok: false, html: "<p>a</p>" }'],
+    ["another kind of success", '{ ok: 1, html: "<p>a</p>" }'],
+  ])("an answer of another shape is no result: %s", async (_name, message) => {
+    const thread = running(`${PORT} parentPort.postMessage(${message});`);
+    expect(await renderInThread("", FILE, LIMITS, thread)).toEqual({ ok: false, code: "failed" });
+  });
+
+  test("only the known fields of an answer are passed on", async () => {
+    for (const result of [
+      { ok: true, html: "<p>a</p>" },
+      { ok: false, code: "too_large" },
+    ]) {
+      const message = JSON.stringify({ ...result, more: "marker" });
+      const thread = running(`${PORT} parentPort.postMessage(${message});`);
+      expect(await renderInThread("", FILE, LIMITS, thread)).toEqual(result);
+    }
   });
 
   test("is stopped at the time limit, also in a loop that never yields", async () => {
@@ -72,6 +109,17 @@ describe("the parse thread", () => {
     });
   });
 
+  test("is watched all the time, not only at the end of a long parse", async () => {
+    const thread = running(
+      `${PORT} ${ANSWER} globalThis.all = Array.from({ length: 1e7 }, (_, i) => i + 0.5);
+       setTimeout(() => answer(""), 700);`,
+    );
+    expect(await renderInThread("", FILE, { ...LIMITS, memoryMb: 32 }, thread)).toEqual({
+      ok: false,
+      code: "failed",
+    });
+  });
+
   test.each([
     ["throws", 'throw new Error("marker-content");'],
     ["ends without an answer", ""],
@@ -85,19 +133,31 @@ describe("the parse thread", () => {
     expect(await renderInThread("", FILE, LIMITS, thread)).toEqual({ ok: false, code: "failed" });
   });
 
-  test("prints nothing of its own", async () => {
-    const written = [
-      vi.spyOn(process.stdout, "write").mockReturnValue(true),
-      vi.spyOn(process.stderr, "write").mockReturnValue(true),
-    ];
-    const thread = running(
-      `${PORT} console.log("marker-content"); console.error("marker-content");
-       setTimeout(() => parentPort.postMessage({ ok: true, html: "" }), 50);`,
-    );
-    await renderInThread("", FILE, LIMITS, thread);
-    const output = JSON.stringify(written.flatMap((spy) => spy.mock.calls));
-    expect(output).not.toContain("marker-content");
-  });
+  // In a program of its own, because only its end shows all that it wrote and that nothing is left.
+  test(
+    "prints nothing of its own, and leaves nothing that keeps the process running",
+    async () => {
+      const { url } = running(
+        `${PORT} ${ANSWER} console.log("marker-out"); console.error("marker-err");
+         setTimeout(() => answer("done"), 200);`,
+      );
+      const program = `
+        import { renderInThread } from ${JSON.stringify(new URL("./thread.ts", import.meta.url).href)};
+        const thread = { url: new URL(${JSON.stringify(url.href)}), execArgv: [] };
+        const limits = { timeMs: ${10 * PROGRAM_MS}, memoryMb: 512 };
+        const result = await renderInThread("", {}, limits, thread);
+        await new Promise((done) => setTimeout(done, 200));
+        process.stdout.write(JSON.stringify(result));`;
+      const { stdout, stderr } = await promisify(execFile)(
+        process.execPath,
+        ["--import", "tsx", "--input-type=module", "--eval", program],
+        { timeout: PROGRAM_MS },
+      );
+      expect(JSON.parse(stdout)).toEqual({ ok: true, html: "done" });
+      expect(stderr).toBe("");
+    },
+    2 * PROGRAM_MS,
+  );
 });
 
 describe("the address of the thread file", () => {

@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/features/auth/infrastructure/owner-page", () => ({
   requireOwnerPage: mocks.requireOwnerPage,
 }));
+// It reads the database. tests/integration/sign-out.test.ts renders it.
+vi.mock("./_slots/owner-menu", () => ({ OwnerMenu: () => null }));
 vi.mock("./server-time", () => ({ readServerTime: mocks.readServerTime }));
 vi.mock("next/headers", () => ({
   cookies: () => Promise.resolve({ get: mocks.cookie }),

@@ -1,0 +1,125 @@
+import tailwindcss from "@tailwindcss/postcss";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import postcss, { type AtRule, type Container, type Root } from "postcss";
+import { beforeAll, describe, expect, it } from "vitest";
+import { buildTheme, readTokens, REPO_ROOT } from "./theme-build";
+
+const GLOBALS_PATH = join(REPO_ROOT, "app/globals.css");
+const THEME_IMPORT = '@import "./theme.css";';
+const RAW_VALUE = /#[\da-f]{3,8}\b|\b(?:oklch|oklab|rgba?|hsla?)\(|\b[\d.]+(?:px|r?em|m?s)\b/gi;
+
+function isInside(node: Container, params: string): boolean {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.type === "atrule" && (parent as AtRule).params === params) return true;
+  }
+  return false;
+}
+
+/** Declarations of every rule with this selector, inside or outside one media query. */
+function styles(root: Root, selector: string, media?: string): Record<string, string> {
+  const found: [string, string][] = [];
+  root.walkRules((rule) => {
+    if (!rule.selectors.includes(selector)) return;
+    if (isInside(rule, "(prefers-reduced-motion: reduce)") !== (media !== undefined)) return;
+    rule.each((node) => {
+      if (node.type !== "decl") return;
+      found.push([node.prop, `${node.value}${node.important ? " !important" : ""}`]);
+    });
+  });
+  return Object.fromEntries(found);
+}
+
+describe("base styles", () => {
+  let source: string;
+  let themeCss: string;
+  let compiled: Root;
+
+  beforeAll(async () => {
+    source = readFileSync(GLOBALS_PATH, "utf8");
+    themeCss = buildTheme(readTokens()).themeCss ?? "";
+    expect(source).toContain(THEME_IMPORT);
+    // The theme comes from a fresh build, so the test needs no app/theme.css.
+    const input = `${source.replace(THEME_IMPORT, "")}\n${themeCss}
+      @source inline("bg-card dark:bg-card text-muted-foreground animate-spin animate-pulse");`;
+    const result = await postcss([tailwindcss({ optimize: false })]).process(input, {
+      from: GLOBALS_PATH,
+    });
+    compiled = result.root;
+  });
+
+  it("contains no raw visual value", () => {
+    const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(withoutComments.match(RAW_VALUE)).toBeNull();
+  });
+
+  it("refers only to variables that the token build defines", () => {
+    const used = [...source.matchAll(/var\((--[\w-]+)/g)].map(([, name]) => name);
+    expect(used).not.toEqual([]);
+    expect(used.filter((name) => !themeCss.includes(`  ${name}: `))).toEqual([]);
+  });
+
+  it("paints the page and the default border with semantic roles", () => {
+    expect(styles(compiled, "body")).toMatchObject({
+      "background-color": "var(--background)",
+      color: "var(--foreground)",
+    });
+    expect(styles(compiled, "*")).toMatchObject({ "border-color": "var(--border)" });
+  });
+
+  it("sets the colour scheme of native controls for each theme", () => {
+    expect(styles(compiled, ":root")).toMatchObject({ "color-scheme": "light" });
+    expect(styles(compiled, ".dark")).toMatchObject({ "color-scheme": "dark" });
+  });
+
+  it("maps utilities to semantic roles, and dark: to the class .dark", () => {
+    expect(styles(compiled, ".bg-card")).toEqual({ "background-color": "var(--card)" });
+    expect(styles(compiled, ".text-muted-foreground")).toEqual({
+      color: "var(--muted-foreground)",
+    });
+    const darkRules: string[] = [];
+    compiled.walkRules(/dark\\:bg-card/, (rule) => {
+      darkRules.push(rule.toString());
+    });
+    expect(darkRules.join()).toContain(".dark");
+    expect(compiled.toString()).not.toContain("prefers-color-scheme");
+  });
+
+  it("shows focus as a solid ring outline with an offset", () => {
+    expect(styles(compiled, ":focus-visible")).toEqual({
+      outline: "var(--border-width-focus) solid var(--ring)",
+      "outline-offset": "var(--space-0-5)",
+    });
+  });
+
+  describe("with reduced motion", () => {
+    const REDUCED = "reduce";
+
+    it("allows only a short opacity fade", () => {
+      expect(styles(compiled, "*", REDUCED)).toMatchObject({
+        "transition-property": "opacity !important",
+        "transition-duration": "var(--motion-duration-instant) !important",
+        "animation-duration": "var(--motion-duration-instant) !important",
+        "animation-iteration-count": "1 !important",
+      });
+    });
+
+    it("removes the movement of entering and leaving overlays", () => {
+      const reduced = styles(compiled, "*", REDUCED);
+      for (const phase of ["enter", "exit"]) {
+        for (const movement of ["translate-x", "translate-y", "scale", "rotate"]) {
+          expect(reduced[`--tw-${phase}-${movement}`]).toBe("initial !important");
+        }
+      }
+    });
+
+    it("stops the spinner and the skeleton pulse", () => {
+      expect(styles(compiled, ":root", REDUCED)).toMatchObject({
+        "--animate-spin": "none",
+        "--animate-pulse": "none",
+      });
+      expect(styles(compiled, ".animate-spin")).toEqual({ animation: "var(--animate-spin)" });
+      expect(styles(compiled, ".animate-pulse")).toEqual({ animation: "var(--animate-pulse)" });
+    });
+  });
+});

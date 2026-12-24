@@ -51,9 +51,12 @@ async function watchFrames(page: Page) {
     look();
   });
   return async () => {
-    const colours = await page.evaluate(
-      () => (globalThis as unknown as { seenBackgrounds: string[] }).seenBackgrounds,
-    );
+    // The heading can be there before the first frame is noted.
+    const seen = await page.waitForFunction(() => {
+      const { seenBackgrounds } = globalThis as unknown as { seenBackgrounds: string[] };
+      return seenBackgrounds.length > 0 && seenBackgrounds;
+    });
+    const colours = (await seen.jsonValue()) || [];
     // The build writes the tokens as `lab()`, whose lightness goes from 0 to 100.
     return colours.map((colour) => {
       const lightness = Number(/^lab\(([\d.]+)/.exec(colour)?.[1]);

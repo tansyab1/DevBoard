@@ -16,6 +16,7 @@ const FILES = [
   { category: "feature-ui", pattern: "features/(*)/ui/**", ...FEATURE },
   { category: "api-client", pattern: "platform/http/{client,api-types.gen}.ts" },
   { category: "github", pattern: "platform/github/**" },
+  { category: "seal", pattern: "platform/seal/**" },
   { category: "platform", pattern: "platform/**" },
   { category: "worker", pattern: "worker/**" },
   { category: "db", pattern: "db/**" },
@@ -56,7 +57,7 @@ const POLICIES = [
     any("app", "primitive", "composition", "feature-ui", ...FEATURE_SERVER, ...PLATFORM),
     any("lib", "hooks", "i18n"),
   ),
-  from("worker", any("worker", "lib", ...FEATURE_SERVER, ...PLATFORM)),
+  from("worker", any("worker", "lib", "seal", ...FEATURE_SERVER, ...PLATFORM)),
   from("root-entry", any("lib", "i18n", ...PLATFORM)),
 
   from("primitive", any("primitive", "lib", "hooks")),
@@ -92,6 +93,9 @@ const POLICIES = [
   ),
 
   from(PLATFORM, any("lib", ...PLATFORM)),
+  // Architecture §8: `web` never holds APP_ENCRYPTION_KEY. Only worker/ and the setup commands open the
+  // seal, and hand the key on. `web` may import all other platform code, so none of it opens the seal.
+  from("seal", any("seal", "lib", "platform")),
   // The budget stores its usage events through the port `usage/record-event` (T-045).
   from("github", { ...PUBLIC, captured: { feature: "usage" } }),
 
@@ -99,7 +103,7 @@ const POLICIES = [
   from("lib", any("lib")),
   from("hooks", any("hooks", "lib")),
   from("i18n", any("i18n", "messages", "lib")),
-  from("tools", any("tools", "lib", ...PLATFORM)),
+  from("tools", any("tools", "lib", "seal", ...PLATFORM)),
 ];
 
 export const boundarySettings = {

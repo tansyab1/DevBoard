@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPageNavigation } from "./navigation";
+import { isForeignSubrequest, isPageNavigation } from "./navigation";
 
 const PAGE = { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
 const passes = (from: "own-site" | "anywhere", headers: Record<string, string>) =>
@@ -57,5 +57,27 @@ describe("everything else is refused, from our own pages too", () => {
     const own = { "Sec-Fetch-Site": "same-origin", ...headers };
     expect(passes("own-site", own)).toBe(false);
     expect(passes("anywhere", own)).toBe(false);
+  });
+});
+
+describe("a request of a page of another site that opens no page", () => {
+  const foreign = (headers: Record<string, string>) =>
+    isForeignSubrequest(new Headers({ "Sec-Fetch-Site": "cross-site", ...headers }));
+
+  it.each([
+    ["an image", { "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image" }],
+    ["a frame", { ...PAGE, "Sec-Fetch-Dest": "iframe" }],
+    ["a prefetch", { ...PAGE, "Sec-Purpose": "prefetch" }],
+  ])("is %s", (_case, headers) => {
+    expect(foreign(headers)).toBe(true);
+    for (const site of ["same-origin", "same-site", "none"]) {
+      expect(foreign({ ...headers, "Sec-Fetch-Site": site }), site).toBe(false);
+    }
+  });
+
+  it("is not a link, and not a request without the headers", () => {
+    expect(foreign(PAGE)).toBe(false);
+    expect(isForeignSubrequest(new Headers())).toBe(false);
+    expect(isForeignSubrequest(new Headers({ "Sec-Fetch-Mode": "no-cors" }))).toBe(false);
   });
 });

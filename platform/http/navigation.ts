@@ -26,3 +26,11 @@ export function isPageNavigation(headers: Headers, from: NavigationSource): bool
     PURPOSE_HEADERS.every((name) => isAbsentOr(name, (purpose) => !purpose.includes("prefetch")))
   );
 }
+
+/**
+ * Whether a page of another site makes this request without opening a page of ours: an image, a script,
+ * `fetch`, a frame or a prefetch. The browser sends no session with it (SameSite=Lax), so refusing it
+ * takes nothing from the owner. Without the headers it is not known, and the answer is no.
+ */
+export const isForeignSubrequest = (headers: Headers): boolean =>
+  headers.get("sec-fetch-site") === "cross-site" && !isPageNavigation(headers, "anywhere");

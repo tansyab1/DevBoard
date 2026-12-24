@@ -7,7 +7,11 @@ import {
   readWebhookBody,
   requireJsonType,
 } from "@/platform/http/body";
-import { isPageNavigation, type NavigationSource } from "@/platform/http/navigation";
+import {
+  isForeignSubrequest,
+  isPageNavigation,
+  type NavigationSource,
+} from "@/platform/http/navigation";
 import { ProblemError, problemResponse } from "@/platform/http/problem";
 import {
   assertExplicitObjects,
@@ -267,10 +271,23 @@ function failureResponseOf({
   }
 }
 
+/**
+ * A page of another site could use up the limit of the owner's browser with images or `fetch`. Such a
+ * request never carries the session, so it gets the refusal that it would get anyway, before it is
+ * counted: 403 for a change, 401 for a read. Only routes of the API for the owner declare both.
+ */
+const isRefusedUncounted = (access: Route["access"], { request, route }: GuardInput): boolean =>
+  access === "owner" && route.startsWith("/api/v1/") && isForeignSubrequest(request.headers);
+
 async function runGuards(access: Route["access"], input: GuardInput): Promise<void> {
+  const isChange = !SAFE_METHODS.has(input.request.method);
+  if (isRefusedUncounted(access, input)) {
+    if (isChange) await runGuard(checkCsrf, input);
+    throw new ProblemError("unauthenticated");
+  }
   await runGuard(checkRateLimit, input);
   if (access === "signature") return;
-  if (!SAFE_METHODS.has(input.request.method)) await runGuard(checkCsrf, input);
+  if (isChange) await runGuard(checkCsrf, input);
   if (access !== "public") await runGuard(checkOwner, input);
 }
 

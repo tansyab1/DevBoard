@@ -51,10 +51,19 @@ make_server() {
     -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth
 }
 
-# Whether the certificate names the host and is still good for more than RENEW_DAYS.
+# Whether the certificate in <file> is good in <days> from now. Further options of openssl may follow.
+is_good_in() {
+  local file="$1" days="$2"
+  shift 2
+  openssl verify -partial_chain -trusted "$file" -attime "$(($(date +%s) + days * DAY))" "$@" \
+    "$file" >/dev/null 2>&1
+}
+
+# Whether the certificate names the host and is good now and for more than RENEW_DAYS. One that a clock
+# ahead of time has made is not good yet, and clients refuse it.
 is_server_good() {
-  openssl verify -partial_chain -trusted "$keys/server.pem" -verify_hostname "$host" \
-    -attime "$(($(date +%s) + RENEW_DAYS * DAY))" "$keys/server.pem" >/dev/null 2>&1
+  is_good_in "$keys/server.pem" 0 -verify_hostname "$host" &&
+    is_good_in "$keys/server.pem" "$RENEW_DAYS" -verify_hostname "$host"
 }
 
 owner_address
@@ -65,9 +74,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # The clients read the authority at their start only, so a running `db` keeps it. It is replaced in its
-# last year, before a certificate could outlive it.
+# last year, before a certificate could outlive it, and when it is not valid yet.
 if [ "$mode" = start ]; then
-  openssl x509 -in "$keys/authority.pem" -noout -checkend "$((SERVER_DAYS * DAY))" >/dev/null 2>&1 ||
+  { is_good_in "$keys/authority.pem" 0 && is_good_in "$keys/authority.pem" "$SERVER_DAYS"; } ||
     make_authority
   openssl x509 -in "$keys/authority.pem" -out "$work/ca.crt"
   chmod 644 "$work/ca.crt"

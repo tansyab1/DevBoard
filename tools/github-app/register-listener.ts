@@ -2,8 +2,17 @@
  * The two pages that `pnpm github:register` shows on this computer while it runs: the form that sends
  * the manifest to GitHub, and the address to which GitHub sends the browser back.
  *
- * Every other program and every open website can also reach a loopback port. So the form goes to one
- * browser only, which gets a cookie, and the way back needs that cookie and the `state`.
+ * Every other program and every open website can also reach a loopback port, on both computers if the
+ * owner comes through `ssh -L`. So the printed address holds a random key. The first browser that shows
+ * it gets a cookie in its place, and only this browser gets the form. The way back needs the cookie and
+ * the `state`.
+ *
+ * What remains:
+ * - The key can be seen where the address goes: in the arguments of a browser that is started with it,
+ *   in the terminal, in the history of the browser. Who takes it before the owner opens the address
+ *   can send an App of their own. That is why register-question.ts asks before anything is saved.
+ * - A program with the rights of the owner, or of root, can read the memory and the files of this
+ *   command and type into its terminal. Nothing here can stop it.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
@@ -20,12 +29,12 @@ const OWN_REQUESTS = ["none", "same-origin", undefined];
 
 export interface Arrival {
   readonly code: string;
-  /** Tells the browser how it ended. */
-  answer(isRegistered: boolean): Promise<void>;
+  /** Tells the browser how it went, before the terminal asks its question. */
+  answer(isReceived: boolean): Promise<void>;
 }
 
 export interface Listener {
-  /** What the owner opens. It holds no secret. */
+  /** What the owner opens. It holds the key, so it belongs only in the terminal. */
   readonly address: string;
   /** The first right return from GitHub. Fails with the reason of the signal. */
   readonly arrival: Promise<Arrival>;
@@ -83,7 +92,7 @@ You can change the name of the App there.</p>
 const messagePage = (title: string, text: string) => htmlPage(title, `<p>${text}</p>`);
 
 export async function startListener({ webUrl, manifestFor, signal }: Options): Promise<Listener> {
-  const [state, browser] = [newSecret(), newSecret()];
+  const [key, state, browser] = [newSecret(), newSecret(), newSecret()];
   const { promise: arrival, resolve, reject } = Promise.withResolvers<Arrival>();
   // The command may already have failed when the signal comes.
   arrival.catch(() => undefined);
@@ -110,6 +119,8 @@ export async function startListener({ webUrl, manifestFor, signal }: Options): P
   };
   const send = (response: ServerResponse, status: number, html: string) =>
     void response.writeHead(status, headers).end(html);
+  const toForm = (response: ServerResponse) =>
+    void response.writeHead(303, { ...headers, location: "/" }).end();
   const refuse = (response: ServerResponse, status: number, text: string) =>
     send(response, status, messagePage("This does not work", text));
 
@@ -118,18 +129,28 @@ export async function startListener({ webUrl, manifestFor, signal }: Options): P
     return isSame(value, browser);
   };
 
-  function showForm(request: IncomingMessage, response: ServerResponse): void {
-    if (!OWN_REQUESTS.includes(request.headers["sec-fetch-site"])) {
-      return refuse(response, 403, "Type the address from the terminal into your browser.");
+  /** Changes the key into the cookie, and takes it out of the address bar. */
+  function openDoor(response: ServerResponse, query: URLSearchParams): void {
+    const [given = "", ...more] = query.getAll("key");
+    if (more.length > 0 || !isSame(given, key)) {
+      return refuse(response, 403, "Open the complete address from the terminal.");
     }
-    if (isOpened && !isOwnBrowser(request)) {
+    if (isOpened) {
       const text =
         "Another browser has opened this address already. If that was not you, stop the command in the terminal with Ctrl+C and run it again.";
       return refuse(response, 403, text);
     }
     isOpened = true;
     response.setHeader("set-cookie", `${COOKIE}=${browser}; HttpOnly; SameSite=Lax; Path=/`);
-    send(response, 200, page);
+    toForm(response);
+  }
+
+  function showForm(request: IncomingMessage, response: ServerResponse, query: URLSearchParams) {
+    if (!OWN_REQUESTS.includes(request.headers["sec-fetch-site"])) {
+      return refuse(response, 403, "Type the address from the terminal into your browser.");
+    }
+    if (!isOwnBrowser(request)) return openDoor(response, query);
+    return query.has("key") ? toForm(response) : send(response, 200, page);
   }
 
   function takeCode(request: IncomingMessage, response: ServerResponse, query: URLSearchParams) {
@@ -149,10 +170,11 @@ export async function startListener({ webUrl, manifestFor, signal }: Options): P
     isUsed = true;
     resolve({
       code,
-      async answer(isRegistered) {
-        if (isRegistered) {
-          const text = "You can close this page. The next steps are in the terminal.";
-          send(response, 200, messagePage("Your GitHub App is registered", text));
+      async answer(isReceived) {
+        if (isReceived) {
+          const text =
+            "Go back to the terminal and answer its question. Nothing is saved before that. You can close this page.";
+          send(response, 200, messagePage("One question is left", text));
         } else {
           refuse(response, 502, "The App was not saved. Read in the terminal what to do next.");
         }
@@ -173,12 +195,12 @@ export async function startListener({ webUrl, manifestFor, signal }: Options): P
     if (isUsed)
       return refuse(response, 410, "This address was used already. Look at the terminal.");
     return url.pathname === "/"
-      ? showForm(request, response)
+      ? showForm(request, response, url.searchParams)
       : takeCode(request, response, url.searchParams);
   });
 
   return {
-    address,
+    address: `${address}?key=${key}`,
     arrival,
     async close() {
       const closed = once(server, "close");

@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getConfig } from "@/platform/config";
 import { clientKeyFrom } from "@/platform/http/client-ip";
+import { isForeignSubrequest } from "@/platform/http/navigation";
 import { ProblemError } from "@/platform/http/problem";
 import { createRateLimiter } from "@/platform/http/rate-limit";
 import { requestIdFrom } from "@/platform/logging";
@@ -37,6 +38,8 @@ export async function requireOwnerPage(): Promise<void> {
 }
 
 async function checkRequest(requestHeaders: Headers): Promise<void> {
+  // An image or a frame on another site. It has no session, and must not use up the limit of the owner.
+  if (isForeignSubrequest(requestHeaders)) redirect(SIGN_IN);
   countRequest(requestHeaders);
   try {
     await requireOwner(requestHeaders.get("cookie"), webOwnerCheck());

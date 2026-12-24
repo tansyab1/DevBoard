@@ -115,9 +115,9 @@
     "reason": "Sealing of the App key"
   },
   {
-    "path": "tools/github-app/seal-key.ts",
-    "task": "T-041",
-    "reason": "Sealing of the App key"
+    "path": "tools/github-app/",
+    "task": "T-134",
+    "reason": "Registration of the App, and sealing of its key (T-041)"
   },
   {
     "path": "platform/github/app-jwt.ts",

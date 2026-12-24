@@ -264,6 +264,40 @@ describe("the certificates of db", () => {
     expect(output).toContain("server.pem: OK");
   });
 
+  // Left behind by a clock that ran ahead and was put right.
+  const FUTURE = `-not_before "$(date -u -d "+20 days" +%Y%m%d%H%M%SZ)" -not_after "$(date -u -d "+4000 days" +%Y%m%d%H%M%SZ)"`;
+  const PAIR = "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc";
+  const RUNNING = CERTIFICATES.replace(" start ", " running ");
+
+  test("a certificate that is not valid yet is made again, also while db runs", async () => {
+    const future = `${PAIR} ${FUTURE} -subj /CN=db -addext subjectAltName=DNS:db \
+      -CA keys/authority.pem -CAkey keys/authority.pem -keyout s.key -out s.crt 2>/dev/null
+      cat s.crt s.key > keys/server.pem`;
+    for (const [name, command] of Object.entries({ start: CERTIFICATES, running: RUNNING })) {
+      const output = await inFolder(
+        `future-server-${name}`,
+        `${CERTIFICATES} >/dev/null; ${FINGERPRINTS}; ${future}; ${VERIFY} 2>&1 || true
+         ${command}; ${FINGERPRINTS}; ${VERIFY}`,
+      );
+      expect(output, name).toContain("certificate is not yet valid");
+      expect(output, name).toContain("server.pem: OK");
+      const prints = output.match(/Fingerprint=.+/gi) ?? [];
+      expect(prints[2], name).toBe(prints[0]);
+    }
+  });
+
+  test("an authority that is not valid yet is made again at a start, and not while db runs", async () => {
+    const future = `${PAIR} ${FUTURE} -subj /CN=future -keyout a.key -out a.crt 2>/dev/null
+      cat a.crt a.key > keys/authority.pem`;
+    const subject = "openssl x509 -in keys/authority.pem -noout -subject";
+    const output = await inFolder(
+      "future-authority",
+      `${CERTIFICATES} >/dev/null; ${future}; ${RUNNING}; ${subject}; ${CERTIFICATES}; ${subject}; ${VERIFY}`,
+    );
+    expect(output).toMatch(/^subject=CN ?= ?future\n.*new authority.*\nsubject=CN ?= ?DevBoard/);
+    expect(output).toContain("server.pem: OK");
+  });
+
   /** The certificate that a new connection gets. */
   const served = async () => {
     const script = `

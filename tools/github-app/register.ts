@@ -5,6 +5,10 @@
  * GitHub shows the private key once. So everything that can fail on this computer is tried before
  * GitHub is asked, and a later failure says how to remove the App again.
  *
+ * Another account of this computer must not put its own App in place: DevBoard would then let that
+ * account in as the owner. register-listener.ts keeps it away from the form, and register-question.ts
+ * lets the owner check whose App it is. Its header and that of the listener say what remains.
+ *
  * Sources, read on 2026-12-24:
  * - https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest
  * - https://docs.github.com/en/rest/apps/apps#create-a-github-app-from-a-manifest
@@ -28,6 +32,7 @@ import { createOutboundFetch, OutboundError } from "@/platform/http/outbound";
 import { createSealedAppKey, parseAppKey } from "@/platform/seal";
 import { APP_PERMISSIONS, createManifest } from "./app-manifest";
 import { startListener, type Arrival } from "./register-listener";
+import { confirmApp } from "./register-question";
 
 const MINUTE = 60_000;
 /** GitHub's own limit for the whole flow is one hour. */
@@ -60,10 +65,15 @@ Registers your own private GitHub App and saves its secrets in a new folder that
 can open. The folder must be outside DevBoard, so that no secret gets into Git. Example:
   pnpm github:register ../devboard-github-app`;
 
+const NO_TERMINAL = `This command asks a question before it saves anything, so it needs a terminal. Run it yourself, without
+a pipe, and over ssh with ssh -t. Nothing was sent to GitHub, so there is no App to delete.`;
+
 type Settings = Config<"github-setup">;
 
 /** Its message is written here, so it holds no key, secret or code. */
 class CommandError extends Error {}
+/** The owner or the time limit ended the command. The way to remove the App is added later. */
+class StoppedError extends Error {}
 
 const errorCode = (error: unknown): unknown => (error as NodeJS.ErrnoException).code;
 
@@ -152,8 +162,9 @@ function removeFolder(folder: string): void {
 const secret = z.string().regex(/^[\x21-\x7e]+$/);
 const newAppSchema = z.object({
   id: z.int().positive(),
-  slug: z.string().regex(/^[\w-]+$/),
-  owner: z.object({ id: z.int().positive() }),
+  slug: z.string().regex(/^[\w-]{1,100}$/),
+  // Shown in the terminal, so no control character and no letter that only looks like another one.
+  owner: z.object({ id: z.int().positive(), login: z.string().regex(/^[\w-]{1,100}$/) }),
   client_id: z.string().regex(/^[\w.-]+$/),
   client_secret: secret,
   // GitHub documents that it can be null.
@@ -168,7 +179,22 @@ const newAppSchema = z.object({
 });
 type NewApp = z.infer<typeof newAppSchema>;
 
-const cleanUp = (webUrl: string, slug?: string) => {
+interface Leftover {
+  readonly slug?: string | undefined;
+  /** The page of GitHub may still be open, and its button would send the code to a free port. */
+  readonly isTabOpen?: boolean;
+  readonly isMaybeForeign?: boolean;
+}
+
+const CLOSE_TAB = `Close the GitHub tab, and do not press Create GitHub App any more. This command no longer
+   listens, so another program on this computer could receive the App and its key.`;
+const FOREIGN =
+  " If GitHub does not find it there, the App is not yours:\n   another program on this computer has sent it. Then skip step 3, and find that program first.";
+
+const cleanUp = (
+  webUrl: string,
+  { slug, isTabOpen = false, isMaybeForeign = false }: Leftover = {},
+) => {
   const list = `${webUrl}/settings/apps`;
   const [state, first] =
     slug === undefined
@@ -177,19 +203,23 @@ const cleanUp = (webUrl: string, slug?: string) => {
           `Open ${list}. If the new App is there, open it.`,
         ]
       : [`The App "${slug}" exists at GitHub.`, `Open ${list}/${slug}.`];
+  const steps = [
+    ...(isTabOpen ? [CLOSE_TAB] : []),
+    `${first}${isMaybeForeign ? FOREIGN : ""}`,
+    "Under Advanced, choose Delete GitHub App. Nothing uses the App yet.",
+    "Run this command again. You can use the same folder name.",
+  ];
   return `${state} DevBoard has saved nothing of it, and GitHub shows its key only once.
 
 Next:
-1. ${first}
-2. Under Advanced, choose Delete GitHub App. Nothing uses the App yet.
-3. Run this command again. You can use the same folder name.`;
+${steps.map((step, index) => `${index + 1}. ${step}`).join("\n")}`;
 };
 
 /** Changes the code into the App. GitHub needs no other credential for it. */
 async function fetchApp(code: string, settings: Settings, signal: AbortSignal): Promise<NewApp> {
   const { githubApiUrl, githubWebUrl } = settings;
   const fail = (problem: string, slug?: string) =>
-    new CommandError(`${problem}\n\n${cleanUp(githubWebUrl, slug)}`);
+    new CommandError(`${problem}\n\n${cleanUp(githubWebUrl, { slug })}`);
 
   let response: Response;
   try {
@@ -245,7 +275,7 @@ function save(folder: string, app: NewApp, { encryptionKey, githubWebUrl }: Sett
   } catch (error) {
     const reason = error instanceof ConfigError ? error.message : String(errorCode(error));
     throw new CommandError(
-      `The secrets of the App cannot be saved (${reason}).\n\n${cleanUp(githubWebUrl, app.slug)}`,
+      `The secrets of the App cannot be saved (${reason}).\n\n${cleanUp(githubWebUrl, { slug: app.slug })}`,
     );
   }
   return [
@@ -288,42 +318,65 @@ const invitation = (address: string) => {
 
   ${address}
 
-Sign in to GitHub with the account that will own DevBoard, and choose Create GitHub App. The address
-works for one browser and for ${TIME_LIMIT_MINUTES} minutes. Ctrl+C stops.
+Sign in to GitHub with the account that will own DevBoard, and choose Create GitHub App. Then come back
+here: one question is left. The address works for one browser and for ${TIME_LIMIT_MINUTES} minutes. Ctrl+C stops.
+Show the address to nobody.
 
-If this computer is a server, first run this on your own computer, and open the address there:
-  ssh -L ${port}:127.0.0.1:${port} <your server>
+If this computer is a server, first run this on your own computer, and open the address there. If ssh
+says that it cannot forward the port, do not open the address, but stop here and start again.
+  ssh -o ExitOnForwardFailure=yes -L ${port}:127.0.0.1:${port} <your server>
 
 `;
 };
 
 // --- The command ---------------------------------------------------------------------------------
 
-/** Waits for the browser, and tells it the result. */
-async function registerApp(folder: string, settings: Settings, signal: AbortSignal) {
+/** Waits for the browser and fetches the App. The port is free again before the question. */
+async function receiveApp(settings: Settings, signal: AbortSignal): Promise<NewApp> {
   const { appUrl, githubWebUrl: webUrl } = settings;
   const manifestFor = (redirectUrl: string) => createManifest(appUrl, redirectUrl);
   const listener = await startListener({ webUrl, manifestFor, signal });
   let arrival: Arrival | undefined;
-  let isSaved = false;
+  let isReceived = false;
   try {
     process.stdout.write(invitation(listener.address));
     arrival = await listener.arrival;
     const app = await fetchApp(arrival.code, settings, signal);
-    const lines = save(folder, app, settings);
-    isSaved = true;
-    return { app, lines };
+    isReceived = true;
+    return app;
   } finally {
-    await arrival?.answer(isSaved);
+    await arrival?.answer(isReceived);
     await listener.close();
   }
 }
 
+async function registerApp(
+  folder: string,
+  settings: Settings,
+  ownerId: string | undefined,
+  signal: AbortSignal,
+) {
+  const { githubWebUrl: webUrl } = settings;
+  let app: NewApp | undefined;
+  try {
+    app = await receiveApp(settings, signal);
+    const isOtherOwner = Boolean(ownerId) && ownerId !== String(app.owner.id);
+    if (!(await confirmApp(app, isOtherOwner, signal))) {
+      const leftover = { slug: app.slug, isTabOpen: true, isMaybeForeign: true };
+      throw new CommandError(`The App was not confirmed.\n\n${cleanUp(webUrl, leftover)}`);
+    }
+    return nextSteps(save(folder, app, settings), webUrl, app.slug, isOtherOwner);
+  } catch (error) {
+    if (!(error instanceof StoppedError)) throw error;
+    const leftover = { slug: app?.slug, isTabOpen: true, isMaybeForeign: app !== undefined };
+    throw new CommandError(`${error.message}\n\n${cleanUp(webUrl, leftover)}`);
+  }
+}
+
 /** Aborts when the time is over or the user stops the command. */
-function createStop(webUrl: string) {
+function createStop() {
   const controller = new AbortController();
-  const stop = (reason: string) =>
-    controller.abort(new CommandError(`${reason}\n\n${cleanUp(webUrl)}`));
+  const stop = (reason: string) => controller.abort(new StoppedError(reason));
   const onSignal = () => stop("Stopped.");
   const timer = setTimeout(
     () => stop(`Nobody finished the registration within ${TIME_LIMIT_MINUTES} minutes.`),
@@ -341,16 +394,16 @@ function createStop(webUrl: string) {
 
 async function register([name, ...others]: string[]): Promise<string> {
   if (!name || others.length > 0) throw new CommandError(USAGE);
+  if (!process.stdin.isTTY) throw new CommandError(NO_TERMINAL);
   const { settings, ownerId } = readSettings();
   const folder = createFolder(name);
-  const stop = createStop(settings.githubWebUrl);
+  const stop = createStop();
   let isDone = false;
   try {
     tryFolder(folder, settings);
-    const { app, lines } = await registerApp(folder, settings, stop.signal);
+    const text = await registerApp(folder, settings, ownerId, stop.signal);
     isDone = true;
-    const isOtherOwner = Boolean(ownerId) && ownerId !== String(app.owner.id);
-    return nextSteps(lines, settings.githubWebUrl, app.slug, isOtherOwner);
+    return text;
   } finally {
     stop.release();
     if (!isDone) removeFolder(folder);

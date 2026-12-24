@@ -1,13 +1,32 @@
 import { spawn } from "node:child_process";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { readConfig } from "@/platform/config";
 import { loadAppKey } from "@/platform/seal";
 import { watchOutput } from "../../tests/helpers/child-output";
+import {
+  ADDRESS,
+  ANSWER,
+  CLIENT_SECRET,
+  PEM,
+  PEM_LINES,
+  privateKey,
+  WEBHOOK_SECRET,
+  withLogin,
+  attack,
+  attackerCode,
+  bare,
+  formOf,
+  openForm,
+  printedSettings,
+  send,
+  visit,
+} from "../../tests/helpers/register-pages";
 import { OWNER } from "../fake-github/app";
 import { startFakeGithub, type FakeGithub } from "../fake-github/server";
 
@@ -20,26 +39,6 @@ const KEY_FILE = "github-app.key.sealed";
 const CLIENT_FILE = "github-client-secret";
 const WEBHOOK_FILE = "github-webhook-secret";
 const READ_ONLY = { metadata: "read", contents: "read", issues: "read", pull_requests: "read" };
-
-/** An answer of GitHub whose secrets the test knows, so that it can search for them. */
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
-const PEM_LINES = [
-  ...PEM.trim().split("\n"),
-  ...privateKey.export({ type: "pkcs8", format: "pem" }).toString().trim().split("\n"),
-];
-const CLIENT_SECRET = "marker-client-secret";
-const WEBHOOK_SECRET = "marker-webhook-secret";
-const ANSWER = {
-  id: 77,
-  slug: "my-devboard",
-  owner: { id: OWNER.id, login: "marker-login" },
-  client_id: "Iv1.marker",
-  client_secret: CLIENT_SECRET,
-  webhook_secret: WEBHOOK_SECRET,
-  pem: PEM,
-  permissions: READ_ONLY,
-};
 
 /** Only these three: with spies on the whole module, the HTTP client of Node.js hangs. */
 vi.mock("node:fs", async (importOriginal) => {
@@ -57,6 +56,10 @@ const startFolder = process.cwd();
 let base: string;
 let target: string;
 let fake: FakeGithub;
+/** The keyboard of the terminal in which the command runs. */
+let keyboard: PassThrough;
+/** What the owner types at each question. Without it, the login that the question shows. */
+let answers: string[] | undefined;
 
 beforeEach(async () => {
   base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "devboard-register-")));
@@ -64,6 +67,9 @@ beforeEach(async () => {
   fs.mkdirSync(join(base, "devboard"));
   process.chdir(join(base, "devboard"));
   fake = await startFakeGithub();
+  keyboard = Object.assign(new PassThrough(), { isTTY: true });
+  answers = undefined;
+  vi.spyOn(process, "stdin", "get").mockReturnValue(keyboard as unknown as typeof process.stdin);
   vi.stubEnv("DEVBOARD_ENV", "test");
   vi.stubEnv("APP_URL", APP_URL);
   vi.stubEnv("APP_ENCRYPTION_KEY", ENCRYPTION_KEY);
@@ -78,64 +84,14 @@ afterEach(async () => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-interface Page {
-  readonly status: number;
-  readonly headers: IncomingHttpHeaders;
-  readonly text: string;
-}
-
-/** Not `fetch`, which does not let a caller choose `Host`. */
-function visit(
-  address: string | URL,
-  { method = "GET", headers = {}, body = "", path = undefined as string | undefined } = {},
-): Promise<Page> {
-  return new Promise((done, reject) => {
-    const options = { method, headers, ...(path !== undefined && { path }) };
-    const request = httpRequest(address, options, (response) => {
-      let text = "";
-      response.on("data", (chunk: Buffer) => (text += chunk.toString()));
-      response.on("end", () => {
-        done({ status: Number(response.statusCode), headers: response.headers, text });
-      });
-    });
-    request.on("error", reject);
-    request.end(body);
-  });
-}
-
-const unescape = (text: string) =>
-  text
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&amp;", "&");
-
-/** The address and the fields of the only form of a page. */
-function formOf(html: string) {
-  const action = unescape(/<form[^>]* action="([^"]+)"/.exec(html)?.[1] ?? "");
-  const fields = [...html.matchAll(/<input[^>]* name="(\w+)"[^>]* value="([^"]*)"/g)].map(
-    ([, name = "", value = ""]) => [name, unescape(value)],
-  );
-  return { action, fields: Object.fromEntries(fields) as Record<string, string> };
-}
-
-const cookieOf = ({ headers }: Page) => String(headers["set-cookie"]?.[0]).split(";")[0] ?? "";
-
-const send = (address: string | URL, fields: Record<string, string>) =>
-  visit(address, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(fields).toString(),
-  });
-
 /** What the owner's browser does, up to the address to which GitHub sends it back. */
 async function createApp(address: string) {
-  const first = await visit(address);
+  const { cookie, page: first } = await openForm(address);
   const form = formOf(first.text);
   const confirm = formOf((await send(form.action, form.fields)).text);
   const created = await send(new URL(confirm.action, fake.urls.web), confirm.fields);
   const manifest = JSON.parse(form.fields.manifest ?? "") as Record<string, unknown>;
-  return { cookie: cookieOf(first), callback: String(created.headers.location), manifest, first };
+  return { cookie, callback: String(created.headers.location), manifest, first };
 }
 
 const finish = ({ callback, cookie }: { callback: string; cookie: string }) =>
@@ -152,6 +108,11 @@ function start(...args: string[]) {
   let output = "";
   const keep = (chunk: unknown) => {
     output += String(chunk);
+    if (String(chunk).endsWith("> ")) {
+      const shown = /Owner: +(\S+)/.exec(output)?.[1];
+      const line = answers ? answers.shift() : `save ${shown}`;
+      if (line !== undefined) keyboard.write(`${line}\n`);
+    }
     return true;
   };
   vi.spyOn(process.stdout, "write").mockImplementation(keep);
@@ -165,7 +126,7 @@ function start(...args: string[]) {
   const address = () =>
     vi.waitFor(
       () => {
-        const found = /http:\/\/127\.0\.0\.1:\d+\/$/m.exec(output)?.[0];
+        const found = ADDRESS.exec(output)?.[0];
         if (found === undefined) throw new Error(`No address in: ${output}`);
         return found;
       },
@@ -186,13 +147,8 @@ const written = () =>
 const modeOf = (path: string) => fs.statSync(path).mode & 0o777;
 const read = (name: string) => fs.readFileSync(join(target, name), "utf8");
 
-/** The settings that the command prints, as `.env` gives them to a process. */
-function printedSettings(output: string): Record<string, string> {
-  const lines = [...output.matchAll(/^([A-Z_]+)=(.*)$/gm)];
-  return Object.fromEntries(
-    lines.map(([, name, value]) => [name, value?.replaceAll("'", "")]),
-  ) as Record<string, string>;
-}
+/** After the end of the command, the port belongs to whoever takes it next. */
+const CLOSE_TAB = "Close the GitHub tab, and do not press Create GitHub App any more";
 
 const expectNothingSaved = () => expect(fs.readdirSync(base)).toEqual(["devboard"]);
 
@@ -212,11 +168,11 @@ describe("registers the App", () => {
     const command = start(target);
     const app = await createApp(await command.address());
     const last = await finish(app);
-    const { output, exitCode } = await command.ended;
+    const { exitCode } = await command.ended;
 
     expect(exitCode).toBe(0);
     expect(last.status).toBe(200);
-    expect(last.text).toContain("registered");
+    expect(last.text).toContain("terminal");
     expect(last.headers["cache-control"]).toBe("no-store");
     const key = loadAppKey({
       appKey: { form: "sealed", path: join(target, KEY_FILE) },
@@ -227,7 +183,6 @@ describe("registers the App", () => {
     expect(read(WEBHOOK_FILE)).toBe(WEBHOOK_SECRET);
     expect(fs.readdirSync(target).sort()).toEqual([KEY_FILE, CLIENT_FILE, WEBHOOK_FILE]);
 
-    expect(output).not.toContain("marker-login");
     expectNothingSecret(app.first.text + last.text + JSON.stringify([app.first, last]));
     expectNothingSecret(JSON.stringify(fake.control.requests({})));
     // Not even for a moment, in no file.
@@ -354,6 +309,12 @@ describe("refuses before it asks GitHub for anything", () => {
     expectNothingSaved();
   });
 
+  test("no terminal, because nobody could answer its question", async () => {
+    keyboard = Object.assign(keyboard, { isTTY: false });
+    await expectRefusal("needs a terminal", target);
+    expectNothingSaved();
+  });
+
   test("wrong settings, by their names", async () => {
     vi.stubEnv("APP_ENCRYPTION_KEY", CLIENT_SECRET);
     await expectRefusal("APP_ENCRYPTION_KEY", target);
@@ -396,7 +357,8 @@ describe("the page on this computer", () => {
 
   test("listens on the loopback address only and sends strict headers", () =>
     whileWaiting(async (address) => {
-      const { status, headers, text } = await visit(address);
+      const { door, page } = await openForm(address);
+      const { status, headers, text } = page;
       expect(new URL(address).hostname).toBe("127.0.0.1");
       expect(status).toBe(200);
       expect(headers).toMatchObject({
@@ -407,7 +369,7 @@ describe("the page on this computer", () => {
       expect(headers["content-security-policy"]).toContain("default-src 'none'");
       expect(headers["content-security-policy"]).toContain(`form-action 'self' ${fake.urls.web}`);
       expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
-      expect(headers["set-cookie"]?.[0]).toMatch(/; HttpOnly; SameSite=Lax; Path=\//);
+      expect(door.headers["set-cookie"]?.[0]).toMatch(/; HttpOnly; SameSite=Lax; Path=\//);
       expect(formOf(text).action).toMatch(/\/settings\/apps\/new\?state=[\w-]{43}$/);
     }));
 
@@ -423,20 +385,55 @@ describe("the page on this computer", () => {
 
   test("shows the form to one browser only", () =>
     whileWaiting(async (address) => {
-      const cookie = cookieOf(await visit(address));
+      const { cookie } = await openForm(address);
       const stranger = await visit(address);
       expect(stranger.status).toBe(403);
-      expect(stranger.text).not.toContain("manifest");
-      expect((await visit(address, { headers: { cookie: `other=1; ${cookie}` } })).status).toBe(
-        200,
-      );
+      expect(stranger.text).toContain("Another browser");
+      expect(stranger.headers["set-cookie"]).toBeUndefined();
+      const headers = { cookie: `other=1; ${cookie}` };
+      expect((await visit(bare(address), { headers })).status).toBe(200);
+      expect((await visit(address, { headers })).headers.location).toBe("/");
     }));
 
   test("another website cannot open it", () =>
     whileWaiting(async (address) => {
-      const headers = { "sec-fetch-site": "cross-site" };
-      expect((await visit(address, { headers })).status).toBe(403);
-      expect((await visit(address, { headers: { "sec-fetch-site": "none" } })).status).toBe(200);
+      for (const site of ["cross-site", "same-site"]) {
+        const answer = await visit(address, { headers: { "sec-fetch-site": site } });
+        expect(answer.status, site).toBe(403);
+        expect(answer.headers["set-cookie"], site).toBeUndefined();
+      }
+      expect((await visit(address, { headers: { "sec-fetch-site": "none" } })).status).toBe(303);
+    }));
+
+  test("the address needs its key, and a wrong one does not take the place of the owner", () =>
+    whileWaiting(async (address) => {
+      const twice = `${address}&key=${new URL(address).searchParams.get("key")}`;
+      const wrong = [bare(address), `${bare(address)}?key=`, `${address}x`, twice];
+      for (const guess of wrong) {
+        const answer = await visit(guess);
+        expect(answer.status, guess).toBe(403);
+        expect(answer.headers["set-cookie"], guess).toBeUndefined();
+        expect(answer.text, guess).not.toMatch(/state|manifest|form/);
+      }
+      expect((await openForm(address)).page.status).toBe(200);
+    }));
+
+  test("the key leaves the address bar at once", () =>
+    whileWaiting(async (address) => {
+      const { door, page } = await openForm(address);
+      expect(door.status).toBe(303);
+      expect(door.headers.location).toBe("/");
+      expect(door.text).toBe("");
+      expect(door.headers["cache-control"]).toBe("no-store");
+      const key = String(new URL(address).searchParams.get("key"));
+      expect(JSON.stringify([door, page])).not.toContain(key);
+    }));
+
+  test("no other address of this computer answers", () =>
+    whileWaiting(async (address) => {
+      // Linux answers at all of 127.0.0.0/8, so this finds a server that listens everywhere.
+      const everywhere = address.replace("127.0.0.1", "127.0.0.2");
+      await expect(visit(everywhere)).rejects.toThrow(/ECONNREFUSED|EADDRNOTAVAIL|ETIMEDOUT/);
     }));
 
   test("other methods and paths get nothing", () =>
@@ -494,16 +491,131 @@ describe("the page on this computer", () => {
   });
 });
 
+describe("another program on this computer", () => {
+  test("cannot put its own App in place with what every account can see", async () => {
+    const code = await attackerCode(fake);
+    const command = start(target);
+    const address = await command.address();
+
+    expect((await attack(bare(address), code)).status).toBe(403);
+    expect(fake.control.requests({ kind: "manifest_conversion" })).toEqual([]);
+
+    // The owner can still go on.
+    await finish(await createApp(address));
+    const { output, exitCode } = await command.ended;
+    expect(exitCode).toBe(0);
+    expect(printedSettings(output).OWNER_GITHUB_ID).toBe(String(OWNER.id));
+  });
+
+  test("cannot do it with the key of the address either, because the owner sees whose App it is", async () => {
+    answers = Array.from({ length: 3 }, () => `save ${OWNER.login}`);
+    const code = await attackerCode(fake);
+    const command = start(target);
+    await attack(await command.address(), code);
+    const { output, exitCode } = await command.ended;
+
+    expect(output).toMatch(/App: +evil\n +Owner: +demo-visitor \(GitHub ID 1002\)\n/);
+    expect(exitCode).toBe(1);
+    expect(output).not.toContain("OWNER_GITHUB_ID=");
+    expect(output).toContain("the App is not yours");
+    expectNothingSaved();
+  });
+});
+
+describe("the question before anything is saved", () => {
+  /** Runs the flow up to the question. */
+  async function ask() {
+    const command = start(target);
+    const last = await finish(await createApp(await command.address()));
+    // The browser does not wait for the terminal.
+    expect(last.status).toBe(200);
+    await vi.waitFor(() => expect(command.output()).toMatch(/\n> /));
+    return command;
+  }
+
+  test("names the App and its owner, and nothing is saved while it is open", async () => {
+    answers = [];
+    answerWith(ANSWER);
+    const command = await ask();
+    expect(command.output()).toMatch(
+      /App: +my-devboard\n +Owner: +marker-login \(GitHub ID 1001\)\n/,
+    );
+    expect(fs.readdirSync(target)).toEqual([]);
+    keyboard.write("save marker-login\n");
+    expect((await command.ended).exitCode).toBe(0);
+    expect(fs.readdirSync(target)).toHaveLength(3);
+  });
+
+  test.each([["no"], [" NO "]])("%j saves nothing and says how to delete the App", async (word) => {
+    answers = [word];
+    answerWith(ANSWER);
+    const { output, exitCode } = await (await ask()).ended;
+    expect(exitCode).toBe(1);
+    expect(output).toContain(`${fake.urls.web}/settings/apps/my-devboard`);
+    expect(output).toContain("Delete GitHub App");
+    expect(output).toContain(CLOSE_TAB);
+    expectNothingSaved();
+  });
+
+  test("so does the end of the input", async () => {
+    answers = [];
+    const command = await ask();
+    keyboard.end();
+    const { output, exitCode } = await command.ended;
+    expect(exitCode).toBe(1);
+    expect(output).toContain("Delete GitHub App");
+    expectNothingSaved();
+  });
+
+  test("so does Ctrl+C, and it names the App", async () => {
+    answers = [];
+    answerWith(ANSWER);
+    const command = await ask();
+    process.emit("SIGINT");
+    const { output, exitCode } = await command.ended;
+    expect(exitCode).toBe(1);
+    expect(output).toContain("Stopped");
+    expect(output).toContain(`${fake.urls.web}/settings/apps/my-devboard`);
+    expectNothingSaved();
+  });
+
+  test("nothing that is typed by habit is a yes, and three wrong answers end it", async () => {
+    // The last three are wrong answers. An empty line can come from a key that was pressed too early.
+    answers = ["", "", "", "", "yes", "marker-login", "save"];
+    answerWith(ANSWER);
+    const { output, exitCode } = await (await ask()).ended;
+    expect(exitCode).toBe(1);
+    expect(answers).toEqual([]);
+    expect(output).toContain("Delete GitHub App");
+    expectNothingSaved();
+  });
+
+  test("a typing mistake can be corrected, and capital letters do not count", async () => {
+    answers = ["save marker", "  Save  Marker-LOGIN "];
+    answerWith(ANSWER);
+    expect((await (await ask()).ended).exitCode).toBe(0);
+  });
+
+  test("another owner in .env is said before the question", async () => {
+    answers = ["no"];
+    fs.writeFileSync(".env", "OWNER_GITHUB_ID=5\n");
+    const { output } = await (await ask()).ended;
+    const warning = output.indexOf("another GitHub account");
+    expect(warning).toBeGreaterThan(0);
+    expect(warning).toBeLessThan(output.indexOf("\n> "));
+  });
+});
+
 describe("ends without an App", () => {
-  /** The whole flow with a failure at its end. The browser must hear about it too. */
-  async function fail(prepare: () => void = () => undefined) {
+  /** The whole flow with a failure at its end. The browser hears about one of GitHub's answer too. */
+  async function fail(prepare: () => void = () => undefined, status = 502) {
     const command = start(target);
     const app = await createApp(await command.address());
     prepare();
     const last = await finish(app);
     const result = await command.ended;
     expect(result.exitCode).toBe(1);
-    expect(last.status).toBe(502);
+    expect(last.status).toBe(status);
     expect(last.text).toContain("terminal");
     expectNothingSecret(last.text);
     // The code is worth the key for an hour.
@@ -534,6 +646,11 @@ describe("ends without an App", () => {
     ["no key", { ...ANSWER, pem: `${CLIENT_SECRET} is no key` }],
     ["an empty secret", { ...ANSWER, client_secret: "" }],
     ["a slug with control characters", { ...ANSWER, slug: `x\u001b[2J${CLIENT_SECRET}` }],
+    ["a login with control characters", withLogin("x\u001b[2Jdemo-owner")],
+    ["a login with a second line", withLogin("evil\nOwner: demo-owner")],
+    ["a login of other letters", withLogin("demo-\u043ewner")],
+    ["no login", { ...ANSWER, owner: { id: OWNER.id } }],
+    ["a client ID with a second line", { ...ANSWER, client_id: "Iv1.x\nOWNER_GITHUB_ID=1002" }],
   ])("when the answer has %s", async (_name, body) => {
     answerWith(body);
     expect(await fail()).toContain("not the answer");
@@ -552,7 +669,7 @@ describe("ends without an App", () => {
 
   test("when saving fails, because the key cannot be fetched again", async () => {
     answerWith(ANSWER);
-    const output = await fail(() => fs.chmodSync(target, 0o500));
+    const output = await fail(() => fs.chmodSync(target, 0o500), 200);
     expect(output).toContain("EACCES");
     expect(output).toContain("shows its key only once");
     expect(output).toContain(`${fake.urls.web}/settings/apps/my-devboard`);
@@ -562,7 +679,7 @@ describe("ends without an App", () => {
     answerWith(ANSWER);
     const umask = process.umask();
     try {
-      expect(await fail(() => process.umask(0o777))).toContain("cannot be read as expected");
+      expect(await fail(() => process.umask(0o777), 200)).toContain("cannot be read as expected");
     } finally {
       process.umask(umask);
     }
@@ -570,7 +687,7 @@ describe("ends without an App", () => {
 
   test("when the second file cannot be written, and removes the first one", async () => {
     answerWith(ANSWER);
-    const output = await fail(() => fs.writeFileSync(join(target, CLIENT_FILE), "in the way"));
+    const output = await fail(() => fs.writeFileSync(join(target, CLIENT_FILE), "in the way"), 200);
     expect(output).toContain("EEXIST");
   });
 
@@ -580,17 +697,16 @@ describe("ends without an App", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const address = await vi.waitFor(async () => {
       await new Promise((done) => setImmediate(done));
-      return (
-        /http:\/\/127\.0\.0\.1:\d+\/$/m.exec(command.output())?.[0] ?? Promise.reject(new Error())
-      );
+      return ADDRESS.exec(command.output())?.[0] ?? Promise.reject(new Error());
     });
     vi.advanceTimersByTime(HALF_HOUR - 1);
-    expect((await visit(address)).status).toBe(200);
+    expect((await visit(address)).status).toBe(303);
     vi.advanceTimersByTime(1);
     const { output, exitCode } = await command.ended;
 
     expect(exitCode).toBe(1);
     expect(output).toContain("30 minutes");
+    expect(output).toContain(CLOSE_TAB);
     await expect(visit(address)).rejects.toThrow("ECONNREFUSED");
     expectNothingSaved();
   });
@@ -611,6 +727,7 @@ describe("ends without an App", () => {
       expect((await last).status).toBe(502);
       expect(exitCode).toBe(1);
       expect(output).toContain("Stopped");
+      expect(output).toContain(CLOSE_TAB);
       expect(output).toContain("If you chose Create GitHub App");
       expect(output).toContain("Delete GitHub App");
       expect(process.listenerCount(signal)).toBe(listeners);
@@ -657,10 +774,15 @@ test(
       join(ROOT, "tools/github-app/register.ts"),
       target,
     ];
-    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    // A pipe that says it is a terminal. The rest is the real process.
+    const terminal = "data:text/javascript,process.stdin.isTTY = true";
+    args.splice(2, 0, "--import", terminal);
+    const child = spawn(process.execPath, args);
     const { until, exited, output } = watchOutput(child);
-    const address = await until((text) => /http:\/\/127\.0\.0\.1:\d+\/$/m.exec(text)?.[0]);
+    const address = await until((text) => ADDRESS.exec(text)?.[0]);
     await finish(await createApp(address));
+    await until((text) => /\n> $/.exec(text)?.[0]);
+    child.stdin.write(`save ${OWNER.login}\n`);
 
     expect(await exited).toBe(0);
     for (const secret of [read(CLIENT_FILE), read(WEBHOOK_FILE), ENCRYPTION_KEY]) {

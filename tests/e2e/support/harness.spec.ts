@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { expect, test } from "./test";
 import { runNested } from "./nested/run";
 import { withSteadyNavigation } from "./navigation";
 import { withSeededPage } from "./seeded-page";
+import { askForBrowsers } from "./services";
 import { expectNoOverflow, WIDTHS } from "./widths";
 import { startOutsideProxy, watchPolicy } from "./watch";
 
@@ -150,6 +151,28 @@ test.describe("a change of the machine's network", () => {
       });
     }
   });
+});
+
+test("no process shows the secret path of the browsers in its arguments", async ({
+  browserName,
+  browsersFrom,
+}) => {
+  test.skip(browsersFrom !== "container" || browserName !== "chromium", "There is one container.");
+  test.skip(process.platform !== "linux", "Only Linux has /proc.");
+  const secretPath = new URL(await askForBrowsers()).pathname.slice(1);
+  expect(secretPath).toMatch(/^[\da-f]{32}$/);
+  const commands = readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .flatMap((id) => {
+      try {
+        return [readFileSync(`/proc/${id}/cmdline`, "utf8")];
+      } catch {
+        return []; // It has ended.
+      }
+    });
+  // The container shares the kernel, so its processes are in the list.
+  expect(commands.some((command) => command.includes("run-server"))).toBe(true);
+  expect(commands.filter((command) => command.includes(secretPath))).toHaveLength(0);
 });
 
 test("finds a page that is wider than the window", async ({ page }) => {

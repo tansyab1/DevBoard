@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { expect, onTestFinished, test } from "vitest";
-import { HEALTH_PORT, startHealthServer, type Health } from "./health";
+import { HEALTH_PORT, MAX_CONNECTIONS, startHealthServer, type Health } from "./health";
 
 async function start(health: Health = "ok", environment: "test" | "production" = "test") {
   const server = await startHealthServer({ environment, port: 0, health: () => health });
@@ -92,4 +92,47 @@ test("a port that is in use ends the start", async () => {
   await expect(
     startHealthServer({ environment: "test", port, health: () => "ok" }),
   ).rejects.toMatchObject({ code: "EADDRINUSE" });
+});
+
+/** Opens a connection that sends this text and then nothing more. */
+async function open(port: number, text: string): Promise<{ closed: Promise<void> }> {
+  const socket = connect(port, "127.0.0.1").on("error", () => {});
+  // Otherwise the end that the server sends is not seen.
+  socket.resume();
+  const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()));
+  onTestFinished(() => void socket.destroy());
+  await once(socket, "connect");
+  socket.write(text);
+  return { closed };
+}
+
+test("half-sent requests that take every connection end within the limit, and /healthz answers again", async () => {
+  const { port, url } = await start();
+  const startedAt = performance.now();
+  // Half of a header, a body that never comes, and nothing at all.
+  const parts = [
+    "GET /healthz HTTP/1.1\r\nHost: a\r\nX-Part: ",
+    "POST /healthz HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n",
+    "",
+  ];
+  const held = await Promise.all(
+    Array.from({ length: MAX_CONNECTIONS }, (_, index) => open(port, parts[index % 3] ?? "")),
+  );
+
+  await Promise.all(held.map(({ closed }) => closed));
+  expect((await fetch(`${url}/healthz`)).status).toBe(200);
+  // 5 seconds, and Node.js looks once a second. Its default is every 30 seconds.
+  expect(performance.now() - startedAt).toBeLessThan(15_000);
+}, 60_000);
+
+test("a connection above the limit is closed at once, before its request is read", async () => {
+  const { port } = await start();
+  await Promise.all(Array.from({ length: MAX_CONNECTIONS }, () => open(port, "")));
+  const next = connect(port, "127.0.0.1").on("error", () => {});
+  const closed = new Promise((resolve) => next.on("close", resolve));
+  const answer: string[] = [];
+  next.on("data", (chunk) => answer.push(chunk.toString()));
+  next.write("GET /healthz HTTP/1.1\r\nHost: a\r\n\r\n");
+  await closed;
+  expect(answer).toEqual([]);
 });

@@ -16,9 +16,15 @@ export const BROWSERS_START_MS = 900_000;
 
 const PACKAGES = fileURLToPath(new URL("../../../node_modules", import.meta.url));
 
+/** Every account of this machine can read the arguments of a process, so Playwright gets the path inside it. */
+const RUN_SERVER = `
+  const path = "/" + process.env.SECRET_PATH;
+  process.argv.push("cli.js", "run-server", "--host", "127.0.0.1", "--port", "0", "--path", path);
+  require("./node_modules/@playwright/test/cli.js");`;
+
 /** Ends with its standard input, so it also ends when the test run is killed. */
 const SERVE = `
-node node_modules/@playwright/test/cli.js run-server --host 127.0.0.1 --port 0 --path "/$SECRET_PATH" &
+node -e '${RUN_SERVER}' &
 cat > /dev/null
 kill $!`;
 

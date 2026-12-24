@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createSecureServer } from "node:http2";
 import { request } from "@playwright/test";
-import { signedInFront } from "./front";
+import { listenLocally, signedInFront } from "./front";
 import { LoadStack } from "./load-stack";
 
 /*
@@ -11,6 +11,7 @@ import { LoadStack } from "./load-stack";
 
 /** lighthouserc.json can hold only a fixed address. A second run at the same time fails to start. */
 const PORT = 43_480;
+const FRONT_URL = `https://localhost:${PORT}`;
 const SESSION_COOKIE = "__Host-devboard_session";
 /** Where Caddy keeps the certificate that it made for `localhost`. */
 const CERTIFICATE = "/data/caddy/certificates/local/localhost/localhost";
@@ -36,7 +37,7 @@ const front = createSecureServer({ allowHTTP1: true });
 
 async function serve(): Promise<void> {
   // First, so that a taken port is known before the stack starts.
-  await once(front.listen(PORT, "127.0.0.1"), "listening");
+  await listenLocally(front, PORT);
   await stack.start();
   const [cert, key, ca, session] = await Promise.all([
     stack.exec("proxy", ["cat", `${CERTIFICATE}.crt`]),
@@ -45,7 +46,8 @@ async function serve(): Promise<void> {
     signIn(stack),
   ]);
   front.setSecureContext({ cert, key });
-  front.on("request", signedInFront({ appUrl: stack.appUrl, session, ca }));
+  const { appUrl } = stack;
+  front.on("request", signedInFront({ appUrl, frontUrl: FRONT_URL, session, ca }));
   process.stdout.write(`${stack.project} is ready for Lighthouse\n`);
 }
 

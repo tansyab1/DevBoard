@@ -3,22 +3,44 @@ import {
   createServer,
   request,
   type IncomingMessage,
+  type OutgoingHttpHeaders,
   type RequestListener,
   type Server,
 } from "node:http";
+import { readFileSync } from "node:fs";
+import {
+  connect as connectHttp2,
+  createServer as createHttp2Server,
+  type IncomingHttpHeaders as Http2Headers,
+} from "node:http2";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
-import { afterEach, expect, test } from "vitest";
-import { signedInFront } from "./front";
+import { afterEach, describe, expect, test } from "vitest";
+import { listenLocally, signedInFront } from "./front";
 
 const servers: Server[] = [];
 afterEach(() => servers.splice(0).forEach((server) => server.close().closeAllConnections()));
 
+const SESSION = "__Host-session=made-up";
+
 async function listen(handler: RequestListener): Promise<string> {
-  const server = createServer(handler).listen(0, "127.0.0.1");
+  const server = createServer(handler);
   servers.push(server);
-  await once(server, "listening");
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await listenLocally(server, 0);
+  return addressOf(server);
+}
+const addressOf = (server: Pick<Server, "address">) =>
+  `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+/** The front knows its own address, which is only known once it listens. */
+async function openFront(appUrl: string): Promise<string> {
+  const server = createServer();
+  servers.push(server);
+  await listenLocally(server, 0);
+  const frontUrl = addressOf(server);
+  server.on("request", signedInFront({ appUrl, frontUrl, session: SESSION }));
+  return frontUrl;
 }
 
 /** DevBoard behind the front, and the last request that it got. */
@@ -30,7 +52,7 @@ async function open(answer: RequestListener) {
       answer(question, response);
     });
   });
-  const front = await listen(signedInFront({ appUrl: app, session: "__Host-session=made-up" }));
+  const front = await openFront(app);
   return { app, front, seen };
 }
 
@@ -70,15 +92,95 @@ test("the browser never gets a cookie, and stays at the front after a redirect",
 
 test("no path leads to another host", async () => {
   const { front, seen } = await open((_request, response) => response.end());
-  const { port } = new URL(front);
-  const question = request({ host: "127.0.0.1", port, path: "//outside.example/page" }).end();
-  const [answer] = (await once(question, "response")) as [IncomingMessage];
-  answer.resume();
-  expect(answer.statusCode).toBe(200);
+  expect(await ask(front, {}, "//outside.example/page")).toBe(200);
   expect(seen.request?.url).toBe("//outside.example/page");
 });
 
 test("answers 502 when DevBoard is gone", async () => {
-  const front = await listen(signedInFront({ appUrl: "http://127.0.0.1:1", session: "a=b" }));
+  const front = await openFront("http://127.0.0.1:1");
   expect((await fetch(front)).status).toBe(502);
+});
+
+/** The status for a request with these headers, which `fetch` would not send. */
+async function ask(front: string, headers: OutgoingHttpHeaders, path = "/"): Promise<number> {
+  const { port } = new URL(front);
+  const question = request({ host: "127.0.0.1", port, path, headers, method: "POST" }).end();
+  const [answer] = (await once(question, "response")) as [IncomingMessage];
+  answer.resume();
+  return answer.statusCode ?? 0;
+}
+
+describe("who may ask with the session of the owner", () => {
+  test.each([
+    ["another name", () => "evil.example"],
+    ["another name with the port", (port: string) => `evil.example:${port}`],
+    ["another name of this machine", (port: string) => `localhost:${port}`],
+    ["a name that begins the same", (port: string) => `127.0.0.1:${port}.evil.example`],
+    ["no port", () => "127.0.0.1"],
+    ["another port", () => "127.0.0.1:1"],
+  ])("421 for the host: %s", async (_name, host) => {
+    const { front, seen } = await open((_request, response) => response.end());
+    expect(await ask(front, { host: host(new URL(front).port) })).toBe(421);
+    expect(seen.request).toBeUndefined();
+  });
+
+  test.each([
+    ["another site", () => "https://evil.example"],
+    ["another scheme", (host: string) => `https://${host}`],
+    ["an address that begins the same", (host: string) => `http://${host}.evil.example`],
+    ["a page without an origin", () => "null"],
+    ["nothing", () => ""],
+  ])("403 for the origin: %s", async (_name, origin) => {
+    const { front, seen } = await open((_request, response) => response.end());
+    expect(await ask(front, { origin: origin(new URL(front).host) })).toBe(403);
+    expect(seen.request).toBeUndefined();
+  });
+
+  test("HTTP/2 names the host in another header, which counts the same", async () => {
+    const { app, seen } = await open((_request, response) => response.end());
+    const server = createHttp2Server();
+    await listenLocally(server, 0);
+    const frontUrl = addressOf(server);
+    server.on("request", signedInFront({ appUrl: app, frontUrl, session: SESSION }));
+    const client = connectHttp2(frontUrl);
+    const statusOf = async (headers: Http2Headers) => {
+      const stream = client.request(headers).resume();
+      const [answer] = (await once(stream, "response")) as [Http2Headers];
+      return answer[":status"];
+    };
+    try {
+      expect(await statusOf({ ":authority": "evil.example" })).toBe(421);
+      expect(await statusOf({ host: "evil.example" })).toBe(421);
+      const { host } = new URL(frontUrl);
+      expect(await statusOf({ ":authority": host, host: "evil.example" })).toBe(421);
+      expect(seen.request).toBeUndefined();
+      expect(await statusOf({ ":authority": host })).toBe(200);
+      expect(seen.request?.headers.cookie).toBe(SESSION);
+    } finally {
+      client.close();
+      server.close();
+    }
+  });
+});
+
+describe("where it listens", () => {
+  test("on the loopback address of this machine only", async () => {
+    const server = createServer();
+    servers.push(server);
+    await listenLocally(server, 0);
+    expect(server.address()).toMatchObject({ address: "127.0.0.1", family: "IPv4" });
+  });
+
+  test("lighthouse.ts opens its port in this way only, and names the address of lighthouserc.json", () => {
+    const code = readFileSync(join(import.meta.dirname, "lighthouse.ts"), "utf8");
+    expect(code.match(/\blisten\w*(?=\()/g)).toEqual(["listenLocally"]);
+    const { ci } = JSON.parse(readFileSync("lighthouserc.json", "utf8")) as {
+      ci: { collect: { url: string[] } };
+    };
+    const [, port] = /const PORT = ([\d_]+);/.exec(code) ?? [];
+    expect(code).toContain("const FRONT_URL = `https://localhost:${PORT}`;");
+    for (const url of ci.collect.url) {
+      expect(new URL(url).origin).toBe(`https://localhost:${port?.replace("_", "")}`);
+    }
+  });
 });

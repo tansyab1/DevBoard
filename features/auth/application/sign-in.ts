@@ -43,7 +43,11 @@ export type SignInResult =
   /** `isImported`: there are apps to show, so the owner needs no onboarding. */
   | { readonly outcome: "signed_in"; readonly token: string; readonly isImported: boolean }
   | { readonly outcome: "other_account"; readonly account: OwnerAccount }
-  | { readonly outcome: "failed" };
+  /** `endsAttempt`: the answer belonged to the attempt of this browser, so its `state` is used up. */
+  | { readonly outcome: "failed"; readonly endsAttempt: boolean };
+
+/** An answer without the `state` of the attempt says nothing about it, for example in an older tab. */
+const FOREIGN_ANSWER = new Set<SignInRefusal>(["missing_verifier", "invalid_state"]);
 
 /**
  * The second half of the sign-in (ADR-0003): checks the answer of GitHub, asks who signed in, and creates a
@@ -62,7 +66,7 @@ export async function finishSignIn(
   const identified = "answer" in checked ? await identify(checked.answer, log) : checked;
   if ("refusal" in identified) {
     recordRefusal(identified.refusal);
-    return { outcome: "failed" };
+    return { outcome: "failed", endsAttempt: !FOREIGN_ANSWER.has(identified.refusal) };
   }
 
   const { account } = identified;

@@ -28,7 +28,7 @@ const ATTEMPT = /^([\w-]{43})\.([\w-]{43})$/;
 export const attemptCookie = ({ state, verifier }: Attempt, appUrl: string): string =>
   setCookie(ATTEMPT_COOKIE, `${state}.${verifier}`, ATTEMPT_SECONDS, appUrl);
 
-/** The value of `Set-Cookie` that ends the attempt. Every answer of the callback has it. */
+/** The value of `Set-Cookie` that ends the attempt, once an answer with its `state` has come. */
 export const endedAttemptCookie = (appUrl: string): string =>
   setCookie(ATTEMPT_COOKIE, "", 0, appUrl);
 

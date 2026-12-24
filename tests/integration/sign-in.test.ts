@@ -97,18 +97,22 @@ const expectEvent = (event: object) => {
 const answerInstead = (kind: string, body: unknown, status = 200, headers = {}) =>
   fake.control.addFault({ match: { kind }, effect: { type: "answer", status, body, headers } });
 
-/** The refusal that everybody sees in the same way: the sign-in page, no session, and no attempt left. */
-async function expectFailed(answer: Response, browser: Browser, reason?: string): Promise<void> {
+/** Refusals of an answer that does not belong to the attempt of this browser. That attempt goes on. */
+const FOREIGN = ["missing_verifier", "invalid_state"];
+
+/** The refusal that everybody sees in the same way: the sign-in page and no session. It ends its own attempt. */
+async function expectFailed(answer: Response, browser: Browser, reason = ""): Promise<void> {
+  const isForeign = FOREIGN.includes(reason);
   await expectContractResponse(answer, { method: "GET", path: CALLBACK, status: 303 });
   expect(locationOf(answer)).toBe(FAILED);
-  expect(answer.headers.getSetCookie()).toEqual([
-    `${ATTEMPT}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure`,
-  ]);
+  expect(answer.headers.getSetCookie()).toEqual(
+    isForeign ? [] : [`${ATTEMPT}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure`],
+  );
   expect(answer.headers.get("cache-control")).toBe("private, no-store");
   expect(await answer.text()).toBe("");
-  expect(browser.cookies.has(ATTEMPT)).toBe(false);
+  if (!isForeign) expect(browser.cookies.has(ATTEMPT)).toBe(false);
   expect(recordUsageEvent).not.toHaveBeenCalled();
-  if (reason !== undefined) expectEvent({ action: "sign_in_refusal", reason });
+  if (reason !== "") expectEvent({ action: "sign_in_refusal", reason });
 }
 const expectNothingStored = async () => {
   expect(await db.$count(sessions)).toBe(0);

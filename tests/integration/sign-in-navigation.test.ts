@@ -33,6 +33,7 @@ const PAGE = { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
 const CLICK = { ...PAGE, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-User": "?1" };
 const BACK_FROM_GITHUB = { ...PAGE, "Sec-Fetch-Site": "cross-site" };
 const LIMIT = 10;
+const FAILED = "/sign-in?error=sign_in_failed";
 
 const postgres = setupPostgres();
 let database: TestDatabase;
@@ -95,6 +96,50 @@ describe("a page of another site cannot use up the sign-ins of the owner's brows
     });
     expect(locationOf(finish)).toBe("/onboarding");
     expect(await browser.status()).toBe(204);
+  });
+});
+
+describe("an answer that belongs to another attempt", () => {
+  const finish = (browser: Browser, search: string) =>
+    browser.get(callbackRoute, `${CALLBACK}${search}`, BACK_FROM_GITHUB);
+
+  test("two tabs: the older one fails, and the newer one still signs in", async () => {
+    const browser = new Browser();
+    const older = await browser.begin();
+    const newer = await browser.begin();
+
+    expect(locationOf(await finish(browser, older.search))).toBe(FAILED);
+    expect(locationOf(await finish(browser, newer.search))).toBe("/onboarding");
+    expect(await database.app.$count(sessions)).toBe(1);
+  });
+
+  test("a stranger's code and state are refused each time, and the owner's own answer still counts", async () => {
+    const [stranger, owner] = [new Browser(), new Browser()];
+    const foreign = await stranger.begin();
+    const own = await owner.begin();
+    const attempt = owner.cookies.get(ATTEMPT);
+    const mixed = new URLSearchParams(foreign.search);
+    mixed.set("state", "x".repeat(43));
+
+    for (const search of [foreign.search, `?${mixed}`, "?x", foreign.search]) {
+      expect(locationOf(await finish(owner, search))).toBe(FAILED);
+      expect(owner.cookies.get(ATTEMPT)).toBe(attempt);
+    }
+    expect(fake?.control.requests({ kind: "token_exchange" })).toEqual([]);
+    expect(await database.app.$count(sessions)).toBe(0);
+    expect(locationOf(await finish(owner, own.search))).toBe("/onboarding");
+  });
+
+  test("an answer with the right state ends the attempt, also when it fails, so a state counts once", async () => {
+    const browser = new Browser();
+    const address = await browser.begin();
+    const wrong = new URLSearchParams(address.search);
+    wrong.set("code", "x");
+
+    expect(locationOf(await finish(browser, `?${wrong}`))).toBe(FAILED);
+    expect(browser.cookies.has(ATTEMPT)).toBe(false);
+    expect(locationOf(await finish(browser, address.search))).toBe(FAILED);
+    expect(await database.app.$count(sessions)).toBe(0);
   });
 });
 

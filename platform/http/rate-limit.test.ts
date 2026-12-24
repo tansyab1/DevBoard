@@ -289,6 +289,32 @@ describe("a route made with defineRoute", () => {
     expect(JSON.stringify(audit.mock.calls)).not.toContain("203.0.113.4");
   });
 
+  it.each(["/healthz", "/readyz"] as const)(
+    "%s has a counter apart from the other reads, with the same limit",
+    async (path) => {
+      // One client for each case, because the counters live as long as the module.
+      const headers = { "X-Forwarded-For": path === "/healthz" ? "203.0.113.5" : "203.0.113.6" };
+      const senderOf = (route: typeof path | "/api/v1/settings") => {
+        const answer = defineRoute({ route, access: "public", handler });
+        return () => answer(new Request("http://localhost/", { headers }), context);
+      };
+      const reads = senderOf("/api/v1/settings");
+      const probe = senderOf(path);
+      for (let index = 0; index < 300; index += 1) await reads();
+      expect((await reads()).status).toBe(429);
+      audit.mockClear();
+
+      for (let index = 0; index < 300; index += 1) expect((await probe()).status).toBe(204);
+      expect(audit).not.toHaveBeenCalled();
+      expect((await probe()).status).toBe(429);
+
+      expect(audit).toHaveBeenCalledExactlyOnceWith(
+        "security event",
+        expect.objectContaining({ action: "rate_limit_hit", group: "reads" }),
+      );
+    },
+  );
+
   it("a route outside the contract is refused", async () => {
     const input = { request: new Request("http://localhost/"), requestId: REQUEST_ID, log: logger };
     const route = "/api/v1/other" as typeof SIGN_IN;

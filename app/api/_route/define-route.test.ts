@@ -489,6 +489,47 @@ describe("routes with a signature", () => {
     expect(audit.mock.calls).toEqual([refusal("too_large")]);
   });
 
+  describe("whose sender stops in the middle of the body", () => {
+    const stalled = () => {
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new Uint8Array(1)),
+      });
+      const headers = { "Content-Type": "application/json", ...SIGNATURE };
+      const init = { method: "POST", headers, body, duplex: "half" } as RequestInit;
+      return webhook(new Request(new URL(WEBHOOK, "http://localhost"), init), withParams());
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      return () => vi.useRealTimers();
+    });
+
+    it("answer 400 after 10 seconds, and record nothing", async () => {
+      const answering = stalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      const answer = await answering;
+
+      await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 400 });
+      expect(answer.headers.get("Connection")).toBe("close");
+      expect(verifySignature).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    });
+
+    it("answer 429 to the oldest when there are too many, and still take a delivery", async () => {
+      const answering = Array.from({ length: 8 }, stalled);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect((await deliver()).status).toBe(202);
+
+      const answer = (await answering[0]) as Response;
+      await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 429 });
+      expect(answer.headers.get("Retry-After")).toBe("10");
+      expect(audit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await Promise.all(answering);
+    });
+  });
+
   it("answer 404 without a secret, read nothing and record nothing", async () => {
     isConfigured.mockReturnValue(false);
     const chunked = chunkedRequest(WEBHOOK, new Uint8Array(KB));
@@ -587,6 +628,7 @@ describe("request log", () => {
         handler,
       });
     const ok = () => Response.json({ status: "ok" });
+    const usedAnswer = new Response("marker", { status: 503 });
 
     it("has a success at level debug, with the usual fields", async () => {
       await probe(ok)(get("/readyz"), withParams());
@@ -627,19 +669,38 @@ describe("request log", () => {
       expect(JSON.stringify(lines)).not.toContain("marker");
     });
 
-    it("logs a failure as error, also if its own response looks like a success", async () => {
-      const route = defineRoute({
-        route: "/readyz",
-        access: "public",
-        successLogLevel: "debug",
-        failureResponse: ok,
-        handler: () => {
-          throw new TypeError("marker");
+    it.each<[string, () => unknown]>([
+      [
+        "throws",
+        () => {
+          throw new RangeError("second marker");
         },
-      });
-      await route(get("/readyz"), withParams());
-      expect(lines).toMatchObject([{ level: "error", err: { class: "TypeError" } }]);
-    });
+      ],
+      ["gives Response.error()", () => Response.error()],
+      ["gives a used answer", () => usedAnswer],
+      ["gives nothing", () => undefined],
+      ["gives a 200", ok],
+      ["gives a 204", () => new Response(null, { status: 204 })],
+    ])(
+      "answers a failed guard with the problem if its own response %s, and logs the first error once",
+      async (_, failureResponse) => {
+        await usedAnswer.text().catch(() => {});
+        vi.mocked(checkRateLimit).mockRejectedValue(new TypeError("marker"));
+        const route = defineRoute({
+          route: EXCLUDED,
+          access: "public",
+          failureResponse: failureResponse as () => Response,
+          handler: ok,
+        });
+
+        const answer = await route(get(EXCLUDED), withParams());
+
+        await expectContractResponse(answer, { method: "GET", path: EXCLUDED, status: 500 });
+        expect(answer.headers.get("Cache-Control")).toBe("private, no-store");
+        expect(lines).toMatchObject([{ level: "error", status: 500, err: { class: "TypeError" } }]);
+        expect(JSON.stringify(lines)).not.toContain("marker");
+      },
+    );
   });
 });
 

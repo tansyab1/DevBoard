@@ -15,7 +15,7 @@ export const RATE_LIMITS: Readonly<Record<RateLimitGroup, number>> = {
 
 const SECOND_MS = 1_000;
 const WINDOW_MS = 60 * SECOND_MS;
-/** For each group. An entry holds at most as many times as the limit of its group. */
+/** For each counter. An entry holds at most as many times as the limit of its counter. */
 const MAX_CLIENTS = 5_000;
 
 type RouteGroups = Readonly<Record<"read" | "change", RateLimitGroup>>;
@@ -57,11 +57,26 @@ const ROUTE_GROUPS: Readonly<Record<keyof paths, RouteGroups>> = {
 };
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/**
+ * What the limiter counts apart. Probes are reads with the same limit, but without trusted proxies all
+ * clients share a counter, and nobody may use up the one of the probes by reading other routes.
+ */
+export type RateLimitCounter = RateLimitGroup | "probes";
+const PROBES = new Set<keyof paths>(["/healthz", "/readyz"]);
+
 export function rateLimitGroupOf(route: keyof paths, method: string): RateLimitGroup {
   // The type already refuses other routes. This check also holds for a cast.
   if (!Object.hasOwn(ROUTE_GROUPS, route)) throw new TypeError("The route has no rate limit");
   return ROUTE_GROUPS[route][READ_METHODS.has(method) ? "read" : "change"];
 }
+
+export function rateLimitCounterOf(route: keyof paths, method: string): RateLimitCounter {
+  const group = rateLimitGroupOf(route, method);
+  return PROBES.has(route) ? "probes" : group;
+}
+
+const limitOf = (counter: RateLimitCounter): number =>
+  RATE_LIMITS[counter === "probes" ? "reads" : counter];
 
 interface Counters {
   /** Times of the accepted requests of each client. The client with the oldest last one is first. */
@@ -72,8 +87,8 @@ interface Counters {
 
 export interface RateLimiter {
   /** Counts a request and returns `undefined`, or refuses it and returns the seconds to wait. */
-  readonly take: (group: RateLimitGroup, client: string) => number | undefined;
-  /** The number of clients that are remembered, in all groups. */
+  readonly take: (counter: RateLimitCounter, client: string) => number | undefined;
+  /** The number of clients that are remembered, in all counters. */
   readonly size: () => number;
 }
 
@@ -88,19 +103,19 @@ export function createRateLimiter({
   now = () => performance.now(),
   maxClients = MAX_CLIENTS,
 }: { readonly now?: () => number; readonly maxClients?: number } = {}): RateLimiter {
-  const groups = new Map<RateLimitGroup, Counters>();
+  const stores = new Map<RateLimitCounter, Counters>();
 
-  const countersOf = (group: RateLimitGroup): Counters => {
-    const counters = groups.get(group) ?? { clients: new Map(), shared: [] };
-    groups.set(group, counters);
+  const countersOf = (counter: RateLimitCounter): Counters => {
+    const counters = stores.get(counter) ?? { clients: new Map(), shared: [] };
+    stores.set(counter, counters);
     return counters;
   };
 
   return {
-    take(group, client) {
+    take(counter, client) {
       const time = now();
       const isRecent = (accepted: number) => time - accepted < WINDOW_MS;
-      const counters = countersOf(group);
+      const counters = countersOf(counter);
       const { clients } = counters;
       forgetOld(clients, isRecent);
 
@@ -108,7 +123,7 @@ export function createRateLimiter({
       // A new client may have used the shared counter a moment ago, so it starts from there.
       const recent = (known ?? counters.shared).filter(isRecent);
       const [oldest] = recent;
-      if (oldest !== undefined && recent.length >= RATE_LIMITS[group]) {
+      if (oldest !== undefined && recent.length >= limitOf(counter)) {
         return Math.ceil((oldest + WINDOW_MS - time) / SECOND_MS);
       }
 
@@ -121,7 +136,7 @@ export function createRateLimiter({
       }
       return undefined;
     },
-    size: () => [...groups.values()].reduce((sum, { clients }) => sum + clients.size, 0),
+    size: () => [...stores.values()].reduce((sum, { clients }) => sum + clients.size, 0),
   };
 }
 

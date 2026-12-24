@@ -58,6 +58,12 @@ describe("problemResponse", () => {
     expect(closing).toEqual(["payload_too_large"]);
   });
 
+  it("ends the connection when the thrower asks for it", () => {
+    const problem = new ProblemError("malformed_json", { closesConnection: true });
+
+    expect(problemResponse(problem, REQUEST_ID).headers.get("connection")).toBe("close");
+  });
+
   it("lists the wrong fields of a failed validation", async () => {
     const errors = [{ field: "/scope", code: "invalid_value" }];
 

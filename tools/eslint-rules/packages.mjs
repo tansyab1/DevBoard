@@ -55,17 +55,25 @@ export const RUNTIME_PACKAGES = [
 /** Syntax tree types without code of their own (`@types/hast`, `@types/mdast`). */
 export const TYPE_PACKAGES = ["hast", "mdast"];
 
-/** Only for tests, development tools and the configuration files of tools. */
+/**
+ * Only for tests, development tools and the configuration files of tools: every `devDependencies`
+ * entry of `package.json`. `k6` is the program of `@types/k6`.
+ */
 export const DEVELOPMENT_PACKAGES = [
   "@axe-core/playwright",
   "@eslint/js",
+  "@lhci/cli",
   "@playwright/test",
+  "@redocly/cli",
+  "@size-limit/file",
+  "@tailwindcss/postcss",
   "@testcontainers/postgresql",
   "@testing-library/dom",
   "@testing-library/jest-dom",
   "@testing-library/react",
   "@testing-library/user-event",
   "@vitejs/plugin-react",
+  "@vitest/coverage-v8",
   "ajv",
   "ajv-formats",
   "axe-core",
@@ -74,6 +82,7 @@ export const DEVELOPMENT_PACKAGES = [
   "eslint",
   "eslint-config-next",
   "eslint-config-prettier",
+  "eslint-import-resolver-typescript",
   "eslint-plugin-boundaries",
   "eslint-plugin-jsx-a11y",
   "jsdom",
@@ -81,9 +90,13 @@ export const DEVELOPMENT_PACKAGES = [
   "msw",
   "openapi-typescript",
   "postcss",
+  "prettier",
+  "shadcn",
+  "size-limit",
   "style-dictionary",
   "tailwindcss",
   "testcontainers",
+  "tw-animate-css",
   "typescript",
   "typescript-eslint",
   "vite",

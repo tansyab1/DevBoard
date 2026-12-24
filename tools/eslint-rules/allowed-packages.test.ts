@@ -1,9 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { allowedPackages } from "./allowed-packages.mjs";
-import { DEVELOPMENT_PACKAGES, DOMAIN_PACKAGES, RUNTIME_PACKAGES } from "./packages.mjs";
+import {
+  DEVELOPMENT_PACKAGES,
+  DOMAIN_PACKAGES,
+  RUNTIME_PACKAGES,
+  TYPE_PACKAGES,
+} from "./packages.mjs";
 import { ruleTester } from "./testing/rule-tester";
 
 const options = [{ packages: ["next", "@scope/kit"] }];
@@ -47,12 +52,19 @@ describe("the package lists", () => {
     expect([...RUNTIME_PACKAGES].sort()).toEqual(Object.keys(manifest.dependencies).sort());
   });
 
-  test("every development package is installed, itself or as types", () => {
-    const missing = DEVELOPMENT_PACKAGES.filter(
-      (name) =>
-        !(name in manifest.devDependencies) && !existsSync(join(root, "node_modules/@types", name)),
+  test("tools and tests may import exactly the development packages, or what their types describe", () => {
+    const described = Object.keys(manifest.devDependencies).map((name) =>
+      name.replace(/^@types\//, ""),
     );
-    expect(missing).toEqual([]);
+    const known = new Set<string>(["node", ...RUNTIME_PACKAGES, ...TYPE_PACKAGES]);
+    expect([...DEVELOPMENT_PACKAGES].sort()).toEqual(
+      described.filter((name) => !known.has(name)).sort(),
+    );
+  });
+
+  test("runtime code gets no development package", () => {
+    const development = new Set<string>(DEVELOPMENT_PACKAGES);
+    expect(RUNTIME_PACKAGES.filter((name) => development.has(name))).toEqual([]);
   });
 
   test("domain code gets no framework, database or network package", () => {

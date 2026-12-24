@@ -394,15 +394,11 @@ export default async function Page({ params: { a, ...rest } }: Props) { await re
     },
   );
 
-  test("the start page may wait for its check only as long as it uses nothing", () => {
+  test("the start page needs the check like every other page", () => {
     const file = "app/(owner)/page.tsx";
 
-    expect(problemsOf(file, page("return null;", ""))).toEqual([]);
-    expect(problemsOf(file, page("return null;", 'import { x } from "@/lib/x";\n'))).not.toEqual(
-      [],
-    );
-    expect(problemsOf(file, page('return (await import("@/lib/x")).x;', ""))).not.toEqual([]);
-    expect(problemsOf(file, page("return process.env.X;", ""))).not.toEqual([]);
+    expect(problemsOf(file, page("return null;", ""))).not.toEqual([]);
+    expect(problemsOf(file, page("await requireOwnerPage(); return null;"))).toEqual([]);
   });
 });
 

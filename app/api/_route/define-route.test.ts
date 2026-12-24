@@ -489,6 +489,47 @@ describe("routes with a signature", () => {
     expect(audit.mock.calls).toEqual([refusal("too_large")]);
   });
 
+  describe("whose sender stops in the middle of the body", () => {
+    const stalled = () => {
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new Uint8Array(1)),
+      });
+      const headers = { "Content-Type": "application/json", ...SIGNATURE };
+      const init = { method: "POST", headers, body, duplex: "half" } as RequestInit;
+      return webhook(new Request(new URL(WEBHOOK, "http://localhost"), init), withParams());
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      return () => vi.useRealTimers();
+    });
+
+    it("answer 400 after 10 seconds, and record nothing", async () => {
+      const answering = stalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      const answer = await answering;
+
+      await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 400 });
+      expect(answer.headers.get("Connection")).toBe("close");
+      expect(verifySignature).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    });
+
+    it("answer 429 to the oldest when there are too many, and still take a delivery", async () => {
+      const answering = Array.from({ length: 8 }, stalled);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect((await deliver()).status).toBe(202);
+
+      const answer = (await answering[0]) as Response;
+      await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 429 });
+      expect(answer.headers.get("Retry-After")).toBe("10");
+      expect(audit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await Promise.all(answering);
+    });
+  });
+
   it("answer 404 without a secret, read nothing and record nothing", async () => {
     isConfigured.mockReturnValue(false);
     const chunked = chunkedRequest(WEBHOOK, new Uint8Array(KB));

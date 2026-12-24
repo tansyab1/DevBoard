@@ -4,8 +4,8 @@ import {
   BODY_LIMIT,
   parseJson,
   readBody,
+  readWebhookBody,
   requireJsonType,
-  WEBHOOK_BODY_LIMIT,
 } from "@/platform/http/body";
 import { ProblemError, problemResponse } from "@/platform/http/problem";
 import {
@@ -249,9 +249,7 @@ async function readSignedBody(
   const signature = request.headers.get(signatureHeader);
   if (!signature) return refuse("missing_signature", new ProblemError("invalid_signature"));
 
-  const rawBody = await readBody(request, WEBHOOK_BODY_LIMIT).catch(
-    refuseFor("payload_too_large", "too_large"),
-  );
+  const rawBody = await readWebhookBody(request).catch(refuseFor("payload_too_large", "too_large"));
   try {
     const isValid: unknown = await verifySignature({ signature, rawBody, requestId });
     if (isValid !== true) throw new ProblemError("invalid_signature");

@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { getContainerRuntimeClient } from "testcontainers";
 
 export const SUPERUSER = "postgres";
-const IMAGE = "postgres:18";
+/** The one of compose.yaml. A test compares the two. */
+export const IMAGE =
+  "postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579";
 /** On every container of this file, with a value of its own, so that nothing else is ever removed. */
 const LABEL = "devboard.test-container";
 /** Docker's answers when a container does not exist, or when its removal has already begun. */

@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card, CardContent } from "@/components/ui/card";
+import { sharpAvatar } from "@/lib/github-addresses";
 import type { RefusedAccount } from "../../domain/attempt";
 import { FocusOnLoad } from "../sign-in/focus-on-load";
 import { SignInButton } from "../sign-in/sign-in-button";
@@ -10,13 +11,6 @@ import { Wordmark } from "../sign-in/wordmark";
 
 const HEADING_ID = "access-denied-heading";
 const AVATAR_SIZE = 40;
-
-/** The picture in twice its size on the screen (ux-spec.md §6). */
-function sharpAvatar(address: string): string {
-  const url = new URL(address);
-  url.searchParams.set("s", String(2 * AVATAR_SIZE));
-  return url.href;
-}
 
 /** S0b. Names the person who was refused, and says nothing about the owner (R-002). */
 export function AccessDenied({ account }: { account?: RefusedAccount | undefined }) {
@@ -58,7 +52,7 @@ function RefusedPerson({ account: { login, avatarUrl } }: { account: RefusedAcco
   return (
     <div className="flex flex-wrap items-center gap-3">
       <Avatar size={AVATAR_SIZE}>
-        <AvatarImage src={avatarUrl && sharpAvatar(avatarUrl)} />
+        <AvatarImage src={sharpAvatar(avatarUrl, AVATAR_SIZE)} />
         <AvatarFallback name={login} />
       </Avatar>
       <p className="min-w-0 flex-1 basis-40 wrap-anywhere">{t.rich("body", { login, name })}</p>

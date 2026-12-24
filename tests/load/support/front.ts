@@ -1,5 +1,7 @@
+import { once } from "node:events";
 import { request as requestHttp, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import { request as requestHttps } from "node:https";
+import type { Server } from "node:net";
 
 /*
  * Lighthouse has no way to sign in without writing the session to a file: its settings, with every header,
@@ -9,6 +11,8 @@ import { request as requestHttps } from "node:https";
 
 export interface FrontOptions {
   readonly appUrl: string;
+  /** The only address under which the front answers, as the browser writes it. */
+  readonly frontUrl: string;
   /** The `Cookie` header of the owner. */
   readonly session: string;
   /** The authority of DevBoard's certificate. */
@@ -30,11 +34,25 @@ const passedOn = (headers: IncomingHttpHeaders): IncomingHttpHeaders =>
     Object.entries(headers).filter(([name]) => !name.startsWith(":") && !DROPPED.has(name)),
   );
 
-export function signedInFront({ appUrl, session, ca }: FrontOptions): RequestListener {
+/**
+ * Why a request may not have the session, as a status. Every program of this machine can reach the front,
+ * and so can a page of any site whose name resolves to this machine.
+ */
+function refusalOf(headers: IncomingHttpHeaders, own: URL): 421 | 403 | undefined {
+  // HTTP/2 has `:authority` in place of `host`, and a client may send both.
+  const hosts = [headers[":authority"], headers.host].filter((host) => host !== undefined);
+  if (hosts.length === 0 || hosts.some((host) => host !== own.host)) return 421;
+  return headers.origin === undefined || headers.origin === own.origin ? undefined : 403;
+}
+
+export function signedInFront({ appUrl, frontUrl, session, ca }: FrontOptions): RequestListener {
   const { protocol, origin, host } = new URL(appUrl);
+  const own = new URL(frontUrl);
   const request = protocol === "https:" ? requestHttps : requestHttp;
 
   return (question, answer) => {
+    const refusal = refusalOf(question.headers, own);
+    if (refusal !== undefined) return void answer.writeHead(refusal).end();
     const headers = passedOn(question.headers);
     const passed = request(
       origin,
@@ -60,4 +78,9 @@ export function signedInFront({ appUrl, session, ca }: FrontOptions): RequestLis
     passed.on("error", () => (answer.headersSent ? answer.destroy() : answer.writeHead(502).end()));
     question.pipe(passed);
   };
+}
+
+/** Never on another address of this machine: that would offer the session to its network. */
+export async function listenLocally(server: Server, port: number): Promise<void> {
+  await once(server.listen(port, "127.0.0.1"), "listening");
 }

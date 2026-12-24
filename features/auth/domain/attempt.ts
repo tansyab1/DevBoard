@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { allowedAvatar } from "@/lib/github-addresses";
 import { onlyCookie, setCookie } from "./cookie";
 import type { OwnerAccount } from "./session";
 
@@ -62,21 +63,6 @@ export function checkAnswer(
   const checked = answerSchema.safeParse({ code: valuesOf("code"), error: valuesOf("error") });
   if (!checked.success) return { refusal: "github_error" };
   return { answer: { ...attempt, code: checked.data.code[0] } };
-}
-
-const AVATAR_HOST = "avatars.githubusercontent.com";
-const LONGEST_ADDRESS = 500;
-
-/** The address, if the browser may load it (ADR-0006), else `null`. */
-export function allowedAvatar(address: string): string | null {
-  const url = address.length <= LONGEST_ADDRESS ? URL.parse(address) : null;
-  // Not `url.origin`: for `blob:https://…` that is the origin of the address inside.
-  const isAllowed =
-    url?.protocol === "https:" &&
-    url.host === AVATAR_HOST &&
-    url.username === "" &&
-    url.password === "";
-  return isAllowed ? url.href : null;
 }
 
 export const loginSchema = z.string().regex(/^[\w-]{1,100}$/);

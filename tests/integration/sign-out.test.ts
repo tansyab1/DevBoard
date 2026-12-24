@@ -1,3 +1,4 @@
+import { eq, sql } from "drizzle-orm";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { OwnerMenu } from "@/app/(owner)/_slots/owner-menu";
@@ -190,17 +191,39 @@ describe("a request that is refused or fails", () => {
   });
 });
 
-test("two requests at the same moment: the session is gone, and nobody gets an error", async () => {
+/** Runs both while the session is locked, so both have passed the owner check before either deletes. */
+async function atTheSameMoment(token: string, start: () => Promise<Response>[]) {
+  const waiting = await db.transaction(async (tx) => {
+    const row = eq(sessions.tokenHash, hashSessionToken(token));
+    await tx.select().from(sessions).where(row).for("update");
+    const answers = start();
+    await vi.waitUntil(
+      async () => {
+        const { rows } = await db.execute<{ count: number }>(
+          sql`select count(distinct pid)::int as count from pg_locks where not granted and pid in
+              (select pid from pg_stat_activity where datname = current_database())`,
+        );
+        return rows[0]?.count === answers.length;
+      },
+      { timeout: 30_000, interval: 20 },
+    );
+    // Not awaited here: they wait for the end of this transaction.
+    return { answers };
+  });
+  return Promise.all(waiting.answers);
+}
+
+test("two requests at the same moment: one session has ended, so there is one event", async () => {
   const token = await signIn();
 
-  const answers = await Promise.all([signOut(token), signOut(token)]);
+  const answers = await atTheSameMoment(token, () => [signOut(token), signOut(token)]);
 
-  const statuses = answers.map(({ status }) => status);
-  expect(statuses).toContain(204);
-  for (const status of statuses) expect([204, 401]).toContain(status);
+  // Both tabs may leave: the session is gone, whoever ended it.
+  for (const answer of answers) await expectAnswer(answer, 204);
   expect(await isStored(token)).toBe(false);
-  // One event for each answer that said yes.
-  expect(events).toHaveLength(statuses.filter((status) => status === 204).length);
+  expect(events).toEqual([
+    expect.objectContaining({ action: "sign_out", scope: "current", result: "success" }),
+  ]);
 });
 
 describe("the owner menu", () => {

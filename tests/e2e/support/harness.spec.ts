@@ -208,12 +208,16 @@ test.describe("what a failure leaves", () => {
     expect(left.filter((file) => file.includes("keeps-its-policy"))).toEqual([]);
   });
 
-  test("in CI, where files are uploaded, a screenshot but no trace, which would hold the cookies", async () => {
-    const { results, files, output } = await runNested({ CI: "true" });
-    expect(results.get("a wrong expectation")).toMatchObject({ status: "failed" });
-    const left = filesIn(files);
-    expect(left.filter((file) => /\.png$/.test(file))).not.toEqual([]);
-    expect(left.filter((file) => /\.(zip|har|webm|trace|network)$/.test(file))).toEqual([]);
-    expect(output).not.toContain("marker-cookie");
-  });
+  // GitHub sets GITHUB_ACTIONS itself, and no workflow can change it.
+  const inCi: Record<string, string>[] = [{ CI: "true" }, { CI: "", GITHUB_ACTIONS: "true" }];
+  for (const variables of inCi) {
+    test(`in CI, where files are uploaded, a screenshot but no trace, which would hold the cookies: ${JSON.stringify(variables)}`, async () => {
+      const { results, files, output } = await runNested(variables);
+      expect(results.get("a wrong expectation")).toMatchObject({ status: "failed" });
+      const left = filesIn(files);
+      expect(left.filter((file) => /\.png$/.test(file))).not.toEqual([]);
+      expect(left.filter((file) => /\.(zip|har|webm|trace|network)$/.test(file))).toEqual([]);
+      expect(output).not.toContain("marker-cookie");
+    });
+  }
 });

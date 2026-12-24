@@ -3,7 +3,8 @@ import { runFolder } from "./tests/e2e/support/runs";
 import type { HarnessOptions } from "./tests/e2e/support/test";
 
 const SECOND = 1_000;
-const isCi = Boolean(process.env.CI);
+/** GitHub sets the second one itself, and no workflow can change it. */
+const isCi = Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
 /** `DEVBOARD_TEST_BROWSERS=container` runs every project in the pinned container, which has all three engines. */
 const browsersFrom = process.env.DEVBOARD_TEST_BROWSERS === "container" ? "container" : "host";
 
@@ -17,8 +18,9 @@ export default defineConfig<object, HarnessOptions>({
   workers: 1,
   forbidOnly: true,
   retries: 0,
-  // Only ends a test that hangs. A busy machine needs over ten times as long as a quiet one.
-  timeout: 60 * SECOND,
+  // Only ends a test that hangs. A test with the first page of a new Firefox took 23 s on this machine at
+  // a load of 100, and above 170 one took 44 s and another more than 60 s.
+  timeout: 180 * SECOND,
   expect: { timeout: 15 * SECOND },
   outputDir: `${runFolder()}/files`,
   reporter: [["list"], ["html", { open: "never", outputFolder: `${runFolder()}/report` }]],

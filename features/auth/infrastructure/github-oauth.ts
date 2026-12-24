@@ -1,11 +1,12 @@
 import "server-only";
 import * as oauth from "oauth4webapi";
 import { z } from "zod";
+import { allowedAvatar } from "@/lib/github-addresses";
 import type { Config } from "@/platform/config";
 import { createOutboundFetch, OutboundError } from "@/platform/http/outbound";
 import type { Logger } from "@/platform/logging";
 import type { Identification } from "../application/sign-in";
-import { allowedAvatar, loginSchema, type Attempt, type GithubAnswer } from "../domain/attempt";
+import { loginSchema, type Attempt, type GithubAnswer } from "../domain/attempt";
 import type { OwnerAccount } from "../domain/session";
 
 type GithubConfig = Pick<

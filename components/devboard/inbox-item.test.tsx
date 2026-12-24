@@ -136,10 +136,17 @@ describe("what a row says", () => {
     );
   });
 
-  it("an address of a picture that is none does not break the row", () => {
-    const row = show(inboxItem({ author: { login: "mira-k", avatarUrl: "none" } }));
+  it.each([
+    ["no address", "none"],
+    ["another host", "https://evil.example/u/1001"],
+    ["a host that begins the same", "https://avatars.githubusercontent.com.evil.example/u/1"],
+    ["no https", "http://avatars.githubusercontent.com/u/1001"],
+    ["a picture inside the address", "data:image/png;base64,AAAA"],
+  ])("a picture from elsewhere (%s) is not loaded: the initials show", (_from, avatarUrl) => {
+    const row = show(inboxItem({ author: { login: "mira-k", avatarUrl } }));
 
     expect(row.querySelector("img")).toBeNull();
+    expect(row.querySelector("[data-slot=avatar-fallback]")).toHaveTextContent("M");
     expect(within(row).getByText("mira-k")).toBeInTheDocument();
   });
 
@@ -188,6 +195,26 @@ describe("links and buttons", () => {
     expect(links[0]).toHaveAccessibleName(`${INBOX_STATES.issue.title} (opens GitHub)`);
     expect(links[1]).toHaveAccessibleName("Open cli-tool #123 on GitHub");
     expect(links[1]?.querySelector("svg")).toHaveClass("lucide-external-link");
+  });
+
+  it.each([
+    "https://github.com.evil.example/octo-org/cli-tool/issues/123",
+    "http://github.com/octo-org/cli-tool/issues/123",
+    "https://github.com@evil.example/x",
+    "data:text/html,<script>alert(1)</script>",
+  ])("an address that is not on GitHub is no link: %s", async (url) => {
+    const row = show(inboxItem({ url }));
+
+    expect(within(row).queryAllByRole("link")).toEqual([]);
+    expect(row.querySelector("[href]")).toBeNull();
+    const title = within(row).getByText(INBOX_STATES.issue.title);
+    expect(title).toBeInTheDocument();
+    // Nothing promises a page of GitHub that does not open.
+    expect(row).not.toHaveTextContent(common.opensGithub);
+    await userEvent.setup().click(title);
+    expect(HANDLERS.onOpen).not.toHaveBeenCalled();
+    expect(within(row).getByRole("button", { name: /^Dismiss/ })).toBeInTheDocument();
+    await expectNoAxeViolations(row.parentElement ?? row);
   });
 
   it("has three focus stops: title, Open on GitHub, Dismiss", async () => {

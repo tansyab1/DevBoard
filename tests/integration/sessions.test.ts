@@ -545,12 +545,12 @@ describe("ending sessions", () => {
     expect(await statusOf(other)).toBe(204);
   });
 
-  test("one that is already gone is no error", async () => {
+  test("one that is already gone is no error, and only one call has ended it", async () => {
     const token = await signIn();
 
-    await Promise.all([endSession(db, token), endSession(db, token)]);
-    await endSession(db, token);
-
+    const ended = await Promise.all([endSession(db, token), endSession(db, token)]);
+    expect(ended.toSorted()).toEqual([false, true]);
+    expect(await endSession(db, token)).toBe(false);
     expect(await db.$count(sessions)).toBe(0);
   });
 
@@ -645,7 +645,7 @@ describe("at the same time", () => {
   test("a session that ends between the check and the write of the last use stays ended", async () => {
     const token = await signIn();
     await age(token, { seen: "2 hours" });
-    beforeLastUse(() => endSession(db, token));
+    beforeLastUse(async () => void (await endSession(db, token)));
 
     await isActive(token);
 

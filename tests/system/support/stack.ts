@@ -82,17 +82,19 @@ export class Stack {
   readonly ownerPassword = randomBytes(24).toString("hex");
   readonly runtimePassword = randomBytes(24).toString("hex");
   readonly encryptionKey = randomBytes(32).toString("base64");
-  readonly #files = mkdtempSync(join(tmpdir(), "devboard-system-"));
+  /** Only this user can read it. It goes away with the stack. */
+  readonly folder = mkdtempSync(join(tmpdir(), "devboard-system-"));
   readonly #cleaner: ChildProcess;
   #env: NodeJS.ProcessEnv = hostEnvironment();
   appUrl = "";
 
-  constructor() {
+  /** `overlays` are further Compose files, laid over the two. */
+  constructor(private readonly overlays: readonly string[] = []) {
     this.#cleaner = spawn("sh", ["-c", CLEAN_UP], {
       cwd: tmpdir(),
       detached: true,
       stdio: ["pipe", "ignore", "ignore"],
-      env: { ...hostEnvironment(), PROJECT: this.project, FILES: this.#files },
+      env: { ...hostEnvironment(), PROJECT: this.project, FILES: this.folder },
     });
     this.#cleaner.unref();
   }
@@ -103,7 +105,7 @@ export class Stack {
       publicKeyEncoding: { type: "spki", format: "pem" },
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
     });
-    const keyFile = join(this.#files, "app-key.pem");
+    const keyFile = join(this.folder, "app-key.pem");
     writeFileSync(keyFile, key.privateKey);
     const [proxyPort, githubPort] = await freePorts(2);
     const address = (role: string, password: string) =>
@@ -124,7 +126,10 @@ export class Stack {
 
   /** Runs Compose for this project. A developer's `.env` has no part in it. */
   async compose(command: readonly string[], options: CommandOptions = {}): Promise<string> {
-    const files = ["--file", "compose.yaml", "--file", "compose.test.yaml"];
+    const files = ["compose.yaml", "compose.test.yaml", ...this.overlays].flatMap((file) => [
+      "--file",
+      file,
+    ]);
     return execute(
       ["compose", "--project-name", this.project, "--env-file", "/dev/null", ...files, ...command],
       { ...this.#env, ...options.env },
@@ -167,6 +172,8 @@ export class Stack {
 
   /** Removes the containers, networks, volumes, the image and the files, and waits for the end of it. */
   async remove(): Promise<void> {
+    // Without this, a process that waits for nothing else ends here, with 0 and before its own result.
+    this.#cleaner.ref();
     const ended = once(this.#cleaner, "exit");
     this.#cleaner.stdin?.end();
     const [code] = (await ended) as [number | null];

@@ -172,6 +172,8 @@ describe("the allow-list", () => {
     ["the metadata address as one number", "https://2852039166/"],
     ["an address of GitHub as a number", "https://140.82.121.6/"],
     ["localhost", "https://localhost/"],
+    // Its origin is the one of the address inside.
+    ["a blob address with an allowed host", "blob:https://api.github.com/x"],
     ["a relative address", "/repos/a/b"],
     ["an address without a scheme", "//api.github.com/"],
     ["no address", ""],
@@ -316,17 +318,19 @@ describe("redirects", () => {
     },
   );
 
-  test.each(["http://api.github.com/", "https://user@api.github.com/", "https://["])(
-    "a redirect from the API to %s is refused",
-    async (location) => {
-      const { network } = stubNetwork(
-        () => new Response(null, { status: 302, headers: { location } }),
-      );
-      const error = await failureOf(createOutboundFetch(PRODUCTION)(API));
-      expect(error).toMatchObject({ code: "redirect_refused", host: "api.github.com" });
-      expect(network).toHaveBeenCalledTimes(1);
-    },
-  );
+  test.each([
+    "http://api.github.com/",
+    "https://user@api.github.com/",
+    "https://[",
+    "blob:https://api.github.com/x",
+  ])("a redirect from the API to %s is refused", async (location) => {
+    const { network } = stubNetwork(
+      () => new Response(null, { status: 302, headers: { location } }),
+    );
+    const error = await failureOf(createOutboundFetch(PRODUCTION)(API));
+    expect(error).toMatchObject({ code: "redirect_refused", host: "api.github.com" });
+    expect(network).toHaveBeenCalledTimes(1);
+  });
 
   test("a redirect of a change is refused, so that nothing is sent twice", async () => {
     const { origin, requests } = await serve(redirectTo("/other", 307));
@@ -760,7 +764,7 @@ describe("an error", () => {
   test("without a known cause has none", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError(MARKER)));
     const error = await failureOf(createOutboundFetch(PRODUCTION)(API));
-    expect(error.code).toBe("network");
+    expect(error).toMatchObject({ code: "network", host: "api.github.com" });
     expect(error.cause).toBeUndefined();
     expectClean(error);
   });

@@ -1,0 +1,59 @@
+import { once } from "node:events";
+import { createSecureServer } from "node:http2";
+import { request } from "@playwright/test";
+import { signedInFront } from "./front";
+import { LoadStack } from "./load-stack";
+
+/*
+ * What Lighthouse measures: a production build in a stack of its own, behind a front that adds the session
+ * of the owner. Runs until the standard input closes, and then removes the stack.
+ */
+
+/** lighthouserc.json can hold only a fixed address. A second run at the same time fails to start. */
+const PORT = 43_480;
+const SESSION_COOKIE = "__Host-devboard_session";
+/** Where Caddy keeps the certificate that it made for `localhost`. */
+const CERTIFICATE = "/data/caddy/certificates/local/localhost/localhost";
+
+/** Signs in through the fake GitHub and gives the `Cookie` header. Nothing of it is written down. */
+async function signIn({ appUrl }: LoadStack): Promise<string> {
+  const client = await request.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await client.get(`${appUrl}/auth/github/start`);
+    const { cookies } = await client.storageState();
+    const session = cookies.find(({ name }) => name === SESSION_COOKIE);
+    if (!session) throw new Error("The sign-in gave no session.");
+    return `${session.name}=${session.value}`;
+  } finally {
+    await client.dispose();
+  }
+}
+
+const inputCloses = once(process.stdin.resume(), "close");
+const stack = new LoadStack();
+/** The browser speaks HTTP/2 with it, as it does with the real proxy. */
+const front = createSecureServer({ allowHTTP1: true });
+
+async function serve(): Promise<void> {
+  // First, so that a taken port is known before the stack starts.
+  await once(front.listen(PORT, "127.0.0.1"), "listening");
+  await stack.start();
+  const [cert, key, ca, session] = await Promise.all([
+    stack.exec("proxy", ["cat", `${CERTIFICATE}.crt`]),
+    stack.exec("proxy", ["cat", `${CERTIFICATE}.key`]),
+    stack.proxyAuthority(),
+    signIn(stack),
+  ]);
+  front.setSecureContext({ cert, key });
+  front.on("request", signedInFront({ appUrl: stack.appUrl, session, ca }));
+  process.stdout.write(`${stack.project} is ready for Lighthouse\n`);
+}
+
+try {
+  await Promise.race([serve().then(() => inputCloses), inputCloses]);
+} finally {
+  front.close();
+  await stack.remove();
+}
+// An open connection of the browser or an unfinished start must not keep this process.
+process.exit();

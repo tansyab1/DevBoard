@@ -1,0 +1,40 @@
+# Laid over compose.yaml, compose.test.yaml and tests/e2e/support/compose.browser.yaml by load-stack.ts.
+# `docker compose run` starts these two when they are needed. Paths count from the folder of compose.yaml.
+
+services:
+  k6:
+    profiles: [load]
+    # AGPL-3.0. It runs as a separate program and is no part of DevBoard.
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    # In the environment `test`, DevBoard is reachable only from the loopback address of `web`.
+    network_mode: service:web
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["./tests/load:/load:ro"]
+    environment:
+      APP_URL: https://localhost:${TEST_PROXY_PORT:-43443}
+      # Caddy signs the certificate of `localhost` itself; tests/system/tls.test.ts checks it.
+      K6_INSECURE_SKIP_TLS_VERIFY: "true"
+      # Otherwise k6 reports each run to its maker.
+      K6_NO_USAGE_REPORT: "true"
+
+  # Runs from the source, with the packages of the image. The image itself does not hold it.
+  load-fixture:
+    profiles: [load]
+    image: ${COMPOSE_PROJECT_NAME:-devboard}-app
+    command: [node, --conditions=react-server, --import, tsx, tests/load/support/load-fixture.ts]
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:mode=1777"]
+    networks: [data]
+    volumes:
+      - ./tests:/app/tests:ro
+      - ./platform:/app/platform:ro
+      - ./lib:/app/lib:ro
+      - ./tsconfig.json:/app/tsconfig.json:ro
+      - db-authority:/run/db-authority:ro
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}

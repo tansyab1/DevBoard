@@ -1,18 +1,24 @@
 import { vi } from "vitest";
-import type { OwnerAccount } from "@/features/auth/domain/session";
+import { checkOwner, type CheckedOwner, type OwnerAccount } from "@/features/auth/domain/session";
 import { createLogger, logger } from "@/platform/logging";
 import { guardOutput } from "@/platform/logging/console-guard";
 
 /** A configuration of `web`, for routes with real guards. One proxy, so that a test has its own address. */
 export const APP_URL = "https://devboard.test";
 export const OWNER_ID = 4711;
+/** An account that is the owner, as if `OWNER_GITHUB_ID` had its ID. */
+export function asOwner(account: OwnerAccount): CheckedOwner {
+  const owner = checkOwner(account, account.githubUserId);
+  if (!owner) throw new Error("The check of the owner refuses its own ID.");
+  return owner;
+}
 /** The account of `OWNER_GITHUB_ID`. */
-export const OWNER: OwnerAccount = {
+export const OWNER = asOwner({
   githubUserId: OWNER_ID,
   login: "some-owner",
   displayName: null,
   avatarUrl: null,
-};
+});
 const SETTINGS = {
   DEVBOARD_ENV: "test",
   APP_URL,

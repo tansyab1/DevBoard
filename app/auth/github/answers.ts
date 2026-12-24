@@ -1,0 +1,40 @@
+import "server-only";
+import { endedAttemptCookie, refusedCookie } from "@/features/auth/domain/attempt";
+import { sessionCookie } from "@/features/auth/domain/session";
+import type { SignInResult } from "@/features/auth/application/sign-in";
+
+/** Every place in DevBoard where a sign-in can end. Nothing in a request chooses another one. */
+type Target = "/" | "/onboarding" | "/access-denied" | "/sign-in?error=sign_in_failed";
+
+/** 303 to an address, with these values of `Set-Cookie`. */
+function redirect(location: string, cookies: readonly string[]): Response {
+  const headers = new Headers({ Location: location });
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+  return new Response(null, { status: 303, headers });
+}
+
+/** To GitHub, with the cookie of the attempt. `address` comes from `beginSignIn()`. */
+export const toGithub = (address: string, cookie: string): Response => redirect(address, [cookie]);
+
+/** The end of an attempt, which cannot be used again. */
+const end = (target: Target, appUrl: string, ...cookies: string[]): Response =>
+  redirect(target, [endedAttemptCookie(appUrl), ...cookies]);
+
+/** The same answer for every reason. The reason is only in the log. */
+export const signInFailed = (appUrl: string): Response =>
+  end("/sign-in?error=sign_in_failed", appUrl);
+
+export function answerTo(result: SignInResult, appUrl: string): Response {
+  switch (result.outcome) {
+    case "signed_in":
+      return end(
+        result.isImported ? "/" : "/onboarding",
+        appUrl,
+        sessionCookie(result.token, appUrl),
+      );
+    case "other_account":
+      return end("/access-denied", appUrl, refusedCookie(result.account, appUrl));
+    case "failed":
+      return signInFailed(appUrl);
+  }
+}

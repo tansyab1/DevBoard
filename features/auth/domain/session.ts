@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { onlyCookie, setCookie } from "./cookie";
 
 const DAY_HOURS = 24;
 /** ADR-0003. Counted in hours, because a day of PostgreSQL has 23 or 25 of them at a change of the clock. */
@@ -18,12 +19,24 @@ export interface OwnerAccount {
   readonly avatarUrl: string | null;
 }
 
+declare const isChecked: unique symbol;
+/** An account that `checkOwner()` has let through. Nothing else gives this type. */
+export type CheckedOwner = OwnerAccount & { readonly [isChecked]: true };
+
+/**
+ * The account, if it is the one of `OWNER_GITHUB_ID`. Only the numeric ID counts: a login name can be
+ * changed, and then somebody else can take it (R-002).
+ */
+export const checkOwner = (
+  account: OwnerAccount,
+  ownerGithubId: number,
+): CheckedOwner | undefined =>
+  account.githubUserId === ownerGithubId ? (account as CheckedOwner) : undefined;
+
 const TOKEN_BYTES = 32;
 /** 32 bytes in base64url. */
 const TOKEN = /^[\w-]{43}$/;
 const COOKIE = "devboard_session";
-/** All that a browser ignores before a name. `trim()` would also accept names that start with others. */
-const SPACE_BEFORE_NAME = /^[ \t]+/;
 const HOUR_SECONDS = 3_600;
 
 export const createSessionToken = (): string => randomBytes(TOKEN_BYTES).toString("base64url");
@@ -32,38 +45,15 @@ export const createSessionToken = (): string => randomBytes(TOKEN_BYTES).toStrin
 export const hashSessionToken = (token: string): string =>
   createHash("sha256").update(token).digest("hex");
 
-const isSecure = (appUrl: string): boolean => appUrl.startsWith("https:");
-/** Only `test` and `development` allow http, where a browser would refuse the prefix. */
-const cookieName = (appUrl: string): string => (isSecure(appUrl) ? `__Host-${COOKIE}` : COOKIE);
-
-/**
- * The token in a `Cookie` header, or `undefined`. A repeated cookie counts as none: one of the two was
- * planted, and nothing tells which.
- */
+/** The token in a `Cookie` header, or `undefined`. A repeated cookie counts as none. */
 export function readSessionToken(cookieHeader: string | null, appUrl: string): string | undefined {
-  const start = `${cookieName(appUrl)}=`;
-  const [value, ...others] = (cookieHeader ?? "")
-    .split(";")
-    .map((pair) => pair.replace(SPACE_BEFORE_NAME, ""))
-    .filter((pair) => pair.startsWith(start))
-    .map((pair) => pair.slice(start.length));
-  return value !== undefined && others.length === 0 && TOKEN.test(value) ? value : undefined;
+  const value = onlyCookie(cookieHeader, COOKIE, appUrl);
+  return value !== undefined && TOKEN.test(value) ? value : undefined;
 }
 
 /** The value of `Set-Cookie`. The browser keeps the cookie for 30 days; the server decides about the rest. */
 export const sessionCookie = (token: string, appUrl: string): string =>
-  setCookie(token, ABSOLUTE_LIMIT_HOURS * HOUR_SECONDS, appUrl);
+  setCookie(COOKIE, token, ABSOLUTE_LIMIT_HOURS * HOUR_SECONDS, appUrl);
 
 /** The value of `Set-Cookie` that removes the cookie from the browser. */
-export const endedSessionCookie = (appUrl: string): string => setCookie("", 0, appUrl);
-
-function setCookie(value: string, maxAgeSeconds: number, appUrl: string): string {
-  const parts = [
-    `${cookieName(appUrl)}=${value}`,
-    "HttpOnly",
-    "SameSite=Lax",
-    "Path=/",
-    `Max-Age=${maxAgeSeconds}`,
-  ];
-  return [...parts, ...(isSecure(appUrl) ? ["Secure"] : [])].join("; ");
-}
+export const endedSessionCookie = (appUrl: string): string => setCookie(COOKIE, "", 0, appUrl);

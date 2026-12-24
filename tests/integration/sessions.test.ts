@@ -36,6 +36,7 @@ import {
 import { setupPostgres, type TestDatabase } from "./support/postgres";
 import {
   APP_URL,
+  asOwner,
   captureLog,
   newClient,
   OWNER,
@@ -75,7 +76,7 @@ beforeEach(async () => {
 });
 
 const signIn = (previousToken?: string, account: OwnerAccount = OWNER) =>
-  signInWithLock(db, (tx) => createSession(tx, account, previousToken));
+  signInWithLock(db, (tx) => createSession(tx, asOwner(account), previousToken));
 const cookieOf = (token: string) => sessionCookie(token, APP_URL).split(";")[0] ?? "";
 const get = (cookie?: string) =>
   route(
@@ -490,7 +491,7 @@ describe("a change of the owner", () => {
 
     await expect(
       signInWithLock(db, async (tx) => {
-        await createSession(tx, NEXT);
+        await createSession(tx, asOwner(NEXT));
         throw new Error("a later step failed");
       }),
     ).rejects.toThrow("a later step failed");
@@ -503,7 +504,7 @@ describe("a change of the owner", () => {
   /** Runs both sign-ins so that the second one waits for the first, and gives their tokens. */
   async function inOrder(first: OwnerAccount, second: OwnerAccount): Promise<[string, string]> {
     const { token, waiting } = await signInWithLock(db, async (tx) => {
-      const created = await createSession(tx, first);
+      const created = await createSession(tx, asOwner(first));
       const started = track(signIn(undefined, second));
       await waitBehind(database.owner, await backendOf(tx), started, "wait for the first sign-in");
       return { token: created, waiting: started };

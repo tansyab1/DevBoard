@@ -36,6 +36,11 @@ export const PUBLIC_ROUTES: ReadonlyMap<string, "public" | "signature"> = new Ma
   ["/readyz", "public"],
 ]);
 /**
+ * Routes that may read their query without the check of the kit, because their contract has no 422 for a
+ * wrong one. They check it themselves, so each one needs its own tests for repeated and unknown parameters.
+ */
+const RAW_QUERY_ROUTES: readonly string[] = ["/auth/github/callback"];
+/**
  * Files around every page, also the public ones, with what each may import beside `VIEW_ONLY`. They must
  * show nothing of the owner.
  */
@@ -263,11 +268,22 @@ function inspectRoute(file: SourceFile, url: string): Result {
       else if (!isAllowed(url, method, access)) {
         problems.push(`${method} has the access ${access}, which the public list does not give it`);
       } else methods[method] = access;
+      if (definition && hasRawQuery(definition) && !RAW_QUERY_ROUTES.includes(url)) {
+        problems.push(`${method} reads its query without a check, which only a listed route may`);
+      }
     }
   }
   if (Object.keys(methods).length === 0) problems.push("no handler was found");
   return { entry: { file: file.path, url, kind: "route", methods }, problems };
 }
+
+/** Whatever its value is. `accessOf()` already refuses a definition with a name that cannot be read. */
+const hasRawQuery = (definition: ts.Expression): boolean =>
+  ts.isObjectLiteralExpression(definition) &&
+  definition.properties.some(
+    ({ name }) =>
+      name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === "rawQuery",
+  );
 
 function isAllowed(url: string, method: string, access: Access): boolean {
   if (access === "owner") return true;

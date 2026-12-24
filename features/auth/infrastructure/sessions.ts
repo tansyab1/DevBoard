@@ -9,7 +9,7 @@ import {
   hashSessionToken,
   IDLE_LIMIT_HOURS,
   LAST_USE_STEP_HOURS,
-  type OwnerAccount,
+  type CheckedOwner,
 } from "../domain/session";
 
 const hours = (count: number): SQL => sql`make_interval(hours => ${count})`;
@@ -56,15 +56,15 @@ export async function isSessionActive(
  * cookie from then on. Ends the previous session of the same browser, if its cookie holds one.
  *
  * A session does not say whose it is. So if the stored profile is of another account, or there is none,
- * this ends every session first: none of them may count for the new owner. The caller has checked that
- * the account is the one of `OWNER_GITHUB_ID`.
+ * this ends every session first: none of them may count for the new owner. The type of `owner` proves
+ * that `checkOwner()` has compared the account with `OWNER_GITHUB_ID`.
  *
  * The transaction holds the lock on `instance_state`, so "Delete all data" cannot miss the session, and
  * all of this counts or nothing (ADR-0007).
  */
 export async function createSession(
   tx: LockedTransaction,
-  owner: OwnerAccount,
+  owner: CheckedOwner,
   previousToken?: string,
 ): Promise<string> {
   const { githubUserId, login, displayName, avatarUrl } = owner;

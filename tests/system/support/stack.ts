@@ -21,6 +21,7 @@ export type Service = (typeof SERVICES)[number];
 
 /** The part of `docker inspect` that the tests read. */
 export interface Container {
+  readonly Image: string;
   readonly Config: { readonly Env: readonly string[]; readonly User: string };
   readonly HostConfig: {
     readonly ReadonlyRootfs: boolean;

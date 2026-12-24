@@ -20,7 +20,8 @@ x-hardening: &hardening
 x-app: &app
   <<: *hardening
   image: ${COMPOSE_PROJECT_NAME:-devboard}-app
-  build: .
+  # `migrate` builds it. With `build` here, each service would build an image of its own under this name.
+  pull_policy: never
   user: node
   tmpfs: ["/tmp:mode=1777"]
 
@@ -105,6 +106,7 @@ services:
 
   migrate:
     <<: *app
+    build: .
     command: [node, --conditions=react-server, --enable-source-maps, dist/db/migrate.js, up]
     restart: "no"
     environment:

@@ -216,6 +216,18 @@ describe("secrets", () => {
     expect(await holdersOf("fake-client-secret")).toEqual(["web"]);
   });
 
+  test("web, worker and migrate share one image", async () => {
+    const label = `label=com.docker.compose.project=${stack.project}`;
+    const images = await docker("image", "ls", "--quiet", "--no-trunc", "--filter", label);
+    expect(images.trim().split("\n")).toHaveLength(1);
+    const used = await Promise.all(
+      (["web", "worker", "migrate"] as const).map(
+        async (name) => (await stack.inspect(name)).Image,
+      ),
+    );
+    expect(used).toEqual([images.trim(), images.trim(), images.trim()]);
+  });
+
   test("the image holds the build and nothing else of the repository", async () => {
     const list = (folder: string, ...options: string[]) =>
       stack.exec("web", ["find", folder, ...options]).then((text) => text.trim().split("\n"));

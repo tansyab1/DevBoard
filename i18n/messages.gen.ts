@@ -125,6 +125,13 @@ export type Messages = {
     "closeNavigation": "Close navigation",
     "showMoreBreadcrumbs": "Show the full path",
     "accountMenu": "Account menu for @{login}",
+    "signOut": {
+      "label": "Sign out",
+      "pending": "Signing out…",
+      "failed": "Couldn't sign you out.",
+      "rateLimited": "Couldn't sign you out: too many requests. Wait a moment, then try again.",
+      "unconfirmed": "Couldn't confirm that you're signed out. Check your connection, then try again."
+    },
     "changeTheme": "Change theme",
     "theme": {
       "light": "Light",
@@ -686,8 +693,6 @@ export type Messages = {
       "notInstalledHelp": "The GitHub App isn't installed, so DevBoard can't sync.",
       "suspendedHelp": "The GitHub App is suspended on GitHub, so DevBoard can't sync. Your data stays.",
       "connectionFailed": "Couldn't load the GitHub connection.",
-      "signOut": "Sign out",
-      "signOutFailed": "Couldn't sign you out.",
       "signOutEverywhere": "Sign out everywhere",
       "signOutEverywhereHelp": "Ends every DevBoard session, including this one.",
       "signingOut": "Signing out…",

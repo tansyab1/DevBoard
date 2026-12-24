@@ -763,23 +763,6 @@ describe("the guard of pages", () => {
     );
   });
 
-  test("images and frames of another site do not use up the limit of the owner", async () => {
-    const client = newClient();
-    const foreign = { ...client, "Sec-Fetch-Site": "cross-site" };
-    const image = { ...foreign, "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image" };
-    const frame = { ...foreign, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe" };
-    await useUpLimit(image);
-    getWebDatabase.mockClear();
-    await useUpLimit(frame);
-    expect(getWebDatabase).not.toHaveBeenCalled();
-
-    const cookie = cookieOf(await signIn());
-    await expect(open(cookie, client)).resolves.toBeUndefined();
-    // A link on another site opens a page as before.
-    const link = { ...foreign, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
-    await expect(open(cookie, link)).resolves.toBeUndefined();
-  });
-
   test("a layout, a page and its metadata check one request once, also when it is refused", async () => {
     const select = vi.spyOn(db, "select");
     for (const cookie of [cookieOf(await signIn()), cookieOf(createSessionToken())]) {

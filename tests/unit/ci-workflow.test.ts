@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -13,11 +14,15 @@ interface Step {
   run?: string;
   if?: string;
   with?: Record<string, unknown>;
+  env?: Record<string, string>;
   "continue-on-error"?: unknown;
 }
 
 interface Job {
   if?: string;
+  needs?: string[];
+  "runs-on"?: string;
+  env?: Record<string, string>;
   permissions?: unknown;
   steps: Step[];
   "timeout-minutes"?: number;
@@ -59,6 +64,56 @@ function unpinnedActions(text: string): string[] {
 }
 
 const scripts = (JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts;
+
+interface Check {
+  command: string;
+  /** The milestone from whose end the command must be green. */
+  from: number;
+}
+
+const PLACEHOLDER = "<milestone>";
+/** The tests of the harness exist since T-023, so this one runs before its milestone. */
+const EARLY = ["pnpm test:visual"];
+
+/** The table of constitution §2. */
+const checks: Check[] = [
+  ...read("specs/constitution.md").matchAll(/^\| [^|]+ \| ([^|]+) \| [^|]+ \| M(\d+) \|$/gm),
+].flatMap(([, commands = "", from]) =>
+  [...commands.matchAll(/`([^`]+)`/g)].map(([, command = ""]) => ({ command, from: Number(from) })),
+);
+
+/** The last milestone whose tasks, and those of all milestones before it, are done. -1: none. */
+function endedMilestone(plan: string): number {
+  const tasks = [...plan.matchAll(/^\| T-\d+ \|.*\| (?:\[P\] )?M(\d+)\.\d+ \| ([^|]+) \|$/gm)].map(
+    ([, milestone, state]) => ({ milestone: Number(milestone), isDone: state === "done" }),
+  );
+  const numbers = tasks.map(({ milestone }) => milestone);
+  const open = tasks.filter(({ isDone }) => !isDone).map(({ milestone }) => milestone);
+  return open.length > 0 ? Math.min(...open) - 1 : Math.max(...numbers, -1);
+}
+
+/** What a command runs in the end: scripts of package.json are followed, Vitest is split by project. */
+function partsOf(command: string): string[] {
+  return command.split(" && ").flatMap((part) => {
+    const [, name = "", rest = ""] = /^pnpm ([\w:-]+)(.*)$/.exec(part) ?? [];
+    const script = scripts[name];
+    if (script) return partsOf(script + rest);
+    if (!part.startsWith("vitest run")) return [part];
+    return [...part.matchAll(/--project (\w+)/g)].map(([, project = ""]) => `vitest ${project}`);
+  });
+}
+
+/** The checks of the constitution that no command runs, although their milestone has come. */
+function missingChecks(commands: string[], milestone: number): string[] {
+  const parts = commands.flatMap(partsOf);
+  const runs = (part: string) => parts.some((one) => one === part || one.startsWith(`${part} `));
+  return checks
+    .filter(({ from }) => from <= milestone)
+    .map(({ command }) => command)
+    .filter((command) => !partsOf(command.replace(` ${PLACEHOLDER}`, "")).every(runs));
+}
+
+const ended = endedMilestone(read("specs/tasks.md"));
 
 test("the CI and the weekly audit workflow exist", () => {
   expect(workflowFiles()).toEqual(expect.arrayContaining(["ci.yml", "weekly-audit.yml"]));
@@ -219,6 +274,144 @@ describe("Pull request checks", () => {
     const [entry] = weekly.on.schedule as { cron: string }[];
     expect(entry?.cron).toMatch(/^\d+ \d+ \* \* [0-6]$/);
   });
+});
+
+describe("the checks of constitution §2", () => {
+  const commands = () => jobsOf(readWorkflow("ci.yml")).flatMap(commandsOf);
+  const plan = (...rows: [string, string][]) =>
+    rows
+      .map(([group, state]) => `| T-1 | Title | NR-1 | – | file | S | ${group} | ${state} |`)
+      .join("\n");
+
+  test("the table is read whole", () => {
+    expect(checks).toContainEqual({ command: "pnpm install --frozen-lockfile", from: 0 });
+    expect(checks).toContainEqual({ command: "pnpm test:e2e", from: 1 });
+    expect(checks).toContainEqual({ command: "pnpm test:lighthouse", from: 9 });
+    expect(checks.length).toBeGreaterThanOrEqual(25);
+  });
+
+  test("a milestone has ended when its tasks and those before it are done", () => {
+    expect(endedMilestone(plan(["M0.1", "done"], ["[P] M0.2", "todo"]))).toBe(-1);
+    expect(endedMilestone(plan(["M0.1", "done"], ["M1.1", "blocked (RF-1)"]))).toBe(0);
+    expect(endedMilestone(plan(["M0.1", "todo"], ["[P] M1.1", "done"]))).toBe(-1);
+    expect(endedMilestone(plan(["M0.1", "done"], ["M1.1", "done"]))).toBe(1);
+  });
+
+  test("each command that constitution §2 requires from M0 or M1 runs in a job", () => {
+    expect(missingChecks(commands(), Math.max(ended, 1))).toEqual([]);
+  });
+
+  test("a job for a later command starts with its milestone", () => {
+    // As soon as M2 has ended, the test above asks for the simulations, and so on.
+    const others = commands().filter((line) => line !== "pnpm test:sim");
+    expect(missingChecks(others, 2)).toEqual(["pnpm test:sim"]);
+    expect(missingChecks([...others, "pnpm test:sim"], 2)).toEqual([]);
+    const tooEarly = checks.filter(
+      ({ command, from }) => from > Math.max(ended + 1, 1) && !EARLY.includes(command),
+    );
+    expect(tooEarly.filter(({ command }) => commands().includes(command))).toEqual([]);
+  });
+
+  test("stubs:check runs with the current milestone", () => {
+    const milestones = commands().flatMap(
+      (line) => /^pnpm stubs:check (.*)$/.exec(line)?.[1] ?? [],
+    );
+    // M0 ends with T-140, the task of this check.
+    expect(milestones).toEqual([`M${String(Math.max(ended, 0))}`]);
+  });
+
+  test.each([
+    ["pnpm build", "pnpm size"],
+    ["pnpm test:coverage", "pnpm coverage:diff"],
+    ["pnpm test:coverage", "pnpm coverage:branches"],
+    ["pnpm test:coverage", "pnpm coverage:critical"],
+  ])("%s runs before %s, in the same job", (first, second) => {
+    const job = jobsOf(readWorkflow("ci.yml"))
+      .map(commandsOf)
+      .find((lines) => lines.includes(second));
+    expect(job).toContain(first);
+    expect(job?.indexOf(first)).toBeLessThan(job?.indexOf(second) ?? -1);
+  });
+
+  test("the browsers come from the pinned container", () => {
+    const suites = ["pnpm test:e2e", "pnpm test:a11y", "pnpm test:visual"];
+    const jobs = jobsOf(readWorkflow("ci.yml")).filter((job) =>
+      commandsOf(job).some((line) => suites.includes(line)),
+    );
+    expect(jobs.flatMap(commandsOf).filter((line) => suites.includes(line))).toEqual(suites);
+    expect(jobs.map((job) => job.env?.DEVBOARD_TEST_BROWSERS)).toEqual(jobs.map(() => "container"));
+    expect(commands().filter((line) => line.includes("playwright install"))).toEqual([]);
+  });
+});
+
+describe("files that CI keeps", () => {
+  const uploads = workflowFiles()
+    .flatMap((file) => stepsOf(readWorkflow(file)))
+    .filter((step) => step.uses?.startsWith("actions/upload-artifact@"));
+
+  test("are only the reports of failed browser tests, for three days", () => {
+    // The folder `files` beside a report can hold a trace, and a trace holds cookies.
+    expect(uploads.map((step) => [step.if, step.with])).toEqual([
+      [
+        "${{ failure() }}",
+        {
+          name: "browser-reports",
+          path: "test-results/*/report/",
+          "if-no-files-found": "ignore",
+          "retention-days": 3,
+        },
+      ],
+    ]);
+  });
+});
+
+describe("the job that sums up", () => {
+  const job = () => readWorkflow("ci.yml").jobs["ci-passed"];
+  const run = (results: Record<string, string>) => {
+    const needs = Object.entries(results).map(([name, result]) => [name, { result, outputs: {} }]);
+    const { status, stdout } = spawnSync(
+      "bash",
+      ["-eo", "pipefail", "-c", job()?.steps[0]?.run ?? "exit 9"],
+      {
+        env: { ...process.env, NEEDS: JSON.stringify(Object.fromEntries(needs)) },
+        encoding: "utf8",
+      },
+    );
+    return { status, stdout };
+  };
+
+  test("waits for every other job, and runs whatever their result is", () => {
+    const others = Object.keys(readWorkflow("ci.yml").jobs).filter((name) => name !== "ci-passed");
+    expect(job()?.needs).toEqual(others);
+    expect(job()?.if).toBe("${{ always() }}");
+    expect(job()?.steps.map((step) => step.env)).toEqual([{ NEEDS: "${{ toJSON(needs) }}" }]);
+  });
+
+  test("no other job has a condition, so none is skipped", () => {
+    const others = Object.entries(readWorkflow("ci.yml").jobs).filter(
+      ([, one]) => one.if ?? one.needs,
+    );
+    expect(others.map(([name]) => name)).toEqual(["ci-passed"]);
+  });
+
+  test("passes when all have passed", () => {
+    expect(run({ quality: "success", system: "success" }).status).toBe(0);
+  });
+
+  test.each(["failure", "cancelled", "skipped"])("fails when one job is: %s", (result) => {
+    const { status, stdout } = run({ quality: "success", system: result, contract: "success" });
+    expect(status).toBe(1);
+    expect(stdout).toContain(`system: ${result}`);
+  });
+
+  test("fails when there is nothing to sum up", () => {
+    expect(run({}).status).toBe(1);
+  });
+});
+
+test("every job runs on a named version of the runner", () => {
+  const jobs = workflowFiles().flatMap((file) => jobsOf(readWorkflow(file)));
+  expect(new Set(jobs.map((job) => job["runs-on"]))).toEqual(new Set(["ubuntu-24.04"]));
 });
 
 describe("Python tools of CI", () => {

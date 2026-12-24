@@ -24,8 +24,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/features/auth/infrastructure/owner-page", () => ({
   requireOwnerPage: mocks.requireOwnerPage,
 }));
+// It reads the database. tests/integration/sign-out.test.ts renders it.
+vi.mock("./_slots/owner-menu", () => ({ OwnerMenu: () => null }));
 vi.mock("./server-time", () => ({ readServerTime: mocks.readServerTime }));
-vi.mock("next/headers", () => ({ cookies: () => Promise.resolve({ get: mocks.cookie }) }));
+vi.mock("next/headers", () => ({
+  cookies: () => Promise.resolve({ get: mocks.cookie }),
+  headers: () => Promise.resolve(new Headers()),
+}));
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("@/platform/config", () => ({ getConfig: () => ({ appUrl: mocks.appUrl() }) }));
 
@@ -105,7 +110,7 @@ describe("providers", () => {
 describe("the layout", () => {
   it("the theme file and the catalogue reach the page", async () => {
     const html = renderToStaticMarkup(
-      <RootLayout>{await OwnerLayout({ children: await OverviewPage() })}</RootLayout>,
+      await RootLayout({ children: await OwnerLayout({ children: await OverviewPage() }) }),
     );
 
     expect(html).toContain("Skip to main content");

@@ -49,7 +49,9 @@ const PUBLIC_SHELLS: ReadonlyMap<string, readonly string[]> = new Map([
     "app/layout.tsx",
     [
       "next",
+      "next/headers",
       "react-dom",
+      "@/features/settings/ui/preferences/theme-sync",
       "@/i18n/intl-provider",
       "@/i18n/catalogue",
       "./fonts.css",

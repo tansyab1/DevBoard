@@ -1,15 +1,16 @@
 # Checks of every pull request and of main. The commands are those of specs/constitution.md §2.
 #
-# Part 1: jobs quality and security (T-003). Not here yet, because their files come later:
-#   coverage:branches, coverage:critical ... tools of T-151, connected by T-140
-#   api:lint, api:types:check, db:check, test:e2e, test:a11y, test:visual, test:system, size,
-#   stubs:check ............................ T-140
+# Every job runs on every pull request and on main. Required on GitHub: quality, security and ci-passed,
+# which fails unless all jobs have passed, so a job added later needs no new setting.
+#
+# Not here yet, because their files or their milestone come later:
 #   test:sim ............................... T-055
 #   test:lighthouse, test:load ............. T-129
 #   image build and image scan ............. T-138
 #
 # Rules, tested in tests/unit/ci-workflow.test.ts: actions are pinned to a commit, the token can only
-# read, no secret is used, and no expression stands inside a shell command.
+# read, no secret is used, and no expression stands inside a shell command. A test also compares the
+# commands with constitution §2 and with the milestones that have ended in specs/tasks.md.
 name: ci
 
 on:
@@ -22,7 +23,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # A newer push replaces the run of a pull request. On main every commit keeps its result.
+  # A newer push replaces the run of a pull request. On main a run that has started also ends. Of the
+  # runs that wait behind it, GitHub keeps only the newest.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -32,11 +34,11 @@ defaults:
 jobs:
   quality:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # coverage:diff compares with origin/main
+          fetch-depth: 0 # The coverage checks compare with origin/main
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -59,8 +61,14 @@ jobs:
         run: pnpm test:coverage
       - name: Coverage of changed lines
         run: pnpm coverage:diff
+      - name: Coverage of changed branches
+        run: pnpm coverage:branches
+      - name: Coverage of critical code
+        run: pnpm coverage:critical
       - name: Build
         run: pnpm build
+      - name: Size of the pages
+        run: pnpm size
 
   security:
     runs-on: ubuntu-24.04
@@ -94,3 +102,95 @@ jobs:
       - name: Dependency audit
         if: ${{ !cancelled() }} # A found secret must not hide a vulnerable package
         run: pnpm audit --audit-level high
+
+  # The contracts with clients and with the database, and the stubs that a milestone may not leave.
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install packages
+        run: pnpm install --frozen-lockfile
+      - name: API description
+        run: pnpm api:lint
+      - name: Generated API types
+        run: pnpm api:types:check
+      # The last milestone that has ended. A test compares it with specs/tasks.md.
+      - name: Stubs left over
+        run: pnpm stubs:check M0
+      - name: Migrations up, down and up
+        run: pnpm db:check
+
+  # One job, because all three need the container with the browsers, which is large.
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DEVBOARD_TEST_BROWSERS: container
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install packages
+        run: pnpm install --frozen-lockfile
+      - name: End-to-end tests in three browsers
+        run: pnpm test:e2e
+      - name: Accessibility
+        if: ${{ !cancelled() }} # A failure must not hide those of the next tests
+        run: pnpm test:a11y
+      - name: Visual regression
+        if: ${{ !cancelled() }}
+        run: pnpm test:visual
+      # Only the reports: error texts and pictures of invented data. No session is in them. The folder
+      # beside each report can hold a trace, which has cookies.
+      - name: Keep the reports of failed tests
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-reports
+          path: test-results/*/report/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  system:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install packages
+        run: pnpm install --frozen-lockfile
+      - name: Whole system
+        run: pnpm test:system
+
+  # A required check that was skipped counts as passed on GitHub. Here it does not.
+  ci-passed:
+    needs: [quality, security, contract, browser, system]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Result of every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "${NEEDS}"
+          jq --exit-status 'length > 0 and all(.result == "success")' <<< "${NEEDS}"

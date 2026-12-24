@@ -2,10 +2,15 @@ import tailwindcss from "@tailwindcss/postcss";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import postcss, { type AtRule, type Root } from "postcss";
-import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { prerender } from "react-dom/static";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import RootLayout from "@/app/layout";
 import { buildTheme, readTokens, REPO_ROOT } from "@/tools/tokens/theme-build";
+
+vi.mock("next/headers", () => ({
+  cookies: () => Promise.resolve(new Map()),
+  headers: () => Promise.resolve(new Headers()),
+}));
 
 const FONTS_PATH = join(REPO_ROOT, "app/fonts.css");
 const GLOBALS_PATH = join(REPO_ROOT, "app/globals.css");
@@ -45,7 +50,11 @@ function rootVariable(root: Root, name: string): string | undefined {
   return value;
 }
 
-const renderLayout = () => renderToStaticMarkup(<RootLayout>content</RootLayout>);
+/** Inside a render, because `preload()` of React does nothing elsewhere. */
+const renderLayout = async () => {
+  const { prelude } = await prerender(<RootLayout>content</RootLayout>);
+  return new Response(prelude).text();
+};
 
 describe("typography", () => {
   let faces: FontFace[];
@@ -76,7 +85,7 @@ describe("typography", () => {
     expect(faces.map((face) => face.family)).toContain("JetBrains Mono Variable");
   });
 
-  it("no font is requested from another host", () => {
+  it("no font is requested from another host", async () => {
     const files = faces.flatMap((face) => face.files);
     expect(files).toHaveLength(faces.length);
     for (const file of files) {
@@ -85,7 +94,7 @@ describe("typography", () => {
     }
     const styles = [readFileSync(FONTS_PATH, "utf8"), compiled.toString()].join("\n");
     expect(styles).not.toMatch(/(?:url\(|@import\s+)["']?(?:https?:)?\/\//);
-    expect(renderLayout()).not.toMatch(/(?:href|src)="(?:https?:)?\/\//);
+    expect(await renderLayout()).not.toMatch(/(?:href|src)="(?:https?:)?\/\//);
   });
 
   it("has two families, each with the Latin, Latin-ext and Vietnamese files only", () => {
@@ -101,8 +110,8 @@ describe("typography", () => {
     expect(new Set(faces.map((face) => face.display))).toEqual(new Set(["swap"]));
   });
 
-  it("preloads only the Latin file of Inter", () => {
-    const preloads = renderLayout().match(/<link[^>]+rel="preload"[^>]*>/g) ?? [];
+  it("preloads only the Latin file of Inter", async () => {
+    const preloads = (await renderLayout()).match(/<link[^>]+rel="preload"[^>]*>/g) ?? [];
 
     expect(preloads).toHaveLength(1);
     expect(preloads[0]).toContain("inter-latin-wght-normal");

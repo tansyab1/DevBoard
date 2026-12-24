@@ -2,7 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
 import { focusOverrides, renderInTheme, THEMES } from "@/tests/helpers/theme";
@@ -283,5 +283,69 @@ describe.each(THEMES)("Form in the %s theme", (theme) => {
 
     await expectNoAxeViolations(container);
     expect(focusOverrides(container)).toEqual([]);
+  });
+});
+
+describe("Focus after a failed submit", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("waits for the error and not for a frame, which can come first", async () => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 0;
+    });
+    const user = userEvent.setup();
+    renderInTheme("light", <Settings />);
+    const isLinkedAtFocus = vi.fn();
+    interval().addEventListener("focus", () => {
+      const message = screen.queryByText(INTERVAL_ERROR)?.parentElement;
+      const ids = interval().getAttribute("aria-describedby")?.split(" ");
+      isLinkedAtFocus(message ? ids?.includes(message.id) : false);
+    });
+
+    await user.click(save());
+
+    await waitFor(() => expect(interval()).toHaveFocus());
+    expect(isLinkedAtFocus.mock.calls).toEqual([[true]]);
+  });
+
+  it("comes again when the same error is still there", async () => {
+    const user = userEvent.setup();
+    renderInTheme("light", <Settings />);
+    await user.click(save());
+    await waitFor(() => expect(interval()).toHaveFocus());
+
+    await user.click(save());
+
+    await waitFor(() => expect(interval()).toHaveFocus());
+  });
+
+  it("setFocus of the caller works without an error", async () => {
+    const user = userEvent.setup();
+    const WithButton = () => {
+      const form = useForm({ defaultValues: { name: "" } });
+      return (
+        <Form {...form}>
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Name</FormLabel>
+                <FormControl>
+                  <Input {...field} />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+          <Button onClick={() => form.setFocus("name")}>Edit</Button>
+        </Form>
+      );
+    };
+    renderInTheme("light", <WithButton />);
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
   });
 });

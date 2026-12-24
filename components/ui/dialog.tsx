@@ -40,6 +40,8 @@ const MODAL_MOTION = [
  */
 const SCRIM = cn(
   "fixed inset-0 z-(--z-overlay) bg-[light-dark(var(--foreground),var(--background))]/60",
+  // Over a dialog that is already open, and below its own, which comes later in the document.
+  "[[role$=dialog]~&]:z-(--z-modal)",
   MODAL_MOTION,
 );
 

@@ -27,6 +27,7 @@ export const ALLOWED: Options = {
     span: [
       ["className", "sr-only"],
       ["ariaHidden", "true"],
+      ["dir", "ltr"],
     ],
   },
   ancestors: {

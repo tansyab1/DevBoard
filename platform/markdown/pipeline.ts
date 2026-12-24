@@ -1,4 +1,5 @@
 import type { Root } from "hast";
+import type { Root as MarkdownRoot } from "mdast";
 import { createHash } from "node:crypto";
 import rehypeSanitize from "rehype-sanitize";
 import rehypeStringify from "rehype-stringify";
@@ -6,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
+import { visit } from "unist-util-visit";
 import type { SanitisedHtml } from "@/lib/sanitised-html";
 import { ALLOWED, ID_PREFIX } from "./allow-list";
 import type { RepositoryFile } from "./links";
@@ -18,10 +20,11 @@ export const MAX_HTML_BYTES = 5 * MB;
 const SCOPE_LENGTH = 12;
 
 /** The steps of ADR-0006, in its order. Sanitising stays the last one that touches the tree. */
-function pipeline(file: RepositoryFile) {
+export function pipeline(file: RepositoryFile) {
   return unified()
     .use(remarkParse)
     .use(remarkGfm)
+    .use(() => numberFootnotes)
     .use(remarkRehype, {
       clobberPrefix: `${ID_PREFIX}${scope(file)}-`,
       // Not a heading, which would change the outline of the document.
@@ -32,6 +35,20 @@ function pipeline(file: RepositoryFile) {
     .use(rehypeSanitize, ALLOWED)
     .use(rehypeStringify)
     .freeze();
+}
+
+/**
+ * The library makes each `id` from the name of the footnote, and then the second reference to "x" and
+ * the first one to "x-2" get the same. Numbers cannot clash, and nobody sees the names.
+ */
+function numberFootnotes(tree: MarkdownRoot): void {
+  const numbers = new Map<string, string>();
+  visit(tree, (node) => {
+    if (node.type !== "footnoteReference" && node.type !== "footnoteDefinition") return;
+    const number = numbers.get(node.identifier) ?? String(numbers.size + 1);
+    numbers.set(node.identifier, number);
+    node.identifier = number;
+  });
 }
 
 /** One page shows several documents, and their footnotes must not have the same `id`. */

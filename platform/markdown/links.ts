@@ -7,7 +7,8 @@ export interface RepositoryFile {
   readonly path: string;
 }
 
-const GITHUB = "https://github.com";
+export const GITHUB_HOST = "github.com";
+const GITHUB = `https://${GITHUB_HOST}`;
 const ALLOWED_PROTOCOLS = ["https:", "http:", "mailto:"];
 /** A host that no link can mean, because `.invalid` is reserved (RFC 2606). */
 const NO_HOST = "https://relative.invalid";
@@ -27,14 +28,18 @@ export function linkResolver(file: RepositoryFile): (href: string) => string | u
 
   return (href) => {
     const absolute = URL.parse(href);
-    if (absolute) return ALLOWED_PROTOCOLS.includes(absolute.protocol) ? absolute.href : undefined;
+    if (absolute) return isAllowed(absolute) ? absolute.href : undefined;
     // "//host", also when it is written with backslashes or a tab between the slashes.
     if (URL.parse(href, NO_HOST)?.origin !== NO_HOST) return undefined;
 
-    const isFromRoot = /^\s*[\\/]/.test(href);
-    const url = isFromRoot ? URL.parse(`.${href.trimStart()}`, root) : URL.parse(href, base);
+    const url = href.startsWith("/") ? URL.parse(`.${href}`, root) : URL.parse(href, base);
     return hasBase && url && isInRepository(url.href) ? url.href : undefined;
   };
+}
+
+/** "https://github.com@evil.example/" leads to evil.example, so no address may name a user. */
+function isAllowed({ protocol, username, password }: URL): boolean {
+  return ALLOWED_PROTOCOLS.includes(protocol) && username === "" && password === "";
 }
 
 function segments(path: string): string {

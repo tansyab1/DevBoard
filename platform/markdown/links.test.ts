@@ -33,6 +33,11 @@ describe("absolute links", () => {
     "hostile-app://open",
     "https://",
     "https://[::1",
+    // The part before "@" reads like the host.
+    "https://github.com@evil.example/login",
+    "https://github.com:x@evil.example/login",
+    "https://:x@evil.example/",
+    "http://github.com%2Fo%2Fr@evil.example/",
   ])("%j is dropped", (href) => {
     expect(resolve(href)).toBeUndefined();
   });
@@ -88,11 +93,11 @@ describe("relative links go to the file on github.com at the synced commit", () 
     );
   });
 
-  test.each([{ ref: "../../../evil/app" }, { owner: ".." }, { repo: ".." }, { owner: "" }])(
-    "a source that is no file of a repository gives no relative link: %j",
-    (file) => {
-      expect(resolve("x.md", file)).toBeUndefined();
-      expect(resolve("https://example.com/", file)).toBe("https://example.com/");
-    },
-  );
+  test.each([
+    ...[{ ref: "../../../evil/app" }, { ref: ".." }, { ref: "." }, { ref: "" }],
+    ...[{ owner: ".." }, { owner: "" }, { repo: ".." }, { repo: "" }],
+  ])("a source that is no file of a repository gives no relative link: %j", (file) => {
+    expect(resolve("x.md", file)).toBeUndefined();
+    expect(resolve("https://example.com/", file)).toBe("https://example.com/");
+  });
 });

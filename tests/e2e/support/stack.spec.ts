@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { docker } from "@/tests/system/support/stack";
-import { ownerStateFile } from "./sign-in";
+import { authorizeRequests, ownerSignIns, ownerStateFile } from "./sign-in";
 import { expect, test } from "./test";
 import { outsideRequestsIn } from "./services";
 
@@ -60,15 +60,17 @@ test("the stack starts web, worker, database and fake GitHub, and loads a scenar
   expect(repositories).toHaveLength(50);
 });
 
-test("the owner is signed in through GitHub, once for all tests", async ({
-  page,
-  stack,
-  github,
-}) => {
+test("the owner is signed in through GitHub, once for all tests", async ({ page, stack }) => {
   await page.goto("/");
   expect(await askOwnerRoute(page)).toBe(204);
-  const agreements = await github.send<unknown[]>("requests", { kind: "authorize" });
-  expect(agreements).toHaveLength(1);
+  const signIns = ownerSignIns(stack);
+  expect(signIns).toHaveLength(1);
+  const [{ sent, seenBefore, seenAfter } = { sent: 0, seenBefore: 0, seenAfter: 0 }] = signIns;
+  // One request, or one more for each time that the network cut the connection of this sign-in.
+  expect(seenAfter - seenBefore).toBeGreaterThanOrEqual(1);
+  expect(seenAfter - seenBefore).toBeLessThanOrEqual(sent);
+  // No test has signed in since then.
+  expect(await authorizeRequests(stack)).toBe(seenAfter);
 
   const file = ownerStateFile(stack);
   expect(file.startsWith(process.cwd())).toBe(false);

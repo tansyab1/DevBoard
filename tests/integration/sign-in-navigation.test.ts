@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { GET as callbackRoute } from "@/app/auth/github/callback/route";
 import { GET as startRoute } from "@/app/auth/github/start/route";
 import type * as ConfigModule from "@/platform/config";
@@ -37,15 +37,14 @@ const FAILED = "/sign-in?error=sign_in_failed";
 
 const postgres = setupPostgres();
 let database: TestDatabase;
-let fake: FakeGithub | undefined;
+let fake: FakeGithub;
 
 beforeAll(async () => {
   fake = await startFakeGithub();
+  return () => fake.close(); // Only runs if it has started.
 });
-afterAll(() => fake?.close());
 
 beforeEach(async () => {
-  if (!fake) throw new Error("The fake GitHub did not start.");
   stubWebSettings();
   vi.stubEnv("OWNER_GITHUB_ID", String(OWNER.id));
   vi.stubEnv("GITHUB_API_URL", fake.urls.api);
@@ -125,7 +124,7 @@ describe("an answer that belongs to another attempt", () => {
       expect(locationOf(await finish(owner, search))).toBe(FAILED);
       expect(owner.cookies.get(ATTEMPT)).toBe(attempt);
     }
-    expect(fake?.control.requests({ kind: "token_exchange" })).toEqual([]);
+    expect(fake.control.requests({ kind: "token_exchange" })).toEqual([]);
     expect(await database.app.$count(sessions)).toBe(0);
     expect(locationOf(await finish(owner, own.search))).toBe("/onboarding");
   });

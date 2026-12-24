@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import { GET as callbackRoute } from "@/app/auth/github/callback/route";
 import { GET as startRoute } from "@/app/auth/github/start/route";
 import { readRefusedAccount } from "@/features/auth/domain/attempt";
@@ -58,8 +58,8 @@ let lines: Record<string, unknown>[];
 
 beforeAll(async () => {
   fake = await startFakeGithub();
+  return () => fake.close(); // Only runs if it has started.
 });
-afterAll(() => fake.close());
 
 beforeEach(async () => {
   stubWebSettings();

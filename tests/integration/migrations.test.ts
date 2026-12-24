@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { runCommand } from "@/db/migrate";
 import { isSchemaCurrent, openDatabase, type Database } from "@/platform/db";
 import { MIGRATION_NAMES } from "@/platform/db/migration-names";
@@ -17,8 +17,8 @@ const postgres = setupPostgres();
 let folder: string;
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "devboard-migrations-"));
+  return () => rmSync(folder, { recursive: true, force: true });
 });
-afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 /** Writes one migration to the folder of this test. */
 function migration(name: string, up: string, down = "SELECT 1;"): void {

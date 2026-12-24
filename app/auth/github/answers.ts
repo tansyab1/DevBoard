@@ -13,6 +13,12 @@ function redirect(location: string, cookies: readonly string[]): Response {
   return new Response(null, { status: 303, headers });
 }
 
+/**
+ * For a request that opens no page, such as an image on another site. It ends no attempt and sets no cookie.
+ * The contract has only 303, 421 and 429. A person who follows a link from elsewhere can start here.
+ */
+export const noPageOpened = (): Response => redirect("/sign-in", []);
+
 /** To GitHub, with the cookie of the attempt. `address` comes from `beginSignIn()`. */
 export const toGithub = (address: string, cookie: string): Response => redirect(address, [cookie]);
 

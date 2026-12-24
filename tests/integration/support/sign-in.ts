@@ -26,9 +26,13 @@ export const locationOf = (answer: Response): string =>
 export class Browser {
   readonly cookies = new Map<string, string>();
 
-  async get(route: typeof startRoute, address: string): Promise<Response> {
+  async get(
+    route: typeof startRoute,
+    address: string,
+    further: Record<string, string> = {},
+  ): Promise<Response> {
     const cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
-    const headers = { ...newClient(), ...(cookie !== "" && { Cookie: cookie }) };
+    const headers = { ...newClient(), ...(cookie !== "" && { Cookie: cookie }), ...further };
     const answer = await route(new Request(new URL(address, APP_URL), { headers }), context);
     for (const line of answer.headers.getSetCookie()) {
       const [, name = "", value = ""] = /^([^=]+)=([^;]*)/.exec(line) ?? [];

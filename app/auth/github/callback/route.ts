@@ -4,7 +4,7 @@ import { identify } from "@/features/auth/infrastructure/github-oauth";
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import { getConfig } from "@/platform/config";
 import { getWebDatabase } from "@/platform/db";
-import { answerTo, signInFailed } from "../answers";
+import { answerTo, noPageOpened, signInFailed } from "../answers";
 
 /**
  * GitHub sends the browser back to here. The one GET that changes data: `state` protects it in place of
@@ -13,6 +13,8 @@ import { answerTo, signInFailed } from "../answers";
 export const GET = defineRoute({
   route: "/auth/github/callback",
   access: "public",
+  // GitHub sends the browser, which is another site.
+  navigation: { from: "anywhere", refusal: noPageOpened },
   rawQuery: true,
   handler: async ({ uncheckedQuery, headers, requestId, log }) => {
     const config = getConfig("web");

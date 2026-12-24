@@ -28,6 +28,18 @@ export const environmentSchema = z
   .enum(ENVIRONMENTS, { error: `must be one of ${ENVIRONMENTS.join(", ")}` })
   .default("production");
 
+/**
+ * Node.js reads this variable itself. 0 lets every TLS connection of the process go to anybody, with the
+ * tokens in it. Refused in every environment, because `development` can also use the real GitHub.
+ */
+export const tlsChecksSchema = z
+  .string()
+  .optional()
+  .refine((value) => value !== "0", {
+    error:
+      "must not be 0, because that turns off all certificate checks; name your own authority in NODE_EXTRA_CA_CERTS instead",
+  });
+
 const numericId = required
   .regex(/^[1-9]\d*$/, { error: "must be a whole number above 0", abort: true })
   .transform(Number)

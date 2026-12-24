@@ -1,5 +1,6 @@
 import { allowedPackages } from "./allowed-packages.mjs";
 import { noDirectFetch } from "./no-direct-fetch.mjs";
+import { noForeignConfig } from "./no-foreign-config.mjs";
 import { noLiteralText } from "./no-literal-text.mjs";
 import { noPackageCn } from "./no-package-cn.mjs";
 import { noProcessEnv } from "./no-process-env.mjs";
@@ -11,6 +12,7 @@ export const devboard = {
   rules: {
     "allowed-packages": allowedPackages,
     "no-direct-fetch": noDirectFetch,
+    "no-foreign-config": noForeignConfig,
     "no-literal-text": noLiteralText,
     "no-package-cn": noPackageCn,
     "no-process-env": noProcessEnv,

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { watchOutput } from "../../tests/helpers/child-output";
 
 import { INSTALLATION_ID, OWNER } from "./app";
 import { readSettings, startFakeGithub, type FakeGithub } from "./server";
@@ -352,16 +353,16 @@ describe("start from the command line", () => {
         FAKE_GITHUB_NPM_PORT: "0",
         FAKE_GITHUB_PYPI_PORT: "0",
       },
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
     });
+    const { until, output } = watchOutput(child);
     const closed = once(child, "exit");
     try {
-      const [line] = (await once(child.stdout, "data")) as [Buffer];
-      const control = /control (http:\S+)/.exec(line.toString())?.[1] ?? "";
+      const control = await until((text) => /control (http:[^\s,]+)[\s,]/.exec(text)?.[1]);
       const health = await fetch(new URL("/health", control));
 
       expect(health.status).toBe(200);
-      expect(line.toString()).not.toMatch(/secret|PRIVATE/i);
+      expect(output()).not.toMatch(/secret|PRIVATE/i);
     } finally {
       child.kill("SIGTERM");
     }

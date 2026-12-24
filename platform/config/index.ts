@@ -2,6 +2,7 @@ import "server-only";
 import { readSecret, readVariable, type Env, type Problem } from "./source";
 import {
   environmentSchema,
+  tlsChecksSchema,
   variablesFor,
   type Environment,
   type FieldName,
@@ -73,6 +74,7 @@ export function readConfig<P extends ProcessName>(processName: P, env: Env): Con
 
   // The other variables are still checked after a wrong DEVBOARD_ENV, with the strict rules.
   const environment = check("DEVBOARD_ENV", environmentSchema) ?? "production";
+  check("NODE_TLS_REJECT_UNAUTHORIZED", tlsChecksSchema);
   const variables = variablesFor(environment);
   const fields = PROCESS_FIELDS[processName].map((field) => {
     const { name, schema, isSecret } = variables[field];

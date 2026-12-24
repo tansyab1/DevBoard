@@ -14,10 +14,12 @@ import {
 } from "react";
 import {
   type ControllerProps,
+  type FieldError,
   type FieldPath,
   type FieldValues,
   FormProvider,
   useController,
+  useFormContext,
 } from "react-hook-form";
 import { cn } from "@/lib/utils";
 import { Label, type LabelProps } from "./label";
@@ -43,6 +45,31 @@ function useFormPart() {
 /** Spread the result of `useForm` with `mode: "onTouched"`, and set `noValidate` on the `form`. */
 export const Form = FormProvider;
 
+/**
+ * After a failed submit, the library asks for focus before React shows the error. This waits for the
+ * commit that shows it, so a screen reader reads the error with the field.
+ */
+function useFocusWithError(shown: FieldError | undefined, getError: () => FieldError | undefined) {
+  const lastShown = useRef(shown);
+  const waiting = useRef<HTMLElement>(null);
+
+  const focus = useCallback(
+    (element: HTMLElement) => {
+      const isShown = getError() === lastShown.current;
+      waiting.current = isShown ? null : element;
+      if (isShown) element.focus();
+    },
+    [getError],
+  );
+
+  useLayoutEffect(() => {
+    lastShown.current = shown;
+    if (waiting.current) focus(waiting.current);
+  }, [shown, focus]);
+
+  return focus;
+}
+
 export type FormFieldProps<
   Values extends FieldValues,
   Name extends FieldPath<Values>,
@@ -55,24 +82,27 @@ export function FormField<
   Result = Values,
 >({ render, ...props }: FormFieldProps<Values, Name, Result>) {
   const { field, fieldState, formState } = useController(props);
-  const { ref: register } = field;
+  const { name, ref: register } = field;
+  const form = useFormContext<Values, unknown, Result>();
+  const { getFieldState } = props.control ?? form.control;
+  const { error } = fieldState;
+  const getError = useCallback(() => getFieldState(name).error, [getFieldState, name]);
+  const focus = useFocusWithError(error, getError);
 
   const ref = useCallback(
     (element: HTMLElement | null) => {
       if (!element) return register(null);
       register({
-        // After a failed submit, the library moves focus before React shows the error. One frame
-        // later the error is linked, so a screen reader reads it with the field.
-        focus: () => requestAnimationFrame(() => element.focus()),
+        focus: () => focus(element),
         select: () => element instanceof HTMLInputElement && element.select(),
       });
     },
-    [register],
+    [focus, register],
   );
 
   const state = {
     isInvalid: fieldState.invalid,
-    message: fieldState.error?.message,
+    message: error?.message,
     submitCount: formState.submitCount,
   };
   return (

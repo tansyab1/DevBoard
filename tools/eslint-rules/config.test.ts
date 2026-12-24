@@ -17,6 +17,21 @@ const SCRIPT = `export const Theme = ({ code, nonce }: { code: string; nonce: st
   <script nonce={nonce} dangerouslySetInnerHTML={{ __html: code }} />
 );\n`;
 const JOB = `declare const boss: { work(name: string): void };\nboss.work("app-sync");\nexport {};\n`;
+const SANITISED = `export type SanitisedHtml = string & { readonly __brand: "SanitisedHtml" };\n`;
+const BRAND = `import type { SanitisedHtml } from "@/lib/sanitised-html";\n\n`;
+const CAST = `${BRAND}export const mark = (text: string) => text as SanitisedHtml;\n`;
+const CAST_ROW = `${BRAND}export const mark = (row: { html: string }) => row as { html: SanitisedHtml };\n`;
+const GUARD = `${BRAND}export const isSafe = (text: string): text is SanitisedHtml => text !== "";\n`;
+const RENAMED = `import type { SanitisedHtml as Html } from "@/lib/sanitised-html";
+
+export const mark = (text: string) => text as Html;\n`;
+const USE = `${BRAND}export const measure = (html: SanitisedHtml): number => html.length;\n`;
+const CONFIG = "export const getConfig = (name: string): unknown => name;\n";
+const configOf = (name: string) =>
+  `import { getConfig } from "@/platform/config";\n\nexport const config = getConfig(${name});\n`;
+const CALLER = `import { getConfig } from "@/platform/config";
+
+export const start = (name: "web" | "worker"): unknown => getConfig(name);\n`;
 const importOf = (name: string) => `import value from "${name}";\n\nexport default value;\n`;
 
 type Case = [rule: string, path: string, code: string];
@@ -43,6 +58,8 @@ const REPORTED: Case[] = [
   ["devboard/no-direct-fetch", "features/packages/infrastructure/fetch.ts", FETCH],
   ["devboard/no-direct-fetch", "worker/fetch.ts", FETCH],
   ["devboard/no-direct-fetch", "tools/github-app/fetch.ts", FETCH],
+  ["devboard/no-direct-fetch", "platform/http/respond.ts", FETCH],
+  ["devboard/no-direct-fetch", "platform/http/other/client.ts", FETCH],
   ["devboard/allowed-packages", "app/font.ts", importOf("next/font/google")],
   ["devboard/allowed-packages", "lib/package.ts", importOf("lodash")],
   ["devboard/allowed-packages", "platform/http/package.ts", importOf("msw")],
@@ -56,9 +73,25 @@ const REPORTED: Case[] = [
   ["devboard/no-package-cn", "features/inbox/ui/cn.ts", importOf("cn/config")],
   ["devboard/no-package-cn", "lib/other.ts", importOf("cn")],
   ["devboard/no-package-cn", "tests/component/cn.test.tsx", importOf("cn")],
+  ["devboard/no-foreign-config", "app/config.ts", configOf(`"worker"`)],
+  ["devboard/no-foreign-config", "app/setup.ts", configOf(`"github-setup"`)],
+  ["devboard/no-foreign-config", "proxy.ts", configOf(`"worker"`)],
+  ["devboard/no-foreign-config", "features/inbox/infrastructure/config.ts", configOf(`"worker"`)],
+  ["devboard/no-foreign-config", "platform/github/config.ts", configOf(`"worker"`)],
+  ["devboard/no-foreign-config", "platform/db/address.ts", configOf(`"migrate"`)],
+  ["devboard/no-foreign-config", "worker/web.ts", configOf(`"web"`)],
+  ["devboard/no-foreign-config", "db/config.ts", configOf(`"worker"`)],
   ["react/no-danger", "features/repo-content/ui/html.tsx", HTML],
   ["no-restricted-syntax", "app/layout.tsx", HTML],
   ["no-restricted-syntax", "worker/handlers/job.ts", JOB],
+  ["no-restricted-syntax", "features/repo-content/ui/cast.tsx", CAST],
+  ["no-restricted-syntax", "features/repo-content/infrastructure/other.ts", CAST],
+  ["no-restricted-syntax", "components/devboard/cast.tsx", CAST],
+  ["no-restricted-syntax", "app/(owner)/cast.tsx", CAST],
+  ["no-restricted-syntax", "platform/jobs/cast.ts", CAST],
+  ["no-restricted-syntax", "worker/handlers/row.ts", CAST_ROW],
+  ["no-restricted-syntax", "lib/guard.ts", GUARD],
+  ["no-restricted-syntax", "features/portfolio/ui/renamed.ts", RENAMED],
 ];
 
 const ACCEPTED: Case[] = [
@@ -74,6 +107,7 @@ const ACCEPTED: Case[] = [
   ["devboard/no-process-env", "playwright.config.ts", ENV],
   ["devboard/no-process-env", "drizzle.config.ts", ENV],
   ["devboard/no-direct-fetch", "platform/http/outbound.ts", FETCH],
+  ["devboard/no-direct-fetch", "platform/http/client.ts", FETCH],
   ["devboard/no-direct-fetch", "platform/github/gateway.ts", FETCH],
   ["devboard/no-direct-fetch", "tests/integration/fetch.test.ts", FETCH],
   ["devboard/allowed-packages", "tests/unit/msw.test.ts", importOf("msw")],
@@ -82,9 +116,20 @@ const ACCEPTED: Case[] = [
   ["devboard/allowed-packages", "tools/tokens/tokens.test.ts", importOf("style-dictionary")],
   ["devboard/allowed-packages", "features/inbox/domain/schema.ts", importOf("zod")],
   ["devboard/no-package-cn", "lib/utils.ts", importOf("cn/config")],
+  ["devboard/no-foreign-config", "app/web.ts", configOf(`"web"`)],
+  ["devboard/no-foreign-config", "platform/logging/start.ts", CALLER],
+  ["devboard/no-foreign-config", "worker/config.ts", configOf(`"worker"`)],
+  ["devboard/no-foreign-config", "db/runner.ts", configOf(`"migrate"`)],
+  ["devboard/no-foreign-config", "tools/github-app/config.ts", configOf(`"github-setup"`)],
+  ["devboard/no-foreign-config", "tools/github-app/worker.ts", configOf(`"worker"`)],
+  ["devboard/no-foreign-config", "worker/config.test.ts", configOf(`"github-setup"`)],
   ["react/no-danger", "components/devboard/prose.tsx", HTML],
   ["react/no-danger", "components/ui/chart.tsx", HTML],
   ["no-restricted-syntax", "platform/jobs/define-job.ts", JOB],
+  ["no-restricted-syntax", "platform/markdown/pipeline.ts", CAST],
+  ["no-restricted-syntax", "features/repo-content/infrastructure/documents.ts", CAST],
+  ["no-restricted-syntax", "components/devboard/cast.test.tsx", CAST],
+  ["no-restricted-syntax", "features/repo-content/ui/use.ts", USE],
 ];
 
 let findings: Map<string, string[]>;
@@ -92,9 +137,11 @@ let layout: Map<string, string[]>;
 
 beforeAll(async () => {
   [findings, layout] = await Promise.all([
-    lintProject(
-      Object.fromEntries([...REPORTED, ...ACCEPTED].map(([, path, code]) => [path, code])),
-    ),
+    lintProject({
+      "platform/config.ts": CONFIG,
+      "lib/sanitised-html.ts": SANITISED,
+      ...Object.fromEntries([...REPORTED, ...ACCEPTED].map(([, path, code]) => [path, code])),
+    }),
     lintProject({
       "tests/fixtures/http/answer.json": "{}\n",
       "app/theme.css": ":root {}\n",

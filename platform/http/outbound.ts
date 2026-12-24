@@ -139,9 +139,12 @@ function parse(address: string | URL, base?: URL): URL | undefined {
   return SUSPICIOUS.test(text) ? undefined : (URL.parse(text, base) ?? undefined);
 }
 
-/** The origin is scheme, host and port, and both sides come from the same parser. */
+/**
+ * An origin is scheme, host and port, and both sides come from the same parser. Not `url.origin`: for
+ * `blob:https://api.github.com/x` that is the origin of the address inside.
+ */
 const permits = ({ origin, onlyPath }: AllowedService, url: URL): boolean =>
-  url.origin === origin &&
+  `${url.protocol}//${url.host}` === origin &&
   url.username === "" &&
   url.password === "" &&
   (onlyPath === undefined || url.pathname === onlyPath);

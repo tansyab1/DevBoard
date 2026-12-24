@@ -32,6 +32,9 @@ const INTERFACE = "{app,components,features,hooks,lib}/**/*.{ts,tsx}";
 /** Hairlines (design-system.md §4). Every other size has a token. */
 const ALLOWED_LENGTHS = ["1px"];
 
+/** Shared code that gets the name of its process from its caller. */
+const CONFIG_FROM_CALLER = ["platform/db/address.ts", "platform/logging/start.ts"];
+
 /** ADR-0004: only `defineJob()` registers and ends jobs. */
 const JOB_CALL = {
   selector:
@@ -44,6 +47,16 @@ const HTML_OUTSIDE_SCRIPT = {
     "JSXOpeningElement[name.name!='script'] > JSXAttribute[name.name='dangerouslySetInnerHTML']",
   message: "Only components/devboard/prose.tsx inserts stored HTML (ADR-0006).",
 };
+/** ADR-0006: only sanitised HTML gets the type that `Prose` accepts. */
+const FORGED_HTML = {
+  selector: [
+    ":matches(TSAsExpression, TSTypeAssertion, TSTypePredicate) TSTypeReference[typeName.name='SanitisedHtml']",
+    "ImportSpecifier[imported.name='SanitisedHtml'][local.name!='SanitisedHtml']",
+  ].join(", "),
+  message: "Only the Markdown pipeline and the reader of its stored result mark HTML as sanitised.",
+};
+/** The pipeline (T-050) and the reader of its stored result (T-051). */
+const HTML_SOURCES = ["platform/markdown/**", "features/repo-content/infrastructure/documents.ts"];
 
 export default defineConfig(
   globalIgnores([
@@ -98,11 +111,12 @@ export default defineConfig(
     settings: boundarySettings,
     rules: {
       "react/no-danger": "error",
-      "no-restricted-syntax": ["error", JOB_CALL],
+      "no-restricted-syntax": ["error", JOB_CALL, FORGED_HTML],
       "devboard/no-raw-sql": "error",
       "devboard/no-process-env": "error",
       "devboard/no-direct-fetch": "error",
       "devboard/no-package-cn": "error",
+      "devboard/no-foreign-config": ["error", { processes: ["web"] }],
       "devboard/allowed-packages": ["error", { packages: [...RUNTIME_PACKAGES, ...TYPE_PACKAGES] }],
     },
   },
@@ -134,7 +148,7 @@ export default defineConfig(
     files: ["app/layout.tsx"],
     rules: {
       "react/no-danger": "off",
-      "no-restricted-syntax": ["error", JOB_CALL, HTML_OUTSIDE_SCRIPT],
+      "no-restricted-syntax": ["error", JOB_CALL, FORGED_HTML, HTML_OUTSIDE_SCRIPT],
     },
   },
   {
@@ -151,7 +165,27 @@ export default defineConfig(
     rules: { "devboard/no-process-env": "off" },
   },
   {
-    files: ["platform/http/**", "platform/github/**"],
+    files: CONFIG_FROM_CALLER,
+    rules: {
+      "devboard/no-foreign-config": ["error", { processes: ["web"], fromCaller: true }],
+    },
+  },
+  {
+    files: ["worker/**"],
+    rules: { "devboard/no-foreign-config": ["error", { processes: ["worker"] }] },
+  },
+  {
+    files: ["db/**"],
+    rules: { "devboard/no-foreign-config": ["error", { processes: ["migrate"] }] },
+  },
+  {
+    // Each tool is a process of its own, and tests check every process.
+    files: ["tools/**", ...TESTS],
+    rules: { "devboard/no-foreign-config": "off" },
+  },
+  {
+    // The wrapper with the allow-list, the gateway that uses it, and the client of our own API.
+    files: ["platform/http/{outbound,client}.ts", "platform/github/**"],
     rules: { "devboard/no-direct-fetch": "off" },
   },
   {
@@ -160,7 +194,15 @@ export default defineConfig(
     rules: { "devboard/no-raw-sql": "off" },
   },
   {
-    files: ["platform/jobs/**", ...TESTS],
+    files: ["platform/jobs/**"],
+    rules: { "no-restricted-syntax": ["error", FORGED_HTML] },
+  },
+  {
+    files: HTML_SOURCES,
+    rules: { "no-restricted-syntax": ["error", JOB_CALL] },
+  },
+  {
+    files: TESTS,
     rules: { "no-restricted-syntax": "off" },
   },
   {

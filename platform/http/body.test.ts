@@ -1,7 +1,16 @@
 import { gzipSync } from "node:zlib";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chunkedRequest, jsonRequest } from "@/tests/fixtures/http/requests";
-import { BODY_LIMIT, parseJson, readBody, requireJsonType, WEBHOOK_BODY_LIMIT } from "./body";
+import {
+  BODY_LIMIT,
+  BODY_TIMEOUT_MS,
+  MAX_WEBHOOK_READS,
+  parseJson,
+  readBody,
+  readWebhookBody,
+  requireJsonType,
+  WEBHOOK_BODY_LIMIT,
+} from "./body";
 
 const PATH = "/api/v1/imports";
 const KB = 1_024;
@@ -139,6 +148,157 @@ describe("readBody", () => {
     const request = post({ body, duplex: "half" } as RequestInit);
 
     await expect(readBody(request, BODY_LIMIT)).rejects.toMatchObject({ code: "malformed_json" });
+  });
+});
+
+/** A request whose sender only sends what the test tells it to. */
+function openRequest() {
+  let sender!: ReadableStreamDefaultController<Uint8Array>;
+  const cancel = vi.fn();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      sender = controller;
+    },
+    cancel,
+  });
+  const request = post({ body, duplex: "half" } as RequestInit);
+  return { request, cancel, sender };
+}
+
+/** Lets everything run that waits for no timer. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+describe("the time limit of a body", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is 10 seconds", () => {
+    expect(BODY_TIMEOUT_MS).toBe(10_000);
+  });
+
+  it.each([
+    ["readBody", (request: Request) => readBody(request, BODY_LIMIT)],
+    ["readWebhookBody", readWebhookBody],
+  ])("ends %s for a sender that stops, and closes the connection", async (_, read) => {
+    const { request, cancel, sender } = openRequest();
+    const ended = vi.fn();
+    const failure = read(request).catch((error: unknown) => error);
+    void failure.then(ended);
+    sender.enqueue(bytes("{"));
+
+    await vi.advanceTimersByTimeAsync(BODY_TIMEOUT_MS - 1);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(await failure).toMatchObject({ code: "malformed_json", closesConnection: true });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("covers the whole body, so a sender that drips gets no more time", async () => {
+    const { request, sender } = openRequest();
+    const failure = readBody(request, BODY_LIMIT).catch((error: unknown) => error);
+
+    for (let second = 0; second < 9; second += 1) {
+      sender.enqueue(bytes(" "));
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await failure).toMatchObject({ code: "malformed_json" });
+  });
+
+  it("leaves no timer behind, also after a refusal", async () => {
+    await readBody(post({ body: "{}" }), BODY_LIMIT);
+    await readBody(post({ body: "{}" }), 1).catch(() => {});
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("webhook bodies that are read at the same time", () => {
+  const start = () => {
+    const opened = openRequest();
+    const ended = vi.fn();
+    const result = readWebhookBody(opened.request).catch((error: unknown) => error);
+    void result.then(ended);
+    return { ...opened, ended, result };
+  };
+  const startMany = (count: number) => Array.from({ length: count }, start);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  /** Ends every read that a test left open, so that the next test starts with free places. */
+  afterEach(async () => {
+    await vi.advanceTimersByTimeAsync(BODY_TIMEOUT_MS);
+    vi.useRealTimers();
+  });
+
+  it("are 8 at most: a new one takes the place of the oldest, which gets 429", async () => {
+    expect(MAX_WEBHOOK_READS).toBe(8);
+    const [oldest, ...others] = startMany(MAX_WEBHOOK_READS);
+    await settle();
+    expect(oldest?.ended).not.toHaveBeenCalled();
+
+    const newest = start();
+    await settle();
+
+    expect(await oldest?.result).toMatchObject({
+      code: "rate_limited",
+      retryAfterSeconds: 10,
+      closesConnection: true,
+    });
+    expect(oldest?.cancel).toHaveBeenCalledOnce();
+    for (const read of [...others, newest]) expect(read.ended).not.toHaveBeenCalled();
+  });
+
+  it("so senders that stop cannot keep a whole delivery out", async () => {
+    startMany(3 * MAX_WEBHOOK_READS);
+
+    expect(await readWebhookBody(post({ body: "{}" }))).toEqual(bytes("{}"));
+  });
+
+  it.each<[string, (read: ReturnType<typeof start>) => unknown]>([
+    ["is complete", ({ sender }) => sender.close()],
+    ["breaks off", ({ sender }) => sender.error(new Error("reset"))],
+    ["is too large", ({ sender }) => sender.enqueue(new Uint8Array(WEBHOOK_BODY_LIMIT + 1))],
+    ["takes too long", () => vi.advanceTimersByTimeAsync(BODY_TIMEOUT_MS)],
+  ])("gives its place back when a body %s", async (_, end) => {
+    const first = start();
+    await end(first);
+    await settle();
+    expect(first.ended).toHaveBeenCalledOnce();
+
+    const reads = startMany(MAX_WEBHOOK_READS);
+    await settle();
+
+    for (const { ended } of reads) expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("gives the place of an ended read back only once", async () => {
+    startMany(MAX_WEBHOOK_READS + 1);
+    await settle();
+    const [second] = startMany(1);
+    await settle();
+
+    expect(second?.ended).not.toHaveBeenCalled();
+    const more = startMany(MAX_WEBHOOK_READS - 1);
+    await settle();
+    expect(second?.ended).not.toHaveBeenCalled();
+    for (const { ended } of more) expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("do not count other bodies", async () => {
+    const [oldest] = startMany(MAX_WEBHOOK_READS);
+
+    await readBody(post({ body: "{}" }), BODY_LIMIT);
+    await settle();
+
+    expect(oldest?.ended).not.toHaveBeenCalled();
   });
 });
 

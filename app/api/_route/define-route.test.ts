@@ -628,6 +628,7 @@ describe("request log", () => {
         handler,
       });
     const ok = () => Response.json({ status: "ok" });
+    const usedAnswer = new Response("marker", { status: 503 });
 
     it("has a success at level debug, with the usual fields", async () => {
       await probe(ok)(get("/readyz"), withParams());
@@ -668,19 +669,38 @@ describe("request log", () => {
       expect(JSON.stringify(lines)).not.toContain("marker");
     });
 
-    it("logs a failure as error, also if its own response looks like a success", async () => {
-      const route = defineRoute({
-        route: "/readyz",
-        access: "public",
-        successLogLevel: "debug",
-        failureResponse: ok,
-        handler: () => {
-          throw new TypeError("marker");
+    it.each<[string, () => unknown]>([
+      [
+        "throws",
+        () => {
+          throw new RangeError("second marker");
         },
-      });
-      await route(get("/readyz"), withParams());
-      expect(lines).toMatchObject([{ level: "error", err: { class: "TypeError" } }]);
-    });
+      ],
+      ["gives Response.error()", () => Response.error()],
+      ["gives a used answer", () => usedAnswer],
+      ["gives nothing", () => undefined],
+      ["gives a 200", ok],
+      ["gives a 204", () => new Response(null, { status: 204 })],
+    ])(
+      "answers a failed guard with the problem if its own response %s, and logs the first error once",
+      async (_, failureResponse) => {
+        await usedAnswer.text().catch(() => {});
+        vi.mocked(checkRateLimit).mockRejectedValue(new TypeError("marker"));
+        const route = defineRoute({
+          route: EXCLUDED,
+          access: "public",
+          failureResponse: failureResponse as () => Response,
+          handler: ok,
+        });
+
+        const answer = await route(get(EXCLUDED), withParams());
+
+        await expectContractResponse(answer, { method: "GET", path: EXCLUDED, status: 500 });
+        expect(answer.headers.get("Cache-Control")).toBe("private, no-store");
+        expect(lines).toMatchObject([{ level: "error", status: 500, err: { class: "TypeError" } }]);
+        expect(JSON.stringify(lines)).not.toContain("marker");
+      },
+    );
   });
 });
 

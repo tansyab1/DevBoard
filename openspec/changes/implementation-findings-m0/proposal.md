@@ -6,10 +6,13 @@
 | Date | 2026-12-24 |
 | Type | tech change (corrections of approved ADRs, threat model, requirements and tasks) |
 | Status | **Proposed.** All eight items await the user's decision. No approved document has been edited |
+| Amended | **2026-12-24, second version.** Only IF-5 and IF-8 changed. The new parts are marked **[Added 2026-12-24]** |
 
-Checked against `build/devboard` at `d061025`. Line numbers refer to that commit.
+Checked against `build/devboard` at `d061025`. Line numbers refer to that commit. The added parts were checked at `5cc8864`.
 
 ## Summary for the user
+> **[Added 2026-12-24] If you read the first version, read only this and the marked parts of IF-5 and IF-8.** A new measurement showed that `proxy.ts`, the file that checks the web address, has a side effect. As soon as it exists, Next.js collects the whole body of every request before our code sees it. Anybody can then open many requests, never finish them, and fill the memory of `web`. IF-5 now has a second part (**IF-5b**) that prevents this, and IF-8 allows the two extra files it needs. The first part of IF-5 (**IF-5a**) is as before, plus one more kind of odd request.
+
 **What you are asked to decide:** eight corrections, IF-1 to IF-8. Each can be accepted or rejected alone. We recommend accepting all of them.
 
 **The important one is IF-1.** DevBoard promises to stop if its GitHub App ever gets write access. The approved check cannot notice that. DevBoard always asks GitHub for a read-only token, and GitHub's answer describes that token, not what the App is allowed to do. The proposal reads the App's real permissions in a request that DevBoard already plans to make at every sync interval, so it costs no extra request.
@@ -25,15 +28,15 @@ What IF-1 does and does not do:
 | **IF-2** | Connect the status and links of `.devboard.yml` to the sync | No new behaviour. Without it, an approved feature does not work |
 | **IF-3** | Name the task that can record the end of an import | No. Without it, one local statistic may be missing |
 | **IF-4** | Add eight placeholder files to a list | No |
-| **IF-5** | Say honestly which requests the check of the web address cannot reach, and close them in the supplied proxy | Hardly: only odd requests get another answer |
+| **IF-5** | a: Say honestly which requests the check of the web address cannot reach, and close them in the supplied proxy. **b [Added 2026-12-24]:** Keep unfinished requests from filling the memory | Hardly: only odd requests get another answer |
 | **IF-6** | Name the theme script as a permitted exception in a security rule | No |
 | **IF-7** | Write the reference number of an error page to the log, so that it can be found | **Yes:** the number becomes useful |
-| **IF-8** | Allow one task to edit one more file | No |
+| **IF-8** | Allow one task to edit one more file; **[Added 2026-12-24]** now three files in total | No |
 
 IF-2, IF-3, IF-4, IF-6 and IF-8 only connect or describe parts that are already planned.
 
 ## 1. Why
-Implementation of M0 compared the approved texts with real libraries and with GitHub's documentation. Two texts promise something that cannot happen as written (IF-1, IF-5), one makes an approved feature useless (IF-7), and five have gaps between tasks or documents.
+Implementation of M0 compared the approved texts with real libraries and with GitHub's documentation. Two texts promise something that cannot happen as written (IF-1, IF-5), one design has a harmful side effect (IF-5b), one makes an approved feature useless (IF-7), and five have gaps between tasks or documents.
 
 **Other proposals.** None of the four existing ones covers or contradicts an item. `outage-and-lifecycle-rules` touches two:
 - IF-1 relies on its rule that token and installation requests "never count as a failure of an app" (§2, RF-1, row 8). RF-1 is undecided, so IF-1 states the same rule for its own case.
@@ -194,12 +197,18 @@ In the same commit, `OUTSIDE_THE_TABLE` is removed from the test. Tried in a cop
 ### IF-5 — "421 for every foreign `Host`" is not fully reachable
 **Hardly noticeable: only unusual requests are affected.**
 
+This item has two parts, which can be decided apart: **IF-5a**, the wording and the Caddy rules, and **IF-5b**, the request bodies **[Added 2026-12-24]**.
+
+#### IF-5a — Requests that never reach the check
+
 **Approved text**
 - `architecture.md`, line 386: "In every environment `web` answers `421` to a request whose `Host` is not the host of `APP_URL`; only `/healthz` and `/readyz` are exempt."
 - NR-011: "Then the answer is 421, except for `/healthz` and `/readyz`". SR-19: "A request with a foreign `Host` gets `421`."
 - T-011, test: "TRACE is refused".
 
 **Problem and evidence.** `docs/spikes/csp-proxy.md` §5 (Next.js 16.5.3): Next.js answers some requests before `proxy.ts` runs. `//x` and a request with a full URL get `308`, `TRACE` gets `500`. They have no security headers. They also hold no data, and the redirect stays on the same host. `skipTrailingSlashRedirect: true` closes a fourth case, `/x/`.
+
+**[Added 2026-12-24] One more kind.** `/_next/data/<build id>/…` without `.json` at the end gets the `404` page without passing `proxy.ts`, with or without a matcher. The spike had tried only paths that do pass it. The answer holds no data, but has no security headers.
 
 **Can Caddy close the rest?** Yes, for everything that comes through it. Caddy serves only its own site, but without a rule it answers a foreign `Host` with an empty `200`, not `421`. Tried with the image `caddy:2-alpine` (v2.11.9), a local certificate and a stand-in for `web`:
 
@@ -213,8 +222,8 @@ In the same commit, `OUTSIDE_THE_TABLE` is removed from the test. Tried in a cop
 Caddy cannot help where it is not used: in development, in tests, or behind the operator's own proxy. There `web` listens on the loopback address or behind that proxy. Not tried: port 80, HTTP/2 and HTTP/3.
 
 **Proposed text**
-- **architecture §8**, line 386: "In every environment `web` answers `421` to a request that reaches `proxy.ts` and whose `Host` is not the host of `APP_URL`; only `/healthz` and `/readyz` are exempt. Next.js answers three kinds of requests earlier, without data: paths with a double slash and full URLs (`308` to the same host), and `TRACE` (an error). The reference proxy refuses them for a foreign `Host`."
-- **NR-011**, "Foreign host": "Then the answer is 421, except for `/healthz` and `/readyz`, and for requests that Next.js answers before `proxy.ts` (`//x`, full URLs, `TRACE`), whose answers hold no data and do not lead to another host". **SR-19**: the same exception.
+- **architecture §8**, line 386: "In every environment `web` answers `421` to a request that reaches `proxy.ts` and whose `Host` is not the host of `APP_URL`; only `/healthz` and `/readyz` are exempt. Next.js answers some requests earlier, without data: paths with a double slash and full URLs (`308` to the same host), `TRACE` (an error), and `/_next/data/<build id>/…` without `.json` (`404`) **[the last one added 2026-12-24]**. The reference proxy refuses them for a foreign `Host`."
+- **NR-011**, "Foreign host": "Then the answer is 421, except for `/healthz` and `/readyz`, and for requests that Next.js answers before `proxy.ts` (`//x`, full URLs, `TRACE`, `/_next/data/<build id>/…` without `.json`), whose answers hold no data and do not lead to another host". **SR-19**: the same exception.
 - **ADR-0008**, row `proxy`: "Answers `421` to any other host and `405` to `TRACE`".
 - **T-011**: "TRACE is refused" means a status of 400 or higher, and no request header comes back.
 - **T-152**: two rules in the Caddyfile, `respond 421` in a catch-all site and `respond 405` for `TRACE`. Test in `tests/system/tls.test.ts`: "the proxy answers 421 to a foreign host, also for //x, a full URL and TRACE".
@@ -226,6 +235,96 @@ The part for Caddy can be left out without the new wording becoming wrong, excep
 **If rejected:** T-011 cannot meet the text "every request" and can only report the difference.
 
 **Recommendation: accept, with the Caddy rules.**
+
+#### IF-5b — `proxy.ts` makes Next.js collect every request body first
+**[Added 2026-12-24: this whole part.] You notice nothing. Security: protects the memory of `web`.**
+
+**Approved text**
+- NR-009, "A large body": "When a request body is larger than 64 KB, or a webhook larger than 5 MB / Then the answer is 413 and reading stops at the limit".
+- `threat-model.md`, T8: "Rate limits, body limits, timeouts, coalesced runs, reverse proxy". T11: "5 MB cap while reading".
+- `docs/spikes/csp-proxy.md` §5, not an approved text: "T-011 should export no `matcher`", so that the check sees every path.
+
+**Problem and evidence.** Next.js documents it: "When proxy is used, Next.js automatically clones the request body and buffers it in memory", by default up to 10 MB for each request ([proxyClientMaxBodySize][7]). In the installed version, `next/dist/server/next-server.js` (lines 1232 to 1250) waits for the end of the body after `proxy.ts` has answered, for every method except `GET` and `HEAD`. This holds for every path that `proxy.ts` sees, also for unknown paths and for a request that `proxy.ts` refuses.
+
+So the limits that the route kit already has come too late: 10 seconds for a body, and at most 8 webhook bodies at a time (`platform/http/body.ts`, lines 12 and 14). Rate limit, `Origin` check and session check come too late as well.
+
+Measured with a production build of the current code, an almost empty `proxy.ts`, and bodies of 5 MB that stop after 4.9 MB:
+
+| Open requests | Path | Setting | Closed after 15 s | Highest memory of `web` (148 to 154 MB at rest) |
+|---|---|---|---|---|
+| 60 | Webhook | As approved: `proxy.ts` sees every path | 0 | 447 MB |
+| 60 | Webhook | Webhook path left out | 60 | 265 MB |
+| 60 | A path that does not exist | Webhook path left out | **0** | **445 MB** |
+| 150 | A path that does not exist | Webhook path left out | 0 | 878 MB |
+| 150 | A path that does not exist | Webhook path left out, limit 128 KB | 0 | 306 MB |
+
+**Leaving out the webhook alone is therefore not enough.** The same attack works on any other address, without a session. Two changes are needed together.
+
+A request that never finishes is ended by Node.js after 300 seconds with `408` (measured). Next.js offers no setting for this in `next start` that we found.
+
+**Proposed rule**
+
+| Question | Rule |
+|---|---|
+| Webhook | `proxy.ts` leaves out a request only if its path is exactly `/api/webhooks/github` **and** it has the header `X-Hub-Signature-256`. The 10 s and the 8 places then work again |
+| `Host` check and headers of the webhook | The route kit does both, for routes with `access: "signature"`, before anything else: `421` with the code `wrong_host`, which the API contract already declares for this route, and the same security headers on every answer. Both files call the same functions of `platform/http/security-headers.ts`, so the rule exists once and holds in every environment |
+| Every other path | `experimental.proxyClientMaxBodySize` is 128 KB instead of 10 MB |
+| Caddy | A limit for the size of bodies, and 10 s for a whole body, the value the kit already has. This also ends unfinished requests on other paths early |
+
+**Why 128 KB and not 64 KB?** Above the limit Next.js cuts the body and goes on without an error. With 64 KB, a body of 100,000 bytes reached the route as at most 65,536 bytes, so the kit did not notice that it was too large. It could then act on half of a request. Next.js drops whole pieces, and a piece had at most 64 KB. With 128 KB, more than 64 KB always remained, and the kit answered `payload_too_large` in all 18 tries above 64 KB.
+
+**Does the exception open a way around the check?** 30 addresses, the exact one and variants of it, were tried with a foreign `Host` and the signature header. The table shows `POST`:
+
+| Spelling | Result |
+|---|---|
+| Upper case, `%67ithub`, `%2F`, `%2567`, trailing slash, `%20`, `%0A`, `%00`, `;a`, `.json`, `.rsc`, `.segments/…` | `proxy.ts` sees it: `421` |
+| `/./api/…`, `/x/../api/…`, `?x=1`, `/_next/data/<build id>/api/webhooks/github.json` | Next.js makes it the exact path. The kit sees it: `421` |
+| Double slash, backslash, full URL | `308` by Next.js, as in IF-5a |
+| `/_next/data/<build id>/api/webhooks/github` | `404` by Next.js, as in IF-5a |
+| Headers for prefetch, `x-nextjs-data`, `x-middleware-subrequest`, `x-middleware-next`, `Next-Action`, `x-invoke-path` | `421` for all but `RSC: 1` with a prefetch header. There Next.js answers `307` to the same path |
+
+**Why also the signature header?** With the path alone, a plain `GET`, `PUT` or `OPTIONS` to the webhook address got `405` or `204` from Next.js, without a check and without headers. With the second condition `proxy.ts` handles these. What remains is a sender that adds the signature header on purpose and uses another method than `POST`, or the header `RSC`. Next.js answers it with `400`, `405`, `204` or `307`, without data.
+
+**Do other routes have the problem?** Yes, all of them, as the table shows. The session check does not help, because it runs later. With 128 KB the damage of one request is small, but the request stays open for up to 300 s. We propose to accept this where Caddy is not used, because there `web` listens on the loopback address or behind the operator's own proxy.
+
+**Alternatives**
+- *Only raise or lower `proxyClientMaxBodySize`:* it must stay above 5 MB for the webhook, so the memory stays open to the attack.
+- *Leave out all of `/api/`:* the 10 s would then hold for every API route. But pages and unknown paths keep the problem, and unknown API paths would lose the check. More exceptions for less.
+- *Only Caddy:* does nothing for an operator with another proxy.
+- *Do the `Host` check without `proxy.ts`:* the nonce of ADR-0006 needs it.
+
+**Proposed text**
+- **architecture §8**, after the sentence of IF-5a: "A signed delivery to `/api/webhooks/github` does not pass `proxy.ts`, because Next.js would hold its body in memory. The route kit gives it the same `Host` check and the same headers." After "Request bodies are limited to 64 KB, except webhooks at 5 MB": "Next.js holds at most 128 KB of any other body before the checks run. The body of a webhook must arrive within 10 seconds, and at most 8 are read at a time."
+- **NR-009**, "A large body": "Then the answer is 413, and never more than 128 KB of the body is kept, or 5 MB for a webhook". Behind `proxy.ts` Next.js reads the rest and throws it away, so "reading stops" is true only for the webhook.
+- **NR-011**: the scenarios of §5.
+- **T8**, mitigation: add "the framework holds at most 128 KB of a body". **T11**: add "10 s for a body, 8 at a time".
+- **ADR-0008**, row `proxy`: "request size limit, and 10 s for a request body".
+
+**Tasks**
+
+| Task | Change |
+|---|---|
+| T-011 | The matcher with two entries, the limit of 128 KB, the check and the headers in the kit. Tests: "a signed delivery with a foreign Host gets 421 from the kit, with all security headers"; "every other spelling of the webhook address gets 421 or an answer of Next.js without data"; "a body over 64 KB gives 413 behind `proxy.ts`, also in small pieces"; "unfinished bodies on an unknown path do not raise the memory by more than their limit"; "no header is sent twice" |
+| T-102 | Its route uses `access: "signature"`, so it needs no code of its own. Test on the real route and a production build: "60 deliveries that stop are closed, and a real one is answered meanwhile" |
+| T-022 | Caddyfile: size limit above 5 MB for the webhook and above 64 KB for the rest, `read_body` of 10 s |
+| T-152 | Test: "the proxy ends a body that stops" |
+
+The matcher must be written as a fixed text in `proxy.ts`, because Next.js reads it at build time:
+
+```ts
+export const config = {
+  matcher: [
+    "/((?!api/webhooks/github$).*)",
+    { source: "/api/webhooks/github", missing: [{ type: "header", key: "x-hub-signature-256" }] },
+  ],
+};
+```
+
+**Affected:** T-011, T-022, T-102, T-152; NR-009, NR-011, T8, T11. The notes for T-011 and T-022 in `implementation-report.md` ("Export no `matcher`", "Set `proxyClientMaxBodySize` above 5 MB") become wrong and have to be changed.
+
+**If rejected:** anybody who reaches `web` can fill its memory with unfinished requests, at any address and without signing in. The protection of the webhook that is already built has no effect once T-011 is done.
+
+**Recommendation: accept.**
 
 ### IF-6 — ADR-0006 does not name the theme script
 **Connects planned parts.**
@@ -277,7 +376,7 @@ The part for Caddy can be left out without the new wording becoming wrong, excep
 **Recommendation: accept option A.**
 
 ### IF-8 — `next.config.ts` is missing from the files of T-011
-**Connects planned parts.**
+**Connects planned parts.** **[Added 2026-12-24]** Two more files are missing if IF-5b is accepted.
 
 **Approved text:** T-011 lists "`proxy.ts`, `platform/http/security-headers.ts`, `platform/http/security-headers.test.ts`, `tests/integration/host-check.test.ts`". `tasks.md`: "A task that turns out to need another file stops and asks the coordinator".
 
@@ -289,9 +388,15 @@ The part for Caddy can be left out without the new wording becoming wrong, excep
 
 **Proposed text:** T-011: file `next.config.ts` added, dependency T-016 added, group M0.5. No task depends on T-011, and none in M0.5 lists one of its files.
 
-**Affected:** T-011, T-016; NR-011. The user sees nothing.
+**[Added 2026-12-24]**
+- **T-016 is done** (`specs/tasks.md`), so the second conflict is over in practice. The dependency and the new group only keep the plan correct.
+- **A third setting** in the same file, for IF-5b: `experimental: { proxyClientMaxBodySize: … }` with 128 KB.
+- **Two more files**, for IF-5b: `app/api/_route/define-route.ts` and `app/api/_route/define-route.test.ts`, for the `Host` check and the headers of the webhook. They belong to T-014, which is done. Dependency T-014 added. T-028 comes later and replaces only the guard files.
+- **If IF-5b is rejected,** T-011 needs only `next.config.ts` with the first two settings, and these additions fall away.
 
-**If rejected:** T-011 cannot be finished as the spike describes, or the coordinator has to allow the file case by case.
+**Affected:** T-011, T-016, T-014 **[Added 2026-12-24]**; NR-011. The user sees nothing.
+
+**If rejected:** T-011 cannot be finished as the spike describes, and cannot build IF-5b, or the coordinator has to allow the file case by case.
 
 **Recommendation: accept.**
 
@@ -300,10 +405,10 @@ The part for Caddy can be left out without the new wording becoming wrong, excep
 |---|---|---|
 | PRD / product scope | no | FR-2, FR-7, FR-30 and NFR-6 are kept as they are |
 | UX / design system | yes, small | One new message on S1, S5 and S6 (IF-1). S8 gets a useful reference (IF-7) |
-| Architecture / ADRs | yes | ADR-0002 (IF-1), ADR-0006 (IF-6), ADR-0008 (IF-5), architecture §8 (IF-5, IF-7) |
-| Requirements / specs | yes | R-003 (IF-1), R-042 producer (IF-3), NR-011 (IF-5). Tasks: T-011, T-042, T-047, T-053, T-054, T-058, T-060, T-102, T-108, T-136, T-152 and the stub table. No new R-ID. The API stays as it is |
+| Architecture / ADRs | yes | ADR-0002 (IF-1), ADR-0006 (IF-6), ADR-0008 (IF-5a, IF-5b), architecture §8 (IF-5a, IF-5b, IF-7) |
+| Requirements / specs | yes | R-003 (IF-1), R-042 producer (IF-3), NR-011 (IF-5a, IF-5b), NR-009 (IF-5b). Tasks: T-011, T-022, T-042, T-047, T-053, T-054, T-058, T-060, T-102, T-108, T-136, T-152 and the stub table. No new R-ID. The API stays as it is |
 | Data / migrations | no | `github_connection` already has `permissions` and `status` |
-| Security / privacy | yes | Threat model T19 and SR-7 (IF-1), SR-19 (IF-5), a small remaining risk with the digest (IF-7) |
+| Security / privacy | yes | Threat model T19 and SR-7 (IF-1), SR-19 (IF-5a), T8 and T11 (IF-5b), a small remaining risk with the digest (IF-7) |
 | Standards | no | None |
 
 ## 4. Route
@@ -352,6 +457,37 @@ Scenario: A foreign host at the reference proxy
   When a request with a foreign `Host` asks for `/x`, `//x`, a full URL, or uses `TRACE`
   Then the proxy answers 421 and `web` receives nothing
 
+# IF-5b, NR-011 and NR-009 [Added 2026-12-24]
+Scenario: A delivery for another host
+  Given a production build without the reference proxy
+  When a signed delivery to `/api/webhooks/github` has a foreign `Host`
+  Then the answer is 421 with the code `wrong_host` and every security header, and the body is not read
+
+Scenario Outline: The exception fits one address only
+  When a request with a foreign `Host` asks for <address>
+  Then no handler runs, and the answer is 421, or one that Next.js gives without data
+  Examples:
+    | address                                            |
+    | /API/webhooks/github                               |
+    | /api/webhooks/github/                              |
+    | /api/webhooks/%67ithub                             |
+    | //api/webhooks/github                              |
+    | /_next/data/<build id>/api/webhooks/github.json    |
+
+Scenario: Deliveries that stop
+  Given 60 deliveries that stop before their body is complete
+  When a real delivery arrives
+  Then the real one is answered at once, and all 60 are closed soon after 10 seconds
+
+Scenario: Unfinished requests elsewhere
+  When requests with unfinished bodies of 5 MB are sent to any other address
+  Then `web` keeps at most 128 KB of each body
+  And the reference proxy ends them after 10 seconds
+
+Scenario: A large body behind proxy.ts
+  When a body of 64 KB and one byte, or of 3 MB, is sent to an API route
+  Then the answer is 413, and no handler sees a part of the body
+
 # IF-7, R-044
 Scenario: The reference is in the log
   Given a page that fails on the server in a production build
@@ -365,6 +501,7 @@ No new task. After the decision, for the accepted items only:
 - [ ] Edit the approved texts named in §2, through the architecture and specification stages
 - [ ] IF-4: change `specs/tasks.md` and `tools/stubs/check.test.ts` in one commit
 - [ ] IF-8: before T-011 starts
+- [ ] **[Added 2026-12-24]** IF-5b: correct the notes for T-011 and T-022 in `docs/reports/implementation-report.md`
 - [ ] IF-1: before T-042 is finished; the live steps go into the checklist of T-136
 - [ ] Check dependencies, shared files and the wiring table of `tasks.md` again. It says that a script did this, but we did not find that script in the repository
 
@@ -372,6 +509,8 @@ No new task. After the decision, for the accepted items only:
 - **IF-1, sync stops without a real danger.** An App with one extra read permission stops too. This follows R-003; the message says what to do. See Q-2.
 - **IF-1, trust in documentation.** No live App was asked. T-136 has to confirm it before the first release. Until then the fake GitHub stands in.
 - **IF-5:** a wrong catch-all rule could lock the owner out of the site. The Compose test of T-152 also requests the right host.
+- **IF-5b [Added 2026-12-24]:** `proxyClientMaxBodySize` is marked experimental by Next.js, so an update can rename or change it. The size test and the memory test would then fail. A later Next.js could also read the matcher in another way; the test of the spellings covers that.
+- **IF-5b [Added 2026-12-24]:** a later route that needs a body over 64 KB gets it cut at 128 KB. The kit refuses it, so nothing is processed by halves.
 - **IF-7:** a later Next.js could build the digest in another way. The pattern check then leaves it out, and the test on the production build fails.
 - **Rollback:** each item can be reverted alone. None changes the database.
 
@@ -388,6 +527,8 @@ No new task. After the decision, for the accepted items only:
 ### Not verified
 - How GitHub behaves with a real App: the permissions in the answers, a waiting change, the webhook. This rests on documentation.
 - That a leaked App key cannot raise the App's permissions by itself. We found no such request on GitHub's page for Apps, but did not search the whole API.
+- **[Added 2026-12-24]** The Caddy limits of IF-5b. Docker did not start a container during this work, so the size limit and `read_body` were not tried.
+- **[Added 2026-12-24]** IF-5b with the development server, with the standalone output and with the finished image. The measurements used `next build` and `next start`, with a trial webhook route.
 - Caddy with a public certificate, on port 80, and with HTTP/2 or HTTP/3; Caddy in front of the real `web`.
 
 ### Sources
@@ -399,9 +540,10 @@ Read on 2026-12-24.
 [4]: https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app
 [5]: https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation
 [6]: https://nextjs.org/docs/app/api-reference/file-conventions/error
+[7]: https://nextjs.org/docs/app/api-reference/config/next-config-js/proxyClientMaxBodySize
 
 - GitHub: [REST endpoints for Apps][1], [installation tokens][2], [changing an App][3], [approving permissions][4], [webhook events][5]
-- Next.js: [error files][6]; source of the installed version 16.5.3
+- Next.js: [error files][6], [proxyClientMaxBodySize][7] (read in the documentation that comes with the installed package); source of the installed version 16.5.3
 - Repository: `docs/spikes/csp-proxy.md`, `tools/stubs/`, `tools/fake-github/`, `platform/logging/`, `eslint.config.mjs`
 
 ## 8. Decision
@@ -411,8 +553,9 @@ Read on 2026-12-24.
 | User | **IF-2:** T-053 applies the settings of `.devboard.yml` | Accept | Pending | Pending |
 | User | **IF-3:** T-054 records `import_completed` | Accept | Pending | Pending |
 | User | **IF-4:** eight stubs in the table | Accept | Pending | Pending |
-| User | **IF-5:** wording of the `Host` check, and two rules in Caddy | Accept both parts | Pending | Pending |
+| User | **IF-5a:** wording of the `Host` check, and two rules in Caddy | Accept both parts | Pending | Pending |
+| User | **IF-5b [Added 2026-12-24]:** webhook past `proxy.ts`, and 128 KB for all other bodies | Accept | Pending | Pending |
 | User | **IF-6:** theme script named in ADR-0006 | Accept | Pending | Pending |
 | User | **IF-7:** log the digest (option A) | Accept option A | Pending | Pending |
-| User | **IF-8:** `next.config.ts` for T-011, after T-016 | Accept | Pending | Pending |
+| User | **IF-8:** `next.config.ts` for T-011, after T-016; **[Added 2026-12-24]** with IF-5b also `define-route.ts` and its test | Accept | Pending | Pending |
 | Orchestrator | **No approval recorded.** No approval command was run | None | None | None |

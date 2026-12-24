@@ -1,10 +1,8 @@
 import "server-only";
-import { ProblemError } from "@/platform/http/problem";
+import { requireOwner } from "@/features/auth/application/require-owner";
+import { webOwnerCheck } from "@/features/auth/infrastructure/owner-check";
 import type { Guard } from "../guard";
 
-/**
- * Not finished: refuses every request that needs the owner, because there are no sessions yet.
- *
- * @stub T-028
- */
-export const checkOwner: Guard = () => Promise.reject(new ProblemError("unauthenticated"));
+/** Refuses every request without a valid session of the owner (ADR-0003). */
+export const checkOwner: Guard = ({ request }) =>
+  requireOwner(request.headers.get("cookie"), webOwnerCheck());

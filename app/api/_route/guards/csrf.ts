@@ -1,10 +1,21 @@
 import "server-only";
+import { getConfig } from "@/platform/config";
+import { csrfRefusalOf } from "@/platform/http/csrf";
 import { ProblemError } from "@/platform/http/problem";
-import type { Guard } from "../guard";
+import { recordSecurityEvent } from "@/platform/logging/security-events";
+import type { Guard, GuardInput } from "../guard";
 
-/**
- * Not finished: refuses every request that needs a CSRF check, also a correct one.
- *
- * @stub T-028
- */
-export const checkCsrf: Guard = () => Promise.reject(new ProblemError("csrf_rejected"));
+/** Refuses a change that does not come from our own pages (ADR-0003). `defineRoute()` skips it for reads. */
+export const checkCsrf: Guard = (input) =>
+  new Promise((resolve) => {
+    refuseOtherSites(input);
+    resolve();
+  });
+
+function refuseOtherSites({ request, requestId }: GuardInput): void {
+  const reason = csrfRefusalOf(request.headers, getConfig("web").appUrl);
+  if (reason === undefined) return;
+
+  recordSecurityEvent({ action: "csrf_refusal", reason, requestId });
+  throw new ProblemError("csrf_rejected");
+}

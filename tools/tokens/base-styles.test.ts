@@ -41,7 +41,8 @@ describe("base styles", () => {
     expect(source).toContain(THEME_IMPORT);
     // The theme comes from a fresh build, so the test needs no app/theme.css.
     const input = `${source.replace(THEME_IMPORT, "")}\n${themeCss}
-      @source inline("bg-card dark:bg-card text-muted-foreground animate-spin animate-pulse");`;
+      @source inline("bg-card dark:bg-card text-muted-foreground animate-spin animate-pulse
+        text-2xs text-xs text-sm text-base text-lg text-xl text-2xl text-3xl text-display");`;
     const result = await postcss([tailwindcss({ optimize: false })]).process(input, {
       from: GLOBALS_PATH,
     });
@@ -90,6 +91,70 @@ describe("base styles", () => {
       outline: "var(--border-width-focus) solid var(--ring)",
       "outline-offset": "var(--space-0-5)",
     });
+  });
+
+  // design-system.md §3
+  it.each([
+    ["display", "tight", "display"],
+    ["3xl", "tight", undefined],
+    ["2xl", "tight", "heading"],
+    ["xl", "snug", undefined],
+    ["lg", "snug", undefined],
+    ["base", "prose", undefined],
+    ["sm", "body", undefined],
+    ["xs", "body", undefined],
+    ["2xs", "snug", undefined],
+  ])("gives text-%s the line height %s and the tracking %s", (size, leading, tracking) => {
+    const token = (name: string) => {
+      const value = new RegExp(`^  ${name}: (.+);$`, "m").exec(themeCss)?.[1];
+      expect(value, name).toBeDefined();
+      return value;
+    };
+    const resolved = (value: string | undefined) =>
+      value?.replace(/var\((--(?:leading|tracking)-\w+)\)/, (_, name: string) => token(name) ?? "");
+    const { "line-height": lineHeight, "letter-spacing": letterSpacing } = styles(
+      compiled,
+      `.text-${size}`,
+    );
+
+    expect(resolved(lineHeight)).toBe(`var(--tw-leading, ${token(`--leading-${leading}`)})`);
+    expect(resolved(letterSpacing)).toBe(
+      tracking && `var(--tw-tracking, ${token(`--tracking-${tracking}`)})`,
+    );
+  });
+
+  it("sets 14 px Inter for the page and the heading styles of the scale", () => {
+    expect(styles(compiled, "body")).toMatchObject({
+      "font-family": "var(--font-sans)",
+      "font-size": "var(--text-sm)",
+      "line-height": "var(--leading-body)",
+    });
+    for (const [heading, size, leading] of [
+      ["h1", "2xl", "tight"],
+      ["h2", "xl", "snug"],
+      ["h3", "lg", "snug"],
+    ] as const) {
+      expect(styles(compiled, heading)).toMatchObject({
+        "font-size": `var(--text-${size})`,
+        "font-weight": "var(--font-weight-semibold)",
+        "line-height": `var(--leading-${leading})`,
+        "letter-spacing": "var(--tracking-heading)",
+      });
+    }
+  });
+
+  it("aligns the digits of tables and times", () => {
+    for (const element of ["table", "time"]) {
+      expect(styles(compiled, element)).toMatchObject({ "font-variant-numeric": "tabular-nums" });
+    }
+  });
+
+  it("defines every type variable that it uses in the compiled style sheet", () => {
+    const css = compiled.toString();
+    const used = [...css.matchAll(/var\((--(?:font|text|leading|tracking)-[\w-]+)/g)];
+    const missing = used.map(([, name]) => name).filter((name) => !css.includes(`  ${name}: `));
+    expect(used).not.toEqual([]);
+    expect([...new Set(missing)]).toEqual([]);
   });
 
   describe("with reduced motion", () => {

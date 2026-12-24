@@ -362,6 +362,34 @@ describe("Nested layers", () => {
   });
 });
 
+describe("Two dialogs", () => {
+  it("the scrim of the second one lies over the first", async () => {
+    const user = userEvent.setup();
+    renderInTheme(
+      "light",
+      <Dialog defaultOpen>
+        <DialogContent closeLabel="Close">
+          <DialogTitle>First</DialogTitle>
+          <Dialog>
+            <DialogTrigger>Open</DialogTrigger>
+            <DialogContent closeLabel="Close">
+              <DialogTitle>Second</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </DialogContent>
+      </Dialog>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    const isOverDialog = [...document.querySelectorAll("[data-slot=dialog-overlay]")].map(
+      (element) => element.matches("[role$=dialog]~*"),
+    );
+
+    // The class works only where the first dialog is an earlier sibling. jsdom draws no layers.
+    expect(isOverDialog).toEqual([false, true]);
+    expect(scrim()).toHaveClass("[[role$=dialog]~&]:z-(--z-modal)");
+  });
+});
+
 /** jsdom has no layout, so the test says when a size changed. */
 function stubResizeObserver() {
   let resize: () => void = () => {};

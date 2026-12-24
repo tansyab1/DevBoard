@@ -47,3 +47,13 @@ test(
   },
   LIMIT_MS,
 );
+
+test(
+  "fails when the search itself throws",
+  async () => {
+    const { until } = run(`console.log("{")`);
+    const parse = until((text) => text && (JSON.parse(text) as unknown));
+    await expect(parse).rejects.toThrow("could not read the output");
+  },
+  LIMIT_MS,
+);

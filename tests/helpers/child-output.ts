@@ -34,8 +34,8 @@ export function watchOutput(child: ChildProcess) {
       const guarded = () => {
         try {
           check();
-        } catch (error) {
-          stop(() => reject(error));
+        } catch (cause) {
+          stop(() => reject(new Error("until() could not read the output", { cause })));
         }
       };
       const stop = (settle: () => void) => {

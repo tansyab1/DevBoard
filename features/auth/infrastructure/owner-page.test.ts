@@ -36,7 +36,11 @@ test("images and frames of another site do not use up the limit of the owner", a
   expect(requireOwner).not.toHaveBeenCalled();
 
   // Neither our own page, nor a link on another site, nor an old browser is refused, and each counts.
-  const counted = [foreign("navigate", "document"), { "Sec-Fetch-Site": "same-origin" }, {}];
+  const counted: Record<string, string>[] = [
+    foreign("navigate", "document"),
+    { "Sec-Fetch-Site": "same-origin" },
+    {},
+  ];
   for (const headers of counted) await expect(open(headers)).resolves.toBeUndefined();
   for (let count = counted.length; count < LIMIT; count += 1) await open({});
   await expect(open({})).rejects.toMatchObject({ code: "rate_limited" });

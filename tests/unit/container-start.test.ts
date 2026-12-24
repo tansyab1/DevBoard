@@ -68,3 +68,16 @@ test("says how to find what is left when Docker does not remove it in time", asy
     "docker ps -a --filter label=devboard.test-container=fake",
   );
 });
+
+test("a container that appears after the clean-up gave up is still removed", async () => {
+  const container = fakeContainer();
+  const { ready, cleanUp } = startWithin(container, 10);
+  await expect(ready).rejects.toThrow();
+  await expect(cleanUp(10)).rejects.toThrow("may be left");
+
+  // Longer than the pause between two tries.
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  container.finish();
+  expect(container.exists()).toBe(true);
+  await vi.waitFor(() => expect(container.exists()).toBe(false));
+});

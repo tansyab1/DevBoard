@@ -37,8 +37,9 @@ export function startWithin<T>(
     () => void (isSettled = true),
   );
 
-  async function removeAll(signal: AbortSignal): Promise<void> {
-    while (!isSettled && !signal.aborted) {
+  /** Goes on after the limit of `cleanUp()`, for as long as the process lives. */
+  async function removeUntilSettled(): Promise<void> {
+    while (!isSettled) {
       await container.remove();
       await Promise.race([settled, sleep(RETRY_MS)]);
     }
@@ -53,20 +54,14 @@ export function startWithin<T>(
         `Docker was slow: after ${limitMs / 1_000} s it was still ${container.step}. ` +
         "Run the tests again when the machine has less to do.",
     ),
-    async cleanUp(cleanUpLimitMs = CLEAN_UP_LIMIT_MS) {
-      const giveUp = new AbortController();
-      try {
-        await withLimit(
-          removeAll(giveUp.signal),
-          cleanUpLimitMs,
-          () =>
-            `Docker was slow: a test container may be left. Look with ` +
-            `"docker ps -a --filter label=${container.label}" and remove it.`,
-        );
-      } finally {
-        giveUp.abort();
-      }
-    },
+    cleanUp: (cleanUpLimitMs = CLEAN_UP_LIMIT_MS) =>
+      withLimit(
+        removeUntilSettled(),
+        cleanUpLimitMs,
+        () =>
+          `Docker was slow: a test container may be left. Look with ` +
+          `"docker ps -a --filter label=${container.label}" and remove it.`,
+      ),
   };
 }
 

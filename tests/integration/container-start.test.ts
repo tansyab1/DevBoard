@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { PostgresContainer } from "./support/container";
+import { PostgresContainer, removeForgotten } from "./support/container";
 import { startWithin } from "./support/start";
 
 const containers: PostgresContainer[] = [];
@@ -47,4 +47,15 @@ test("a container that was never started is removed, and no other one", async ()
 
   expect(await failed.remains()).toEqual([]);
   expect(await other.remains()).toHaveLength(1);
+});
+
+test("a container that an earlier run left is removed, but not one that may still start", async () => {
+  const container = track(new FailsBeforeStart("fake"));
+  await expect(container.start()).rejects.toThrow("failed before the start");
+
+  await removeForgotten(undefined, container.label);
+  expect(await container.remains()).toHaveLength(1);
+
+  await removeForgotten(0, container.label);
+  expect(await container.remains()).toEqual([]);
 });

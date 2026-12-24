@@ -4,7 +4,7 @@ import { Client } from "pg";
 import { afterAll, beforeAll } from "vitest";
 import { openDatabase, type Database } from "@/platform/db";
 import { applyMigrations } from "@/platform/db/migrator";
-import { certificatePath, PostgresContainer, SUPERUSER } from "./container";
+import { certificatePath, PostgresContainer, removeForgotten, SUPERUSER } from "./container";
 import { startWithin, type ContainerStart } from "./start";
 
 /** Runs the migrations. */
@@ -52,6 +52,7 @@ export function setupPostgres(): TestPostgres {
   afterAll(async () => {
     await server?.closePools();
     await start?.cleanUp();
+    await removeForgotten();
   });
 
   const running = () => {

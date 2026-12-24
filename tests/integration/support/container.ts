@@ -26,6 +26,9 @@ const SETTINGS = {
   ssl_key_file: `${CERTIFICATES}/server.key`,
 };
 
+/** Far longer than a run waits between creating a container and starting it. */
+const FORGOTTEN_MS = 600_000;
+
 const NEW_KEY = "-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2";
 
 /** Makes the authority of this server, a second one that signed nothing, and a certificate for `localhost`. */
@@ -91,14 +94,7 @@ export class PostgresContainer extends PostgreSqlContainer {
 
   /** Removes it in any state. Does nothing if Docker has already done so, or is doing it. */
   async remove(): Promise<void> {
-    const { dockerode } = (await getContainerRuntimeClient()).container;
-    for (const id of await this.remains()) {
-      try {
-        await dockerode.getContainer(id).remove({ force: true, v: true });
-      } catch (error) {
-        if (!GONE.includes((error as { statusCode?: number }).statusCode ?? 0)) throw error;
-      }
-    }
+    await removeAll(await this.remains());
   }
 
   protected override beforeContainerCreated(): Promise<void> {
@@ -112,6 +108,29 @@ export class PostgresContainer extends PostgreSqlContainer {
     };
     return Promise.resolve();
   }
+}
+
+async function removeAll(ids: string[]): Promise<void> {
+  const { dockerode } = (await getContainerRuntimeClient()).container;
+  for (const id of ids) {
+    try {
+      await dockerode.getContainer(id).remove({ force: true, v: true });
+    } catch (error) {
+      if (!GONE.includes((error as { statusCode?: number }).statusCode ?? 0)) throw error;
+    }
+  }
+}
+
+/**
+ * Removes what an earlier run could not wait for: containers of this file that were created long ago and
+ * never started. Docker may finish a request after the process that made it has ended.
+ */
+export async function removeForgotten(minimumAgeMs = FORGOTTEN_MS, label = LABEL): Promise<void> {
+  const { dockerode } = (await getContainerRuntimeClient()).container;
+  const filters = { label: [label], status: ["created"] };
+  const found = await dockerode.listContainers({ all: true, filters });
+  const latest = Date.now() - minimumAgeMs;
+  await removeAll(found.filter(({ Created }) => Created * 1_000 <= latest).map(({ Id }) => Id));
 }
 
 /** The path of a certificate inside the container. */

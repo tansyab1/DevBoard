@@ -1,5 +1,5 @@
 import postcss from "postcss";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildTheme, checkTokens, readTokens } from "./theme-build";
 
 /** The set that every theme must define: standards/design-system.md §0, and design-system.md §2. */
@@ -149,5 +149,10 @@ describe("token checks", () => {
     const { exitCode, output } = checkTokens("contrast.py", tokens);
     expect(output).toMatch(/`muted-foreground`.*FAIL/);
     expect(exitCode).toBe(1);
+  });
+
+  it("stop with an error when Python is missing, instead of passing", () => {
+    vi.stubEnv("PATH", "");
+    expect(() => checkTokens("contrast.py", readTokens())).toThrow("ENOENT");
   });
 });

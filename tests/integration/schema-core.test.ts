@@ -26,6 +26,8 @@ import {
 type Contract = components["schemas"];
 
 const MARKER = "marker-value";
+const MARKER_ID = 7_654_321_000;
+const DELIVERY_PREFIX = "facade00";
 
 const postgres = setupPostgres();
 
@@ -203,6 +205,88 @@ describe("what every table keeps to", () => {
     const samples = await plannerSamples(database);
     expect(samples).toContain("sync_generation");
     expect(samples).not.toContain(MARKER);
+  });
+
+  test("every ID from GitHub has statistics 0, and no statistics span columns", async () => {
+    const { owner } = await postgres.createDatabase();
+    // Every `bigint` in these tables is such an ID. A later count needs a decision here.
+    const found = await rows<{ name: string; target: number | null }>(
+      owner,
+      sql`
+        SELECT c.relname || '.' || a.attname AS name, a.attstattarget AS target
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+          AND a.attnum > 0 AND NOT a.attisdropped
+          AND (a.atttypid = 'bigint'::regtype OR a.attname = 'delivery_id')
+        ORDER BY c.relname, a.attname`,
+    );
+    expect(found).toEqual(
+      [
+        "activity_items.author_id",
+        "app_contributors.github_user_id",
+        "apps.github_repo_id",
+        "excluded_repositories.github_repo_id",
+        "github_connection.account_id",
+        "github_connection.installation_id",
+        "github_users.github_user_id",
+        "granted_repositories.github_repo_id",
+        "owner_profile.github_user_id",
+        "releases.github_release_id",
+        "webhook_deliveries.delivery_id",
+      ].map((name) => ({ name, target: 0 })),
+    );
+    expect(await rows(owner, sql`SELECT stxname FROM pg_statistic_ext`)).toEqual([]);
+  });
+
+  test("leaves no sample of an ID from GitHub after all rows are deleted", async () => {
+    const database = await postgres.createDatabase();
+    const { app, owner } = database;
+    const ids = Array.from({ length: 50 }, (_, index) => MARKER_ID + index);
+    await app
+      .insert(schema.apps)
+      .values(ids.map((githubRepoId) => newApp({ githubRepoId, stars: githubRepoId % 5 })));
+    await app.insert(schema.grantedRepositories).values(
+      ids.map((githubRepoId) => ({
+        githubRepoId,
+        fullName: MARKER,
+        isPrivate: false,
+        isFork: false,
+        isArchived: false,
+      })),
+    );
+    await app
+      .insert(schema.excludedRepositories)
+      .values(ids.map((githubRepoId) => ({ githubRepoId })));
+    await app.insert(schema.webhookDeliveries).values(
+      ids.map((id) => ({
+        deliveryId: `${DELIVERY_PREFIX}-0000-4000-8000-00${id}`,
+        event: "push",
+        outcome: "accepted",
+      })),
+    );
+    await app.insert(schema.ownerProfile).values({ githubUserId: MARKER_ID, login: MARKER });
+    await app
+      .insert(schema.githubConnection)
+      .values({ installationId: MARKER_ID, accountId: MARKER_ID, status: "connected" });
+    await owner.execute(sql`ANALYZE`);
+    for (const table of [
+      schema.apps,
+      schema.grantedRepositories,
+      schema.excludedRepositories,
+      schema.webhookDeliveries,
+      schema.ownerProfile,
+      schema.githubConnection,
+    ]) {
+      await app.delete(table);
+    }
+    // It skips the columns of an empty table, so it does not remove what the first one kept.
+    await owner.execute(sql`ANALYZE`);
+
+    const samples = await plannerSamples(database);
+    expect(samples).toContain("stars");
+    // Written in full or without its last digits.
+    expect(samples).not.toContain(String(MARKER_ID).slice(0, 7));
+    expect(samples).not.toContain(DELIVERY_PREFIX);
   });
 
   test("every time has a time zone", async () => {

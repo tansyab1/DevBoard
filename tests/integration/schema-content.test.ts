@@ -309,27 +309,6 @@ describe("what every table keeps to", () => {
     expect(found.filter(({ sampled }) => sampled)).toEqual([]);
   });
 
-  test("a number that names a person or a release on GitHub has statistics 0 too", async () => {
-    const { owner } = await postgres.createDatabase();
-    const found = await rows(
-      owner,
-      sql`
-        SELECT attrelid::regclass || '.' || attname AS name, attstattarget AS target
-        FROM pg_attribute
-        WHERE attrelid IN ('github_users'::regclass, 'app_contributors'::regclass,
-            'activity_items'::regclass, 'releases'::regclass)
-          AND attnum > 0 AND atttypid = 'bigint'::regtype ORDER BY 1`,
-    );
-    expect(found).toEqual(
-      [
-        "activity_items.author_id",
-        "app_contributors.github_user_id",
-        "github_users.github_user_id",
-        "releases.github_release_id",
-      ].map((name) => ({ name, target: 0 })),
-    );
-  });
-
   test("the values that the API shows are those of its contract", () => {
     expectTypeOf<typeof schema.activityItems.$inferSelect.kind>().toEqualTypeOf<
       Contract["InboxItem"]["kind"]

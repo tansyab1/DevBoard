@@ -186,8 +186,10 @@ CREATE INDEX sync_runs_status_started_at ON sync_runs USING btree (status,starte
 
 -- PostgreSQL keeps samples of each column in pg_statistic, also after the row is gone, so a purged name
 -- would stay there (ADR-0007). Without samples there is nothing to keep. This covers every column with
--- text, so that nobody has to judge which text comes from outside. Lowering it later is too late.
+-- text, so that nobody has to judge which text comes from outside, and every ID from GitHub, because it
+-- names a repository or a person. Lowering it later is too late.
 ALTER TABLE apps
+  ALTER COLUMN github_repo_id SET STATISTICS 0,
   ALTER COLUMN owner_login SET STATISTICS 0,
   ALTER COLUMN name SET STATISTICS 0,
   ALTER COLUMN description SET STATISTICS 0,
@@ -198,11 +200,16 @@ ALTER TABLE apps
   ALTER COLUMN config_links SET STATISTICS 0,
   ALTER COLUMN visibility SET STATISTICS 0,
   ALTER COLUMN last_error_code SET STATISTICS 0;
+ALTER TABLE excluded_repositories
+  ALTER COLUMN github_repo_id SET STATISTICS 0;
 ALTER TABLE github_connection
+  ALTER COLUMN installation_id SET STATISTICS 0,
+  ALTER COLUMN account_id SET STATISTICS 0,
   ALTER COLUMN repository_selection SET STATISTICS 0,
   ALTER COLUMN permissions SET STATISTICS 0,
   ALTER COLUMN status SET STATISTICS 0;
 ALTER TABLE granted_repositories
+  ALTER COLUMN github_repo_id SET STATISTICS 0,
   ALTER COLUMN full_name SET STATISTICS 0;
 ALTER TABLE http_validators
   ALTER COLUMN resource SET STATISTICS 0,
@@ -210,6 +217,7 @@ ALTER TABLE http_validators
 ALTER TABLE instance_state
   ALTER COLUMN status SET STATISTICS 0;
 ALTER TABLE owner_profile
+  ALTER COLUMN github_user_id SET STATISTICS 0,
   ALTER COLUMN login SET STATISTICS 0,
   ALTER COLUMN display_name SET STATISTICS 0,
   ALTER COLUMN avatar_url SET STATISTICS 0;
@@ -228,6 +236,7 @@ ALTER TABLE sync_runs
   ALTER COLUMN scope SET STATISTICS 0,
   ALTER COLUMN status SET STATISTICS 0;
 ALTER TABLE webhook_deliveries
+  ALTER COLUMN delivery_id SET STATISTICS 0,
   ALTER COLUMN event SET STATISTICS 0,
   ALTER COLUMN outcome SET STATISTICS 0;
 -- The index has samples of its own, because it holds expressions.

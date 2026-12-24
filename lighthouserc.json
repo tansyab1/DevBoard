@@ -1,0 +1,36 @@
+{
+  "ci": {
+    "collect": {
+      "startServerCommand": "sh tests/load/support/lighthouse.sh",
+      "startServerReadyPattern": "ready for Lighthouse",
+      "startServerReadyTimeout": 2400000,
+      "url": ["https://localhost:43480/"],
+      "numberOfRuns": 5,
+      "chromePath": "tests/load/support/chromium.sh",
+      "settings": {
+        "chromeFlags": "--no-sandbox --ignore-certificate-errors --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE localhost'",
+        "onlyCategories": ["performance", "accessibility"],
+        "enableErrorReporting": false
+      }
+    },
+    "assert": {
+      "assertions": {
+        "categories:performance": ["error", { "aggregationMethod": "median", "minScore": 0.9 }],
+        "categories:accessibility": ["error", { "aggregationMethod": "median", "minScore": 0.95 }],
+        "largest-contentful-paint": [
+          "error",
+          { "aggregationMethod": "median", "maxNumericValue": 2500 }
+        ],
+        "first-contentful-paint": [
+          "error",
+          { "aggregationMethod": "median", "maxNumericValue": 1500 }
+        ],
+        "total-blocking-time": ["error", { "aggregationMethod": "median", "maxNumericValue": 200 }],
+        "cumulative-layout-shift": [
+          "error",
+          { "aggregationMethod": "median", "maxNumericValue": 0.1 }
+        ]
+      }
+    }
+  }
+}

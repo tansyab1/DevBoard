@@ -115,7 +115,9 @@ describe("the test support", () => {
   });
 
   test("keeps databases of tests that run at the same time apart", async () => {
-    const databases = await Promise.all(Array.from({ length: 8 }, () => postgres.createDatabase()));
+    const databases = await Promise.all(
+      Array.from({ length: 8 }, () => postgres.createDatabase({ migrated: false })),
+    );
     await Promise.all(
       databases.map(({ owner }) => owner.execute(sql`CREATE TABLE things (id int)`)),
     );

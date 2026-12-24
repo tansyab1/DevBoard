@@ -1,6 +1,10 @@
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { POST } from "@/app/api/v1/usage-events/route";
+import { sessionCookie } from "@/features/auth/domain/session";
+import { createSession } from "@/features/auth/infrastructure/sessions";
 import { recordUsageEvent, type UsageEvent } from "@/features/usage/application";
+import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
 import {
   readInstanceState,
@@ -10,10 +14,17 @@ import {
 } from "@/platform/db/instance-lock";
 import { apps, instanceState, ownerProfile, usageEvents } from "@/platform/db/schema";
 import { logger } from "@/platform/logging";
+import { expectContractResponse } from "@/tests/helpers/contract";
 import { backendOf, deletionFirst, track, waitBehind, writerFirst } from "../support/deletion-race";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
 import { newApp, present } from "./support/schema";
-import { OWNER } from "./support/web";
+import { APP_URL, captureLog, newClient, OWNER, stubWebSettings } from "./support/web";
+
+const { getWebDatabase } = vi.hoisted(() => ({ getWebDatabase: vi.fn<() => Database>() }));
+vi.mock("@/platform/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof DatabaseModule>()),
+  getWebDatabase,
+}));
 
 const postgres = setupPostgres();
 let database: TestDatabase;
@@ -194,3 +205,102 @@ describe("a usage event that waits for a deletion is discarded, and so is one of
     return result.value;
   }
 });
+
+describe("POST /v1/usage-events", () => {
+  const PATH = "/api/v1/usage-events";
+  const ORIGIN = { "Sec-Fetch-Site": "same-origin" };
+  const VIEWED = { event: "overview_viewed", fields: { appCount: 2, renderMs: 350 } };
+  let cookie: string;
+
+  beforeEach(async () => {
+    stubWebSettings();
+    captureLog();
+    getWebDatabase.mockReturnValue(db);
+    const token = await signInWithLock(db, (tx) => createSession(tx, OWNER));
+    cookie = sessionCookie(token, APP_URL).split(";")[0] ?? "";
+  });
+
+  function send(body: unknown, headers: Record<string, string> = ORIGIN): Promise<Response> {
+    const request = new Request(new URL(PATH, APP_URL), {
+      method: "POST",
+      headers: { ...newClient(), Cookie: cookie, "Content-Type": "application/json", ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    return POST(request, { params: Promise.resolve({}) });
+  }
+  const expectAnswer = (answer: Response, status: number) =>
+    expectContractResponse(answer, { method: "POST", path: PATH, status });
+
+  test("the API accepts overview_viewed and inbox_item_opened only", async () => {
+    const appId = await insertApp();
+    const opened = { event: "inbox_item_opened", fields: { appId, kind: "pull_request" } };
+
+    await expectAnswer(await send(VIEWED), 204);
+    await expectAnswer(await send(opened), 204);
+
+    const both = [
+      { event: "overview_viewed", appId: null, fields: { app_count: 2, render_ms: 350 } },
+      { event: "inbox_item_opened", appId, fields: { kind: "pull_request" } },
+    ];
+    expect(await stored()).toEqual(both);
+    const others = usageEvents.event.enumValues.filter((name) =>
+      both.every(({ event }) => event !== name),
+    );
+    expect(others).toHaveLength(7);
+    for (const event of others) await expectAnswer(await send({ event, fields: {} }), 422);
+    expect(await stored()).toEqual(both);
+  });
+
+  test.each([
+    ["an unknown field", { ...VIEWED, fields: { ...VIEWED.fields, note: "some-owner/repo" } }],
+    ["an unknown field beside them", { ...VIEWED, note: "some-owner/repo" }],
+    ["a text as a number", { ...VIEWED, fields: { appCount: "2", renderMs: 1 } }],
+    ["a number over the limit", { ...VIEWED, fields: { appCount: 2, renderMs: 600_001 } }],
+    ["an app ID that is a text", inboxItem("some-owner/repo", "issue")],
+    ["a kind that is no code", inboxItem("0b6f0f0e-6c8b-4a53-9d0b-0c6f6f3f2a11", "repo")],
+  ])("%s gets 422 and stores nothing", async (_case, body) => {
+    await expectAnswer(await send(body), 422);
+    expect(await stored()).toEqual([]);
+  });
+
+  test("an event of a deleted app gets 204 and is not stored", async () => {
+    await expectAnswer(await send(inboxItem("0b6f0f0e-6c8b-4a53-9d0b-0c6f6f3f2a11", "issue")), 204);
+    expect(await stored()).toEqual([]);
+  });
+
+  test("the other answers of the contract", async () => {
+    await expectAnswer(await send("{"), 400);
+    await expectAnswer(await send(VIEWED, { "Sec-Fetch-Site": "cross-site" }), 403);
+    await expectAnswer(await send(`"${"a".repeat(70_000)}"`), 413);
+    await expectAnswer(await send(VIEWED, { ...ORIGIN, "Content-Type": "text/plain" }), 415);
+    cookie = "";
+    await expectAnswer(await send(VIEWED), 401);
+    expect(await stored()).toEqual([]);
+  });
+
+  test("the 61st request of a minute gets 429", async () => {
+    const headers = { ...ORIGIN, ...newClient() };
+    for (let sent = 0; sent < 60; sent += 1) await send("{", headers);
+
+    await expectAnswer(await send(VIEWED, headers), 429);
+    expect(await stored()).toEqual([]);
+  });
+
+  test("a failure of the database gets 500, because nothing was stored", async () => {
+    await database.owner.execute(sql`alter table usage_events rename to elsewhere`);
+
+    await expectAnswer(await send(VIEWED), 500);
+  });
+
+  test("one that waits for a deletion is discarded", async () => {
+    const { writer, tablesWithRows } = await deletionFirst(database, () => send(VIEWED));
+
+    if (writer.status === "rejected") throw writer.reason;
+    await expectAnswer(writer.value, 204);
+    expect(tablesWithRows).toEqual([]);
+  });
+});
+
+function inboxItem(appId: string, kind: string) {
+  return { event: "inbox_item_opened", fields: { appId, kind } };
+}

@@ -1,13 +1,49 @@
 import js from "@eslint/js";
 import nextConfig from "eslint-config-next";
 import prettier from "eslint-config-prettier";
+import boundaries from "eslint-plugin-boundaries";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
+import { boundaryRules, boundarySettings } from "./tools/eslint-rules/boundaries.mjs";
+import { devboard } from "./tools/eslint-rules/index.mjs";
+import {
+  DEVELOPMENT_PACKAGES,
+  DOMAIN_PACKAGES,
+  RUNTIME_PACKAGES,
+  TYPE_PACKAGES,
+} from "./tools/eslint-rules/packages.mjs";
+
 /** Limits of standards/coding-standards.md §2. Functions of about 50 lines are left to review. */
 const MAX_FILE_LINES = 800;
 const MAX_NESTING = 4;
+
+const CODE = "**/*.{ts,tsx,mjs}";
+const TESTS = ["tests/**", "**/*.test.{ts,tsx}"];
+/** Configuration files of tools. next.config.ts is not one of them: `web` loads it at start. */
+const TOOL_CONFIGS = ["{eslint,postcss}.config.mjs", "{drizzle,playwright,vitest}.config.ts"];
+/** Tools that never run in an installation. The commands of tools/github-app/ do. */
+const DEVELOPMENT_TOOLS = ["tools/!(github-app)/**"];
+const DEVELOPMENT = [...TESTS, ...TOOL_CONFIGS, ...DEVELOPMENT_TOOLS];
+
+/** Files that make the interface. */
+const INTERFACE = "{app,components,features,hooks,lib}/**/*.{ts,tsx}";
+/** Hairlines (design-system.md §4). Every other size has a token. */
+const ALLOWED_LENGTHS = ["1px"];
+
+/** ADR-0004: only `defineJob()` registers and ends jobs. */
+const JOB_CALL = {
+  selector:
+    "CallExpression[callee.object.name=/boss$/i][callee.property.name=/^(work|fail|complete)$/]",
+  message: "Register jobs with defineJob() of platform/jobs (ADR-0004).",
+};
+/** Architecture §8: the theme script is the only inline script. */
+const HTML_OUTSIDE_SCRIPT = {
+  selector:
+    "JSXOpeningElement[name.name!='script'] > JSXAttribute[name.name='dangerouslySetInnerHTML']",
+  message: "Only components/devboard/prose.tsx inserts stored HTML (ADR-0006).",
+};
 
 export default defineConfig(
   globalIgnores([
@@ -54,6 +90,83 @@ export default defineConfig(
       "max-depth": ["error", MAX_NESTING],
       "no-console": "error",
       eqeqeq: "error",
+    },
+  },
+  {
+    files: [CODE],
+    plugins: { boundaries, devboard },
+    settings: boundarySettings,
+    rules: {
+      "react/no-danger": "error",
+      "no-restricted-syntax": ["error", JOB_CALL],
+      "devboard/no-raw-sql": "error",
+      "devboard/no-process-env": "error",
+      "devboard/no-direct-fetch": "error",
+      "devboard/allowed-packages": ["error", { packages: [...RUNTIME_PACKAGES, ...TYPE_PACKAGES] }],
+    },
+  },
+  {
+    files: [CODE],
+    ignores: [...TESTS, "*.config.{ts,mjs}"],
+    rules: boundaryRules,
+  },
+  {
+    files: [INTERFACE],
+    ignores: TESTS,
+    rules: {
+      "devboard/no-raw-visual-values": ["error", { allowedLengths: ALLOWED_LENGTHS }],
+      "devboard/no-literal-text": "error",
+    },
+  },
+  {
+    files: ["features/*/domain/**"],
+    rules: {
+      "devboard/allowed-packages": ["error", { packages: [...DOMAIN_PACKAGES, ...TYPE_PACKAGES] }],
+    },
+  },
+  {
+    files: ["app/layout.tsx"],
+    rules: {
+      "react/no-danger": "off",
+      "no-restricted-syntax": ["error", JOB_CALL, HTML_OUTSIDE_SCRIPT],
+    },
+  },
+  {
+    files: ["components/devboard/prose.tsx", "components/ui/chart.tsx"],
+    rules: { "react/no-danger": "off" },
+  },
+  {
+    files: ["instrumentation.ts"],
+    // Next.js replaces this variable at build time.
+    rules: { "devboard/no-process-env": ["error", { allow: ["NEXT_RUNTIME"] }] },
+  },
+  {
+    files: ["platform/config/**"],
+    rules: { "devboard/no-process-env": "off" },
+  },
+  {
+    files: ["platform/http/**", "platform/github/**"],
+    rules: { "devboard/no-direct-fetch": "off" },
+  },
+  {
+    // The migration runner executes the SQL files of db/migrations/ as they are.
+    files: ["db/migrate.ts"],
+    rules: { "devboard/no-raw-sql": "off" },
+  },
+  {
+    files: ["platform/jobs/**", ...TESTS],
+    rules: { "no-restricted-syntax": "off" },
+  },
+  {
+    files: DEVELOPMENT,
+    rules: {
+      "devboard/no-raw-sql": "off",
+      "devboard/no-process-env": "off",
+      "devboard/no-direct-fetch": "off",
+      "devboard/allowed-packages": [
+        "error",
+        { packages: [...RUNTIME_PACKAGES, ...TYPE_PACKAGES, ...DEVELOPMENT_PACKAGES] },
+      ],
     },
   },
   prettier,

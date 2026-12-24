@@ -1,0 +1,18 @@
+import { allowedPackages } from "./allowed-packages.mjs";
+import { noDirectFetch } from "./no-direct-fetch.mjs";
+import { noLiteralText } from "./no-literal-text.mjs";
+import { noProcessEnv } from "./no-process-env.mjs";
+import { noRawSql } from "./no-raw-sql.mjs";
+import { noRawVisualValues } from "./no-raw-visual-values.mjs";
+
+/** Rules of this project. `eslint.config.mjs` says where each one applies. */
+export const devboard = {
+  rules: {
+    "allowed-packages": allowedPackages,
+    "no-direct-fetch": noDirectFetch,
+    "no-literal-text": noLiteralText,
+    "no-process-env": noProcessEnv,
+    "no-raw-sql": noRawSql,
+    "no-raw-visual-values": noRawVisualValues,
+  },
+};

@@ -87,9 +87,13 @@ export async function createSession(
   return token;
 }
 
-/** Ends one session. One that has already ended is no error. */
-export async function endSession(db: Pick<Database, "delete">, token: string): Promise<void> {
-  await db.delete(sessions).where(isSessionOf(token));
+/** Ends one session. False if it had already ended, so that of several calls only one is true. */
+export async function endSession(db: Pick<Database, "delete">, token: string): Promise<boolean> {
+  const ended = await db
+    .delete(sessions)
+    .where(isSessionOf(token))
+    .returning({ createdAt: sessions.createdAt });
+  return ended.length > 0;
 }
 
 /** Ends every session, also the one in use. Its lock waits for every sign-in that has begun (R-046). */

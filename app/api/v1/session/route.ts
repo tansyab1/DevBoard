@@ -20,13 +20,15 @@ export const DELETE = defineRoute({
     if (token === undefined) throw new ProblemError("unauthenticated");
 
     const event = { action: "sign_out", scope: "current", requestId } as const;
+    let hasEnded: boolean;
     try {
-      await endSession(getWebDatabase(), token);
+      hasEnded = await endSession(getWebDatabase(), token);
     } catch (error) {
       recordSecurityEvent({ ...event, result: "failed" });
       throw error;
     }
-    recordSecurityEvent({ ...event, result: "success" });
+    // Of two requests at the same moment only one ends the session, which is one sign-out (NR-023).
+    if (hasEnded) recordSecurityEvent({ ...event, result: "success" });
     return noContent({
       "Set-Cookie": endedSessionCookie(appUrl),
       // Only the cache: cookies and storage hold choices that stay, such as the theme (ASVS V14.3.1).

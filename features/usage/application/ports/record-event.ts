@@ -1,28 +1,38 @@
 import "server-only";
+import type { Database } from "@/platform/db";
+import { logger } from "@/platform/logging";
+import { parseUsageEvent, usageEventNameOf, type UsageEvent } from "../../domain/events";
+import { storeUsageEvent } from "../../infrastructure/events";
 
-/** The nine events of R-042. */
-type UsageEventName =
-  | "session_started"
-  | "github_connected"
-  | "import_completed"
-  | "overview_viewed"
-  | "sync_completed"
-  | "sync_failed"
-  | "inbox_item_opened"
-  | "rate_limit_sampled"
-  | "rate_limit_hit";
+export type { UsageEvent };
 
-/** The task that replaces this file gives each event its own strict fields. */
-export interface UsageEvent {
-  readonly name: UsageEventName;
-  readonly fields: Readonly<Record<string, string | number>>;
+interface RecordedEvent {
+  /** `dataGeneration` of the state that the work started with (`platform/db/instance-lock.ts`). */
+  readonly generation: number;
+  readonly event: UsageEvent;
 }
 
 /**
- * Stores one event in its own transaction, after the action. Never throws, so a refused event does
- * not break the action. `true` only if the event was stored.
+ * Stores one event in a transaction of its own (plan.md §4.2). Never throws, so neither a refused event
+ * nor a failure of the database breaks the action. `true` only if the event was stored; `false` also if
+ * all data or the app was deleted meanwhile.
+ *
+ * Call it after the transaction of the action has ended, never inside: it takes a second connection, and
+ * an event of an action that is undone would stay.
  */
-type RecordUsageEvent = (event: UsageEvent) => Promise<boolean>;
-
-/** @stub T-113 stores nothing and says so. */
-export const recordUsageEvent: RecordUsageEvent = () => Promise.resolve(false);
+export async function recordUsageEvent(
+  db: Database,
+  { generation, event }: RecordedEvent,
+): Promise<boolean> {
+  const row = parseUsageEvent(event);
+  if (!row) {
+    logger.warn("A usage event was refused.", { event: usageEventNameOf(event) });
+    return false;
+  }
+  try {
+    return await storeUsageEvent(db, { generation, row });
+  } catch (error) {
+    logger.warn("A usage event was not stored.", { event: row.event }, error);
+    return false;
+  }
+}

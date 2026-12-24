@@ -73,16 +73,18 @@ export async function finishSignIn(
   }
 
   const previousToken = readSessionToken(cookieHeader, appUrl);
-  const session = await signInWithLock(db, async (tx, { status }) => {
+  const { generation, ...session } = await signInWithLock(db, async (tx, state) => {
     // First, because its row makes two sign-ins wait for each other before one of them holds the state.
     const token = await createSession(tx, owner, previousToken);
     await tx
       .update(instanceState)
       .set({ status: "onboarding" })
       .where(eq(instanceState.status, "unconfigured"));
-    return { token, isImported: status === "active" };
+    return { token, isImported: state.status === "active", generation: state.dataGeneration };
   });
   recordSecurityEvent({ action: "sign_in_success", requestId });
-  await recordUsageEvent({ name: "session_started", fields: {} });
+  // With the generation of the sign-in, so that a deletion in between drops the event. The answer does not
+  // depend on it.
+  await recordUsageEvent(db, { generation, event: { name: "session_started", fields: {} } });
   return { outcome: "signed_in", ...session };
 }

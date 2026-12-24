@@ -5,23 +5,33 @@ import { GET as startRoute } from "@/app/auth/github/start/route";
 import { readRefusedAccount } from "@/features/auth/domain/attempt";
 import { hashSessionToken, type OwnerAccount } from "@/features/auth/domain/session";
 import type { createSession } from "@/features/auth/infrastructure/sessions";
+import { recordUsageEvent } from "@/features/usage/application/ports/record-event";
 import type * as ConfigModule from "@/platform/config";
 import type * as DatabaseModule from "@/platform/db";
 import { openDatabase, type Database } from "@/platform/db";
-import { instanceState, ownerProfile, sessions } from "@/platform/db/schema";
+import { deleteWithLock, signInWithLock } from "@/platform/db/instance-lock";
+import { instanceState, ownerProfile, sessions, usageEvents } from "@/platform/db/schema";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import { OWNER, VISITOR } from "@/tools/fake-github/app";
 import { TOKEN_MARKER } from "@/tools/fake-github/auth";
 import { startFakeGithub, type FakeGithub } from "@/tools/fake-github/server";
-import { deletionFirst, track, writerFirst } from "../support/deletion-race";
+import { deleteEverything, deletionFirst, writerFirst } from "../support/deletion-race";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
-import { ATTEMPT, Browser, CALLBACK, context, locationOf, START } from "./support/sign-in";
+import {
+  ATTEMPT,
+  Browser,
+  CALLBACK,
+  context,
+  finishDuringHang,
+  locationOf,
+  readEveryTable,
+  START,
+} from "./support/sign-in";
 import { APP_URL, captureLog, newClient, stubWebSettings } from "./support/web";
 
-const { getWebDatabase, recordSecurityEvent, recordUsageEvent } = vi.hoisted(() => ({
+const { getWebDatabase, recordSecurityEvent } = vi.hoisted(() => ({
   getWebDatabase: vi.fn<() => Database>(),
   recordSecurityEvent: vi.fn(),
-  recordUsageEvent: vi.fn(),
 }));
 vi.mock("@/platform/db", async (importOriginal) => ({
   ...(await importOriginal<typeof DatabaseModule>()),
@@ -34,10 +44,11 @@ vi.mock("@/platform/config", async (importOriginal) => {
   return { ...original, getConfig };
 });
 vi.mock("@/platform/logging/security-events", () => ({ recordSecurityEvent }));
-vi.mock("@/features/usage/application/ports/record-event", () => ({ recordUsageEvent }));
+// The real ones, watched.
+vi.mock("@/platform/db/instance-lock", { spy: true });
+vi.mock("@/features/usage/application/ports/record-event", { spy: true });
 
 const FAILED = "/sign-in?error=sign_in_failed";
-const GITHUB_LIMIT_MS = 15_000;
 
 const postgres = setupPostgres();
 let database: TestDatabase;
@@ -60,7 +71,7 @@ beforeEach(async () => {
   vi.stubEnv("GITHUB_CLIENT_SECRET", fake.credentials.clientSecret);
   lines = captureLog();
   recordSecurityEvent.mockReset();
-  recordUsageEvent.mockReset().mockResolvedValue(true);
+  vi.mocked(recordUsageEvent).mockReset();
   database = await postgres.createDatabase();
   db = database.app;
   getWebDatabase.mockReturnValue(db);
@@ -156,10 +167,7 @@ describe("the owner", () => {
 
     await expectContractResponse(answer, { method: "GET", path: CALLBACK, status: 303 });
     expect(locationOf(answer)).toBe("/onboarding");
-    expect(answer.headers.getSetCookie()).toEqual([
-      `${ATTEMPT}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure`,
-      `__Host-devboard_session=${browser.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000; Secure`,
-    ]);
+    expect(answer.headers.getSetCookie()).toEqual(browser.cookiesOfSuccess);
     expect(answer.headers.get("cache-control")).toBe("private, no-store");
     expect(await browser.status()).toBe(204);
     expect(await db.select().from(ownerProfile)).toEqual([
@@ -225,28 +233,26 @@ describe("the owner", () => {
     expect(await statusOfInstance()).toBe("onboarding");
   });
 
-  // T-113 replaces the port, which stores nothing until then.
-  test.todo("a sign-in stores one session_started without fields");
-
-  test("a sign-in asks once to store session_started, after its own transaction", async () => {
-    recordUsageEvent.mockImplementation(async () => {
-      // After the action: the session is already there for every other connection.
-      expect(await db.$count(sessions)).toBe(1);
-      return true;
-    });
-
+  test("a sign-in stores one session_started without fields", async () => {
     await new Browser().signIn();
 
-    expect(recordUsageEvent.mock.calls).toEqual([[{ name: "session_started", fields: {} }]]);
+    expect(await db.select().from(usageEvents)).toMatchObject([
+      { event: "session_started", appId: null, fields: {} },
+    ]);
+    expect(recordUsageEvent).toHaveBeenCalledOnce();
   });
 
-  test("an event that is not stored does not stop the sign-in", async () => {
-    recordUsageEvent.mockResolvedValue(false);
+  test("an event that fails changes neither the answer nor its cookies", async () => {
+    await database.owner.execute(sql`alter table usage_events add constraint stop check (false)`);
     const browser = new Browser();
 
-    await browser.signIn();
+    const answer = await browser.signIn();
 
+    expect([answer.status, locationOf(answer)]).toEqual([303, "/onboarding"]);
+    expect(answer.headers.getSetCookie()).toEqual(browser.cookiesOfSuccess);
     expect(await browser.status()).toBe(204);
+    expect(await db.$count(usageEvents)).toBe(0);
+    await expect(vi.mocked(recordUsageEvent).mock.results[0]?.value).resolves.toBe(false);
   });
 
   test("each sign-in gives a new token and ends the previous session of this browser only", async () => {
@@ -448,7 +454,7 @@ describe("a broken callback", () => {
     const attempt = browser.cookies.get(ATTEMPT) ?? "";
     await browser.finish(address);
     recordSecurityEvent.mockClear();
-    recordUsageEvent.mockClear();
+    vi.mocked(recordUsageEvent).mockClear();
 
     await expectFailed(await browser.finish(address), browser, "missing_verifier");
     // Also when the browser has kept the cookie, because GitHub takes a code once.
@@ -581,30 +587,10 @@ describe("a broken answer of GitHub", () => {
     expect([requestsTo("user"), revocations()]).toEqual([1, [204]]);
   });
 
-  /** Lets the time limit pass as soon as the fake has this request, without waiting for it. */
-  async function finishWithout(kind: string, browser: Browser): Promise<Response> {
-    fake.control.addFault({ match: { kind }, effect: { type: "hang" } });
-    const address = await browser.begin();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const answer = track(browser.finish(address));
-      while (requestsTo(kind) === 0 && !answer.hasEnded()) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      vi.advanceTimersByTime(GITHUB_LIMIT_MS);
-      vi.useRealTimers();
-      const end = await answer.settled;
-      if (end.status === "rejected") throw end.reason;
-      return end.value;
-    } finally {
-      vi.useRealTimers();
-    }
-  }
-
   test("the exchange takes too long", async () => {
     const browser = new Browser();
 
-    const answer = await finishWithout("token_exchange", browser);
+    const answer = await finishDuringHang(fake, "token_exchange", browser);
 
     await expectFailed(answer, browser, "github_timeout");
     await expectNothingStored();
@@ -613,7 +599,7 @@ describe("a broken answer of GitHub", () => {
   test("the account takes too long: refused, and the token is revoked", async () => {
     const browser = new Browser();
 
-    const answer = await finishWithout("user", browser);
+    const answer = await finishDuringHang(fake, "user", browser);
 
     await expectFailed(answer, browser, "github_timeout");
     expect(revocations()).toEqual([204]);
@@ -622,7 +608,7 @@ describe("a broken answer of GitHub", () => {
   test("the revocation takes too long: logged, and the sign-in succeeds", async () => {
     const browser = new Browser();
 
-    const answer = await finishWithout("user_token_revocation", browser);
+    const answer = await finishDuringHang(fake, "user_token_revocation", browser);
 
     expect(locationOf(answer)).toBe("/onboarding");
     expect(lines).toContainEqual(expect.objectContaining({ level: "warn", code: "timeout" }));
@@ -646,20 +632,12 @@ describe("the user token", () => {
 
   /** Searches every table, every log line and every event, and what else is given. */
   async function expectSecretsNowhere(further: readonly unknown[], ...secrets: string[]) {
-    const { rows: tables } = await database.owner.execute<{ name: string }>(sql`
-      select format('%I.%I', schemaname, tablename) as name from pg_tables
-      where schemaname in ('public', 'pgboss')`);
-    expect(tables.length).toBeGreaterThan(10);
-    const contents: unknown[] = [];
-    for (const { name } of tables) {
-      const { rows } = await database.owner.execute(sql`select t::text from ${sql.raw(name)} t`);
-      contents.push(rows);
-    }
+    const contents = await readEveryTable(database.owner);
     const text = JSON.stringify([
       contents,
       lines,
       recordSecurityEvent.mock.calls,
-      recordUsageEvent.mock.calls,
+      vi.mocked(recordUsageEvent).mock.calls.map(([, recorded]) => recorded),
       further,
     ]);
     // The search works: it finds what must be there.
@@ -772,12 +750,33 @@ describe("at the same time as the deletion of all data", () => {
 
     if (writer.status === "rejected") throw writer.reason;
     expect(locationOf(writer.value)).toBe("/onboarding");
-    expect(tablesWithRows).toEqual(["owner_profile", "sessions"]);
+    expect(tablesWithRows).toEqual(["owner_profile", "sessions", "usage_events"]);
     expect(await db.select().from(instanceState)).toMatchObject([
       { status: "onboarding", dataGeneration: 1, includeForks: false },
     ]);
     expect(await db.$count(sessions)).toBe(1);
     expect(await browser.status()).toBe(204);
+  });
+
+  test("a deletion between the sign-in and its event drops the event, also after a new sign-in", async () => {
+    const later = new Browser();
+    vi.mocked(signInWithLock).mockImplementationOnce(async (...work) => {
+      const result = await signInWithLock(...work); // The real one, because this one counts once.
+      await deleteWithLock(db, deleteEverything);
+      // The state is `onboarding` again, so only the generation tells the two apart.
+      await later.signIn();
+      return result;
+    });
+    const browser = new Browser();
+
+    expect((await browser.signIn()).status).toBe(303);
+
+    const stored = vi
+      .mocked(recordUsageEvent)
+      .mock.settledResults.map(({ value }) => value as unknown);
+    expect(stored).toEqual([true, false]);
+    expect(await db.$count(usageEvents)).toBe(1);
+    expect([await browser.status(), await later.status()]).toEqual([401, 204]);
   });
 
   test("two first sign-ins and a deletion end without a deadlock", async () => {

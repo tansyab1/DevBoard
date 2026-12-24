@@ -47,6 +47,16 @@ const HTML_OUTSIDE_SCRIPT = {
     "JSXOpeningElement[name.name!='script'] > JSXAttribute[name.name='dangerouslySetInnerHTML']",
   message: "Only components/devboard/prose.tsx inserts stored HTML (ADR-0006).",
 };
+/** ADR-0006: only sanitised HTML gets the type that `Prose` accepts. */
+const FORGED_HTML = {
+  selector: [
+    ":matches(TSAsExpression, TSTypeAssertion, TSTypePredicate) TSTypeReference[typeName.name='SanitisedHtml']",
+    "ImportSpecifier[imported.name='SanitisedHtml'][local.name!='SanitisedHtml']",
+  ].join(", "),
+  message: "Only the Markdown pipeline and the reader of its stored result mark HTML as sanitised.",
+};
+/** The pipeline (T-050) and the reader of its stored result (T-051). */
+const HTML_SOURCES = ["platform/markdown/**", "features/repo-content/infrastructure/documents.ts"];
 
 export default defineConfig(
   globalIgnores([
@@ -101,7 +111,7 @@ export default defineConfig(
     settings: boundarySettings,
     rules: {
       "react/no-danger": "error",
-      "no-restricted-syntax": ["error", JOB_CALL],
+      "no-restricted-syntax": ["error", JOB_CALL, FORGED_HTML],
       "devboard/no-raw-sql": "error",
       "devboard/no-process-env": "error",
       "devboard/no-direct-fetch": "error",
@@ -138,7 +148,7 @@ export default defineConfig(
     files: ["app/layout.tsx"],
     rules: {
       "react/no-danger": "off",
-      "no-restricted-syntax": ["error", JOB_CALL, HTML_OUTSIDE_SCRIPT],
+      "no-restricted-syntax": ["error", JOB_CALL, FORGED_HTML, HTML_OUTSIDE_SCRIPT],
     },
   },
   {
@@ -184,7 +194,15 @@ export default defineConfig(
     rules: { "devboard/no-raw-sql": "off" },
   },
   {
-    files: ["platform/jobs/**", ...TESTS],
+    files: ["platform/jobs/**"],
+    rules: { "no-restricted-syntax": ["error", FORGED_HTML] },
+  },
+  {
+    files: HTML_SOURCES,
+    rules: { "no-restricted-syntax": ["error", JOB_CALL] },
+  },
+  {
+    files: TESTS,
     rules: { "no-restricted-syntax": "off" },
   },
   {

@@ -198,5 +198,30 @@
     "path": "app/api/webhooks/github/",
     "task": "T-102",
     "reason": "Webhook signatures"
+  },
+  {
+    "path": "worker/lock.ts",
+    "task": "T-038",
+    "reason": "Only one worker works at a time"
+  },
+  {
+    "path": "worker/run.ts",
+    "task": "T-038",
+    "reason": "Order of start and stop around the lock of the worker"
+  },
+  {
+    "path": "worker/main.ts",
+    "task": "T-038",
+    "reason": "Configuration and App key of the worker"
+  },
+  {
+    "path": "worker/health.ts",
+    "task": "T-038",
+    "reason": "Open port of the worker"
+  },
+  {
+    "path": "worker/heartbeat.ts",
+    "task": "T-158",
+    "reason": "Writes nothing after a deletion, and ends the pauses of a killed worker"
   }
 ]

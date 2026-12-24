@@ -73,6 +73,33 @@ test("worker works at its first start, and says so only inside its container", a
   expect(Object.values(JSON.parse(ports) as Record<string, unknown>).filter(Boolean)).toEqual([]);
 });
 
+/** What Docker says after its own checks. `null` without a health check. */
+const healthOf = async (container: string) => {
+  const health = await docker("inspect", "--format", "{{json .State.Health}}", container);
+  return JSON.parse(health) as { Status: string } | null;
+};
+
+test("worker becomes healthy, and so does a standby", async () => {
+  await vi.waitFor(async () => {
+    expect((await healthOf(await idOf("worker")))?.Status).toBe("healthy");
+  }, WAIT);
+
+  // A second container of the same service. The lock is taken, so it can only stand by.
+  const run = ["run", "--rm", "--detach", "--no-deps", "worker"];
+  const standby = (await stack.compose(run)).trim();
+  try {
+    await vi.waitFor(async () => {
+      expect((await healthOf(standby))?.Status).toBe("healthy");
+    }, WAIT);
+    const ask = `fetch("http://127.0.0.1:9464/healthz")
+      .then(async (answer) => console.log(answer.status, await answer.text()))`;
+    const answer = await docker("exec", standby, "node", "-e", ask);
+    expect(answer.trim()).toBe('200 {"status":"standby"}');
+  } finally {
+    await docker("rm", "--force", standby);
+  }
+});
+
 const idOf = async (service: Service) =>
   (await stack.compose(["ps", "--all", "--quiet", service])).trim();
 

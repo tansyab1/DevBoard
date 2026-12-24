@@ -153,14 +153,16 @@ jobs:
       - name: Visual regression
         if: ${{ !cancelled() }}
         run: pnpm test:visual
-      # Only the reports: error texts and pictures of invented data. No session is in them. The folder
-      # beside each report can hold a trace, which has cookies.
+      # Only the reports: error texts and pictures of invented data. No session is in them. A trace has
+      # cookies. In CI no test makes one, and if one did, its zip file would stay out.
       - name: Keep the reports of failed tests
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-reports
-          path: test-results/*/report/
+          path: |
+            test-results/*/report/
+            !test-results/*/report/**/*.zip
           if-no-files-found: ignore
           retention-days: 3
 

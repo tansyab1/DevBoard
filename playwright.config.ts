@@ -3,7 +3,8 @@ import { runFolder } from "./tests/e2e/support/runs";
 import type { HarnessOptions } from "./tests/e2e/support/test";
 
 const SECOND = 1_000;
-const isCi = Boolean(process.env.CI);
+/** GitHub sets the second one itself, and no workflow can change it. */
+const isCi = Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
 /** `DEVBOARD_TEST_BROWSERS=container` runs every project in the pinned container, which has all three engines. */
 const browsersFrom = process.env.DEVBOARD_TEST_BROWSERS === "container" ? "container" : "host";
 

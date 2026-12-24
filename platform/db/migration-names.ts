@@ -1,0 +1,7 @@
+import "server-only";
+
+/**
+ * Every migration in `db/migrations`, in order. A new migration adds its name here, and a test compares
+ * the list with the folder. `web` and `worker` know from it what must have run, without reading files.
+ */
+export const MIGRATION_NAMES: readonly string[] = ["0001_roles"];

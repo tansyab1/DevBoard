@@ -201,6 +201,8 @@ beforeAll(async () => {
     ...Object.fromEntries(FORMS.map(([, path, code]) => [path, code])),
     "messages/en.json": "{}\n",
     "i18n/messages.ts": `export const load = () => import("../messages/en.json");\n`,
+    "app/x.tsx": `import messages from "@/messages/en.json";\n\nexport const used = messages;\n`,
+    "app/y.tsx": importing("i18n/request"),
     "features/inbox/domain/catalogue.ts": `export const load = () => import("@/messages/en.json");\n`,
     "services/mail.ts": "export const value = 1;\n",
   });
@@ -219,8 +221,10 @@ describe("module boundaries of architecture §5", () => {
     expect(findings.get(path)).toEqual([BOUNDARY]);
   });
 
-  test("only i18n/ and app/ read the message catalogue", () => {
+  test("only i18n/ reads the message catalogue, and app/ gets it from there", () => {
     expect(findings.get("i18n/messages.ts")).toEqual([]);
+    expect(findings.get("app/y.tsx")).toEqual([]);
+    expect(findings.get("app/x.tsx")).toEqual([BOUNDARY]);
     expect(findings.get("features/inbox/domain/catalogue.ts")).toEqual([BOUNDARY]);
   });
 

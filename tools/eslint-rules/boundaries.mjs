@@ -54,7 +54,7 @@ const POLICIES = [
   from(
     "app",
     any("app", "primitive", "composition", "feature-ui", ...FEATURE_SERVER, ...PLATFORM),
-    any("lib", "hooks", "i18n", "messages"),
+    any("lib", "hooks", "i18n"),
   ),
   from("worker", any("worker", "lib", ...FEATURE_SERVER, ...PLATFORM)),
   from("root-entry", any("lib", "i18n", ...PLATFORM)),

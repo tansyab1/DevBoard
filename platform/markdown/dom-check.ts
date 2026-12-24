@@ -5,7 +5,7 @@ const ATTRIBUTES: Record<string, readonly string[]> = {
   a: ["href", "target", "rel", "id", "aria-label"],
   li: ["id"],
   ol: ["start"],
-  span: ["class", "aria-hidden"],
+  span: ["class", "aria-hidden", "dir"],
 };
 const ELEMENTS = [
   ...["a", "blockquote", "br", "code", "del", "em", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p"],
@@ -41,6 +41,10 @@ function isSafeValue(key: string, value: string): boolean {
       return value.startsWith("user-content-");
     case "class":
       return value === "sr-only";
+    case "aria-hidden":
+      return value === "true";
+    case "dir":
+      return value === "ltr";
     case "target":
       return value === "_blank";
     case "rel":

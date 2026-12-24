@@ -1,6 +1,7 @@
 import type { Element, ElementContent, Root, RootContent } from "hast";
 import { visit } from "unist-util-visit";
-import { linkResolver, type RepositoryFile } from "./links";
+import { isVisible, unnamedHost } from "./link-text";
+import { GITHUB_HOST, linkResolver, type RepositoryFile } from "./links";
 
 /** The page has `h1` and `h2` (ux-spec S3). */
 const FIRST_LEVEL = 3;
@@ -38,8 +39,7 @@ export function rewrite(file: RepositoryFile): (tree: Root) => Root {
 
 function rewriteAll<T extends RootContent>(nodes: T[], context: Context): (T | ElementContent)[] {
   return nodes.flatMap((node): (T | ElementContent)[] => {
-    // HTML turns a carriage return into a line break, so the browser would read another tree.
-    if (node.type === "text") return [{ ...node, value: node.value.replace(/\r\n?/g, "\n") }];
+    if (node.type === "text") return [text(node.value)];
     if (node.type !== "element") return [node];
     const special = REWRITES[node.tagName];
     if (special) return special(node, context);
@@ -78,7 +78,10 @@ function rewriteLink(element: Element, context: Context): ElementContent[] {
   const address = context.resolve(String(href));
   if (address === undefined) return inside(element, context);
   const children = inside(element, { ...context, isInLink: true });
-  return [link(address, [...children, ...destination(address)])];
+  const shown = textOf(children);
+  // Nobody would see it, but a keyboard would stop at it.
+  if (!isVisible(shown)) return children;
+  return [link(address, [...children, ...realHost(shown, address), ...destination(address)])];
 }
 
 /** Images are never loaded (A-UX8). */
@@ -86,7 +89,7 @@ function rewriteImage({ properties }: Element, context: Context): ElementContent
   const name = properties.alt ? `Image: ${String(properties.alt)}` : "Image";
   const address = context.isInLink ? undefined : context.resolve(String(properties.src));
   if (address === undefined) return [text(name)];
-  return [link(address, [text(`${name} ${OPENS_SITE}`)])];
+  return [link(address, [text(name), ...realHost(name, address), text(` ${OPENS_SITE}`)])];
 }
 
 /** The box of a task list. A form field of someone else has no place here, and it would need a name. */
@@ -106,14 +109,30 @@ function link(href: string, children: ElementContent[]): Element {
 function destination(address: string): ElementContent[] {
   const { protocol, host } = new URL(address);
   if (protocol === "mailto:") return [];
-  const words = host === "github.com" ? OPENS_GITHUB : OPENS_SITE;
+  const words = host === GITHUB_HOST ? OPENS_GITHUB : OPENS_SITE;
   return [span({ className: ["sr-only"] }, ` ${words}`)];
+}
+
+/** Text that names another host than the link has is followed by the real one: " (evil.example)". */
+function realHost(shown: string, address: string): ElementContent[] {
+  const host = unnamedHost(shown, new URL(address));
+  // With a direction of its own, as marks of direction in the text could turn it around.
+  return host === undefined ? [] : [text(" "), span({ dir: "ltr" }, `(${host})`)];
+}
+
+function textOf(children: ElementContent[]): string {
+  const parts: string[] = [];
+  visit({ type: "root", children }, "text", ({ value }) => {
+    parts.push(value);
+  });
+  return parts.join("");
 }
 
 function span(properties: Element["properties"], value: string): Element {
   return { type: "element", tagName: "span", properties, children: [text(value)] };
 }
 
+/** HTML turns a carriage return into a line break, so the browser would read another tree. */
 function text(value: string): ElementContent {
-  return { type: "text", value };
+  return { type: "text", value: value.replace(/\r\n?/g, "\n") };
 }

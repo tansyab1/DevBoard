@@ -14,7 +14,7 @@ export const MAX_SOURCE_BYTES = MB;
  * Stored beside the HTML as `renderer_version`. Raise it with every change of the output, also one
  * that comes from a new version of a library: stored sources are then rendered again.
  */
-export const RENDERER_VERSION = 1;
+export const RENDERER_VERSION = 2;
 
 /** The parse that ends last. It never rejects, so no failure can stop the documents behind it. */
 let last: Promise<unknown> = Promise.resolve();

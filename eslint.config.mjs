@@ -152,7 +152,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["components/devboard/prose.tsx", "components/ui/chart.tsx"],
+    files: ["components/devboard/prose.tsx"],
     rules: { "react/no-danger": "off" },
   },
   {

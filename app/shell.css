@@ -1,0 +1,47 @@
+/* The bars of the app shell, and the room that the page leaves for them (accessibility.md §2). The layout
+   of the owner loads it. */
+@reference "./globals.css";
+
+:root {
+  /* The parts of a phone screen that its shape or its controls cover. */
+  --safe-right: env(safe-area-inset-right);
+  --safe-bottom: env(safe-area-inset-bottom);
+  --safe-left: env(safe-area-inset-left);
+
+  /* What lies over the page now. `sonner.tsx` sets `--toast-inset`. */
+  --top-bar: var(--space-0);
+  --sticky-extra: var(--space-0);
+  --bottom-bar: var(--space-0);
+  --toast-inset: var(--space-0);
+}
+
+/* S0, S0b and S1 have no bars. A page with another sticky bar gets a rule here that sets
+   `--sticky-extra` to the token of its height. */
+:root:has([data-slot="app-shell"]) {
+  scroll-padding-top: calc(var(--top-bar) + var(--sticky-extra) + var(--space-2));
+  scroll-padding-bottom: calc(var(--bottom-bar) + var(--toast-inset) + var(--space-2));
+
+  --top-bar: var(--shell-top-bar-height);
+
+  @variant max-md {
+    --bottom-bar: calc(var(--shell-tab-bar-height) + var(--safe-bottom));
+  }
+}
+
+/* 400 px or less: at 400% zoom or on a phone on its side, bars would cover most of the page. */
+@media (max-height: --spacing(100)) {
+  :root {
+    --top-bar: var(--space-0) !important;
+    --sticky-extra: var(--space-0) !important;
+    --bottom-bar: var(--space-0) !important;
+  }
+
+  /* A bar can hold elements that are placed inside it, so `static` would be wrong. */
+  [data-slot="top-bar"],
+  [data-slot="bottom-tab-bar"],
+  [data-slot="table-header"].sticky,
+  [data-slot="tabs-list"].sticky {
+    position: relative !important;
+    inset: auto !important;
+  }
+}

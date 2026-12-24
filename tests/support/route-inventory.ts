@@ -61,8 +61,6 @@ const PUBLIC_SHELLS: ReadonlyMap<string, readonly string[]> = new Map([
 const PUBLIC_METADATA: readonly string[] = [];
 /** Files of `public/`. Next.js serves them to everybody, so each one is listed here. */
 const PUBLIC_FILES: readonly string[] = [];
-/** Pages that get their check later. Until then they may use nothing, so there is nothing to protect. */
-const WAITING_FOR_CHECK: ReadonlyMap<string, string> = new Map([["app/(owner)/page.tsx", "T-034"]]);
 
 const KIT = "@/app/api/_route/define-route";
 const PAGE_GUARD = "@/features/auth/infrastructure/owner-page";
@@ -316,7 +314,6 @@ function pageProblems(file: SourceFile, kind: string, url: string): string[] {
   const shellImports = PUBLIC_SHELLS.get(file.path);
   if (shellImports) return viewProblems(file, shellImports);
   const tree = parse(file);
-  if (WAITING_FOR_CHECK.has(file.path) && usesNothing(tree)) return [];
 
   const guard = localNameOf(tree, PAGE_GUARD, PAGE_GUARD_NAME);
   const problems: string[] = [];
@@ -425,19 +422,6 @@ function some(node: ts.Node, test: (node: ts.Node) => boolean): boolean {
 const isDynamicImport = (node: ts.Node): boolean =>
   ts.isCallExpression(node) &&
   (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText() === "require");
-
-/** No import, call, property or await: such a page can only show what stands in its file. */
-const usesNothing = (tree: ts.SourceFile): boolean =>
-  !some(
-    tree,
-    (node) =>
-      ts.isImportDeclaration(node) ||
-      ts.isExportDeclaration(node) ||
-      ts.isCallExpression(node) ||
-      ts.isPropertyAccessExpression(node) ||
-      ts.isElementAccessExpression(node) ||
-      ts.isAwaitExpression(node),
-  );
 
 /** A view that everybody can get: it may show what is the same for all, and reach no data. */
 function viewProblems(file: SourceFile, furtherImports: readonly string[] = []): string[] {

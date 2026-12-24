@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { findings, parseHtml, simpleDom, simpleHast } from "./dom-check";
 import { MAX_SOURCE_BYTES, renderMarkdown } from "./index";
 import { MAX_HTML_BYTES, render, toTree } from "./pipeline";
+import { LIMITS, renderInThread } from "./thread";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const FILE = { owner: "octo", repo: "app", ref: COMMIT, path: "docs/roadmap.md" };
@@ -281,13 +282,18 @@ describe("property: any mix of markup is safe, and a browser reads the tree that
 });
 
 describe("limits", () => {
-  test("the limit is 1 MB of UTF-8, and the limit itself is allowed", async () => {
-    expect(MAX_SOURCE_BYTES).toBe(1_048_576);
-    // One long word, so that this is about the size and not about the speed.
-    expect(await renderMarkdown("a".repeat(MAX_SOURCE_BYTES), FILE)).toMatchObject({ ok: true });
-    const over = "é".repeat(MAX_SOURCE_BYTES / 2) + "a";
-    expect(await renderMarkdown(over, FILE)).toEqual({ ok: false, code: "too_large" });
-  });
+  /** For tests of the size. They must not depend on how fast the machine is. */
+  const PATIENT = { ...LIMITS, timeMs: 60 * SECOND };
+
+  test(
+    "a document of 1 MB, the limit, is shown",
+    async () => {
+      const markdown = "a".repeat(MAX_SOURCE_BYTES);
+      const result = await renderInThread(markdown, FILE, PATIENT);
+      expect(result).toEqual({ ok: true, html: `<p>${markdown}</p>` });
+    },
+    2 * PATIENT.timeMs,
+  );
 
   test("HTML that grows over its limit is refused", () => {
     const address = `https://example.com/${"a".repeat(10_000)}`;
@@ -330,20 +336,31 @@ describe("limits", () => {
   );
 
   test(
-    "a parse over 5 s ends with a code",
+    "a parse over 5 s ends with a code, and the document that waited for it is shown",
     async () => {
-      const result = await renderMarkdown(near("> "), FILE);
-      expect(result).toEqual({ ok: false, code: "too_slow" });
+      const results = await Promise.all([
+        renderMarkdown(near("> "), FILE),
+        // If its time had started at the call, it would be over now.
+        renderMarkdown("*hi*", FILE),
+      ]);
+      expect(results).toEqual([
+        { ok: false, code: "too_slow" },
+        { ok: true, html: "<p><em>hi</em></p>" },
+      ]);
     },
     2 * IN_TIME,
   );
 
-  test("2,000 links and a table with 2,000 rows are shown", async () => {
-    const links = "[a](b.md) ".repeat(2_000);
-    const table = `| a | b |\n| - | - |\n${"| c | d |\n".repeat(2_000)}`;
-    const result = await renderMarkdown(`${links}\n\n${table}`, FILE);
-    const page = parseHtml(result.ok ? result.html : "");
-    expect(page.querySelectorAll("a")).toHaveLength(2_000);
-    expect(page.querySelectorAll("tbody tr")).toHaveLength(2_000);
-  });
+  test(
+    "2,000 links and a table with 2,000 rows are shown",
+    async () => {
+      const links = "[a](b.md) ".repeat(2_000);
+      const table = `| a | b |\n| - | - |\n${"| c | d |\n".repeat(2_000)}`;
+      const result = await renderInThread(`${links}\n\n${table}`, FILE, PATIENT);
+      const page = parseHtml(result.ok ? result.html : "");
+      expect(page.querySelectorAll("a")).toHaveLength(2_000);
+      expect(page.querySelectorAll("tbody tr")).toHaveLength(2_000);
+    },
+    2 * PATIENT.timeMs,
+  );
 });

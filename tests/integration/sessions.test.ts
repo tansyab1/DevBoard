@@ -23,7 +23,7 @@ import {
 } from "@/platform/db/instance-lock";
 import { ownerProfile, sessions } from "@/platform/db/schema";
 import { noContent } from "@/platform/http/respond";
-import { logger } from "@/platform/logging";
+import { logger, type LogFields } from "@/platform/logging";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import {
   backendOf,
@@ -161,6 +161,28 @@ describe("7 days idle and 30 days absolute", () => {
     expect(await isActive(token)).toBe(true);
 
     expect(await end()).toEqual(before);
+  });
+});
+
+describe("the exact limits", () => {
+  // In one transaction the clock of the database stands still.
+  test.each([
+    ["used exactly 7 days ago", sessions.lastSeenAt, "168 hours", false],
+    ["used a microsecond less ago", sessions.lastSeenAt, "167:59:59.999999", true],
+    ["at its absolute end", sessions.absoluteExpiresAt, "0", false],
+    ["a microsecond before its absolute end", sessions.absoluteExpiresAt, "-00:00:00.000001", true],
+  ])("a session %s", async (_case, column, ago, isStillActive) => {
+    const result = await signInWithLock(db, async (tx) => {
+      const token = await createSession(tx, OWNER);
+      const at = sql`now() - ${ago}::interval`;
+      await tx
+        .update(sessions)
+        .set(column === sessions.lastSeenAt ? { lastSeenAt: at } : { absoluteExpiresAt: at })
+        .where(eq(sessions.tokenHash, hashSessionToken(token)));
+      return isSessionActive(tx as unknown as Database, token, OWNER_ID);
+    });
+
+    expect(result).toBe(isStillActive);
   });
 });
 
@@ -333,6 +355,29 @@ describe("the database does not answer", () => {
     expect(lines[0]).toMatchObject({ level: "error", status: 500 });
     expect(JSON.stringify(lines)).not.toContain(token);
     expect(JSON.stringify(lines)).not.toContain(hashSessionToken(token));
+  });
+
+  test("no way into the log prints the hash that the error of a failed query holds", async () => {
+    const token = await signIn();
+    const hash = hashSessionToken(token);
+    getWebDatabase.mockReturnValue(db);
+    await database.owner.execute(sql`alter table sessions rename to sessions_gone`);
+    const error: unknown = await isActive(token).catch((thrown: unknown) => thrown);
+    // Drizzle puts the parameters into its message, so an error must never be printed as it is.
+    expect(String(error)).toContain(hash);
+
+    expect(await statusOf(token)).toBe(500);
+    logger.child({ requestId: "a" }).error("as an argument", {}, error);
+    logger.child({ requestId: "a" }).error("as a field", { error } as unknown as LogFields);
+    printAsNextDoes(error);
+
+    expect(lines).toHaveLength(5);
+    for (const line of lines) {
+      expect(line).toMatchObject({ level: "error" });
+      expect(JSON.stringify(line)).toContain('"sqlState":"42P01"');
+    }
+    expect(JSON.stringify(lines)).not.toContain(hash);
+    expect(JSON.stringify(lines)).not.toContain(token);
   });
 
   test("a failed write of the last use lets nobody in", async () => {
@@ -604,6 +649,16 @@ describe("at the same time", () => {
     await isActive(token);
 
     expect(await db.$count(sessions)).toBe(0);
+    expect(await statusOf(token)).toBe(401);
+  });
+
+  test("a session that expires between the check and the write is not extended", async () => {
+    const token = await signIn();
+    await age(token, { seen: "2 hours" });
+    beforeLastUse(() => age(token, { seen: "8 days" }));
+
+    await isActive(token);
+
     expect(await statusOf(token)).toBe(401);
   });
 

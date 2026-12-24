@@ -397,7 +397,7 @@ describe("the page on this computer", () => {
 
   test("another website cannot open it", () =>
     whileWaiting(async (address) => {
-      for (const site of ["cross-site"]) {
+      for (const site of ["cross-site", "same-site"]) {
         const answer = await visit(address, { headers: { "sec-fetch-site": site } });
         expect(answer.status, site).toBe(403);
         expect(answer.headers["set-cookie"], site).toBeUndefined();
@@ -427,6 +427,13 @@ describe("the page on this computer", () => {
       expect(door.headers["cache-control"]).toBe("no-store");
       const key = String(new URL(address).searchParams.get("key"));
       expect(JSON.stringify([door, page])).not.toContain(key);
+    }));
+
+  test("no other address of this computer answers", () =>
+    whileWaiting(async (address) => {
+      // Linux answers at all of 127.0.0.0/8, so this finds a server that listens everywhere.
+      const everywhere = address.replace("127.0.0.1", "127.0.0.2");
+      await expect(visit(everywhere)).rejects.toThrow(/ECONNREFUSED|EADDRNOTAVAIL|ETIMEDOUT/);
     }));
 
   test("other methods and paths get nothing", () =>
@@ -643,6 +650,7 @@ describe("ends without an App", () => {
     ["a login with a second line", withLogin("evil\nOwner: demo-owner")],
     ["a login of other letters", withLogin("demo-\u043ewner")],
     ["no login", { ...ANSWER, owner: { id: OWNER.id } }],
+    ["a client ID with a second line", { ...ANSWER, client_id: "Iv1.x\nOWNER_GITHUB_ID=1002" }],
   ])("when the answer has %s", async (_name, body) => {
     answerWith(body);
     expect(await fail()).toContain("not the answer");

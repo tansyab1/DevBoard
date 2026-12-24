@@ -23,6 +23,7 @@ import {
 } from "@/platform/db/instance-lock";
 import { ownerProfile, sessions } from "@/platform/db/schema";
 import { noContent } from "@/platform/http/respond";
+import { logger } from "@/platform/logging";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import {
   backendOf,
@@ -33,7 +34,15 @@ import {
   writerFirst,
 } from "../support/deletion-race";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
-import { APP_URL, captureLog, newClient, OWNER, OWNER_ID, stubWebSettings } from "./support/web";
+import {
+  APP_URL,
+  captureLog,
+  newClient,
+  OWNER,
+  OWNER_ID,
+  printAsNextDoes,
+  stubWebSettings,
+} from "./support/web";
 
 const { getWebDatabase, pageHeaders } = vi.hoisted(() => ({
   getWebDatabase: vi.fn<() => Database>(),
@@ -571,21 +580,26 @@ describe("at the same time", () => {
     expect(await statusOf(token)).toBe(401);
   });
 
-  test("a session that ends between the check and the write of the last use stays ended", async () => {
-    const token = await signIn();
-    await age(token, { seen: "2 hours" });
+  /** Runs `change` between the check of a session and the write of its last use. */
+  function beforeLastUse(change: () => Promise<void>): void {
     const update = db.update.bind(db);
     vi.spyOn(db, "update").mockImplementationOnce((() => {
       const statement = update(sessions);
       return {
         set: (values: Parameters<typeof statement.set>[0]) => ({
           where: async (condition: Parameters<ReturnType<typeof statement.set>["where"]>[0]) => {
-            await endSession(db, token);
+            await change();
             await statement.set(values).where(condition);
           },
         }),
       };
     }) as unknown as typeof db.update);
+  }
+
+  test("a session that ends between the check and the write of the last use stays ended", async () => {
+    const token = await signIn();
+    await age(token, { seen: "2 hours" });
+    beforeLastUse(() => endSession(db, token));
 
     await isActive(token);
 
@@ -636,8 +650,10 @@ describe("at the same time", () => {
 });
 
 describe("the guard of pages", () => {
-  const open = (cookie?: string) => {
-    pageHeaders.mockResolvedValue(new Headers(cookie === undefined ? {} : { cookie }));
+  const open = (cookie?: string, sent: Record<string, string> = newClient()) => {
+    pageHeaders.mockResolvedValue(
+      new Headers({ ...sent, ...(cookie !== undefined && { cookie }) }),
+    );
     return requireOwnerPage();
   };
 
@@ -661,5 +677,68 @@ describe("the guard of pages", () => {
     });
 
     await expect(open(cookie)).rejects.toThrow("the database is down");
+  });
+
+  /** Opens 300 pages, each with another unknown session. That is all a client may read in a minute. */
+  const useUpLimit = async (sent: Record<string, string>) => {
+    for (let count = 0; count < 300; count += 1) {
+      await expect(open(cookieOf(createSessionToken()), sent)).rejects.toMatchObject({
+        digest: "NEXT_REDIRECT;replace;/sign-in;307;",
+      });
+    }
+  };
+
+  test("a client at the limit of 300 pages a minute costs no query, and sees the error page", async () => {
+    const audit = vi.spyOn(logger, "audit").mockImplementation(() => {});
+    const flood = newClient();
+    await useUpLimit(flood);
+    expect(audit).not.toHaveBeenCalled();
+    getWebDatabase.mockClear();
+
+    await expect(open(cookieOf(await signIn()), flood)).rejects.toMatchObject({
+      code: "rate_limited",
+      digest: "RATE_LIMITED",
+    });
+
+    expect(getWebDatabase).not.toHaveBeenCalled();
+    expect(audit).toHaveBeenCalledExactlyOnceWith(
+      "security event",
+      expect.objectContaining({ action: "rate_limit_hit", group: "reads" }),
+    );
+  });
+
+  test("a layout, a page and its metadata check one request once, also when it is refused", async () => {
+    const select = vi.spyOn(db, "select");
+    for (const cookie of [cookieOf(await signIn()), cookieOf(createSessionToken())]) {
+      select.mockClear();
+      pageHeaders.mockResolvedValue(new Headers({ ...newClient(), cookie }));
+
+      const [first, ...others] = await Promise.allSettled([requireOwnerPage(), requireOwnerPage()]);
+
+      expect(others).toEqual([first]);
+      expect(select).toHaveBeenCalledOnce();
+    }
+  });
+
+  test("a flood without a session does not lock the owner out, also with a forged address", async () => {
+    const owner = "203.0.113.77";
+    await useUpLimit({ "X-Forwarded-For": `${owner}, 203.0.113.66` });
+
+    await expect(
+      open(cookieOf(await signIn()), { "X-Forwarded-For": owner }),
+    ).resolves.toBeUndefined();
+  });
+
+  test("pages and routes count apart, so that neither uses up the other", async () => {
+    const client = newClient();
+    await useUpLimit(client);
+    const cookie = cookieOf(await signIn());
+
+    const answer = await route(
+      new Request(new URL(PATH, APP_URL), { headers: { ...client, cookie } }),
+      context,
+    );
+
+    expect(answer.status).toBe(204);
   });
 });

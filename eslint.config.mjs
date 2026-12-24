@@ -174,7 +174,8 @@ export default defineConfig(
     rules: { "devboard/no-foreign-config": "off" },
   },
   {
-    files: ["platform/http/**", "platform/github/**"],
+    // The wrapper with the allow-list, the gateway that uses it, and the client of our own API.
+    files: ["platform/http/{outbound,client}.ts", "platform/github/**"],
     rules: { "devboard/no-direct-fetch": "off" },
   },
   {

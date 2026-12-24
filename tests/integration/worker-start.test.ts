@@ -146,6 +146,36 @@ describe("the stop", () => {
     await expect(worker.askHealth()).rejects.toThrow();
   });
 
+  test("the lock is free only after the last write has ended", async () => {
+    const { appUrl, owner } = await postgres.createDatabase();
+    const worker = await working({ databaseUrl: appUrl });
+    // The write waits for this client, so it is still open when everything else has stopped.
+    const holder = await owner.$client.connect();
+    cleanUps.push(() => holder.release(true));
+    await holder.query("CREATE TABLE public.late (id int); GRANT INSERT ON public.late TO PUBLIC");
+    await holder.query("BEGIN; LOCK TABLE public.late");
+    const write = worker.database.$client.query("INSERT INTO public.late VALUES (1)");
+    write.catch(() => {}); // Awaited below.
+    const waiting =
+      "SELECT 1 FROM pg_locks WHERE relation = 'public.late'::regclass AND NOT granted";
+    await vi.waitUntil(async () => (await holder.query(waiting)).rowCount === 1, {
+      timeout: 60_000,
+    });
+    worker.stop();
+    await vi.waitUntil(() => worker.database.$client.ending, { timeout: 60_000 });
+
+    const next = runInProcess({ databaseUrl: appUrl });
+    await Promise.race([next.said(STANDBY), next.said(LOCK_TAKEN)]);
+    expect(next.lines.map(({ msg }) => msg)).toContain(STANDBY);
+
+    await holder.query("COMMIT");
+    await write;
+    await worker.ended;
+    await next.reached(RETRY_MS);
+    next.advance(RETRY_MS);
+    await next.said(LOCK_TAKEN);
+  });
+
   test("a stop of a standby ends it at once", async () => {
     const databaseUrl = (await postgres.createDatabase()).appUrl;
     await working({ databaseUrl });

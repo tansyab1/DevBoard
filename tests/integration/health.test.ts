@@ -21,6 +21,18 @@ const CONNECT_LIMIT_MS = 5_000;
 
 type Path = "/healthz" | "/readyz";
 
+/** The rate limit is the real one, and it reads the configuration of `web`. */
+const SETTINGS = {
+  DEVBOARD_ENV: "test",
+  APP_URL: "http://localhost:3000",
+  DATABASE_URL: "postgres://user@db.test/devboard",
+  OWNER_GITHUB_ID: "1",
+  GITHUB_APP_ID: "1",
+  GITHUB_APP_SLUG: "devboard-test",
+  GITHUB_CLIENT_ID: "fake",
+  GITHUB_CLIENT_SECRET: "fake",
+};
+
 const postgres = setupPostgres();
 
 let lines: string[];
@@ -28,6 +40,7 @@ let get: (path: Path) => Promise<Response>;
 const cleanUps: (() => unknown)[] = [];
 
 beforeEach(async () => {
+  for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
   // Each test gets routes that remember no check of an earlier test.
   vi.resetModules();
   const { createLogger, logger } = await import("@/platform/logging");
@@ -248,6 +261,10 @@ test("answers hold no names", async () => {
   ]) {
     expect(output).not.toContain(name);
   }
-  // Two lines for a failed check, one for every other request: 4 + 1 + 2 + 2 + 2.
-  expect(lines).toHaveLength(11);
+  // The four good answers of /healthz and the one of /readyz are at level debug.
+  expect(lines.map((line) => JSON.parse(line) as unknown)).toMatchObject([
+    { level: "error", route: "/readyz", err: { class: "MigrationsMissingError" } },
+    { level: "error", route: "/readyz", err: { sqlState: "3D000" } },
+    { level: "error", route: "/readyz", err: { code: "ECONNREFUSED" } },
+  ]);
 });

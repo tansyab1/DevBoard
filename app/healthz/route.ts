@@ -4,5 +4,6 @@ import { defineRoute } from "@/app/api/_route/define-route";
 export const GET = defineRoute({
   route: "/healthz",
   access: "public",
+  successLogLevel: "debug",
   handler: () => Response.json({ status: "ok" }),
 });

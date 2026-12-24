@@ -9,6 +9,10 @@ class TimeoutError extends Error {
   override readonly name = "TimeoutError";
 }
 
+class MigrationsMissingError extends Error {
+  override readonly name = "MigrationsMissingError";
+}
+
 /**
  * Readiness: the database answers and every migration has run. GitHub and `worker` do not count, because
  * cached pages work without them (NR-015). The answer says only yes or no; the reason is in the log.
@@ -16,14 +20,11 @@ class TimeoutError extends Error {
 export const GET = defineRoute({
   route: "/readyz",
   access: "public",
-  handler: async ({ log }) => {
-    try {
-      if (await withTimeout(sharedCheck())) return Response.json({ status: "ok" });
-      log.warn("migrations are missing");
-    } catch (error) {
-      log.warn("readiness check failed", {}, error);
-    }
-    return Response.json({ status: "unavailable" }, { status: 503 });
+  successLogLevel: "debug",
+  failureResponse: () => Response.json({ status: "unavailable" }, { status: 503 }),
+  handler: async () => {
+    if (!(await withTimeout(sharedCheck()))) throw new MigrationsMissingError();
+    return Response.json({ status: "ok" });
   },
 });
 

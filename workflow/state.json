@@ -1,7 +1,7 @@
 {
   "workflow": "master-ai-app-workflow",
   "version": "2.1",
-  "current_stage": "specification",
+  "current_stage": "implementation",
   "status": "not_started",
   "cycle": 1,
   "stages": {
@@ -84,18 +84,28 @@
       ]
     },
     "specification": {
-      "status": "in_progress",
-      "approved": false,
-      "approved_by": null,
-      "approved_at": null,
-      "approval_type": null,
-      "gate_report": null,
-      "attempts": 0,
-      "artifacts": [],
-      "evidence": []
+      "status": "completed",
+      "approved": true,
+      "approved_by": "auto:gate-reviewer",
+      "approved_at": "2026-12-24T10:00:24+00:00",
+      "approval_type": "auto",
+      "gate_report": "docs/reports/gates/specification.md",
+      "attempts": 1,
+      "artifacts": [
+        "specs/constitution.md",
+        "specs/requirements.md",
+        "specs/plan.md",
+        "specs/tasks.md"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-24T10:00:24+00:00",
+          "text": "check specification 4/4 ok; validate OK; independent gate review and delta review PASS (0 major, 1 minor: T-139 port list omits trends/queue-backfill); reviewer script: 158 tasks, no cycles, 365 scenarios assigned, 14 tasks blocked on undecided RF-1 to RF-4; docs/reports/gates/specification.md"
+        }
+      ]
     },
     "implementation": {
-      "status": "pending",
+      "status": "in_progress",
       "approved": false,
       "approved_by": null,
       "approved_at": null,
@@ -230,6 +240,56 @@
       "event": "completed",
       "stage": "architecture",
       "evidence": "check product 2/2, design 4/4, architecture 3/3 ok; gate-reviewer PASS on attempt 3 final artifacts (0 major, 5 minor); reviewer reran on PostgreSQL 18: full-size delete-all 4.7-8.6 s, two-worker takeover without overlap; reviewer reran selected sync simulations: over 15 min net in 194 of 13,920 runs with 2-5 apps in outages, and in a 30-min partial outage (18.88 min), carried to specification with 3 other minors; live GitHub calls not run; PRD wording, clarifications D-F, G3 meaning, RR-1 to RR-7 unconfirmed by user; docs/reports/gates/architecture.md"
+    },
+    {
+      "time": "2026-12-23T22:49:08+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate FAIL attempt 1: usage events have no workable owner/order/test (FR-30); [P] marks and several task dependencies not real; RF-1 overrides approved ADR-0005 without a change proposal; TLS in transit (NFR-8) has no requirement; +6 minor",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-23T23:15:32+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate FAIL attempt 2: tasks.md does not mark RF-1..RF-4 tasks as awaiting decision; RF-1 rules/evidence incomplete (already-broken repos + outage 15.97-23.64 min); recovery of many repos up to 30.99 min breaks FR-23; gateway/worker/security-event wiring has no owning task; +4 minor",
+      "attempts": 2
+    },
+    {
+      "time": "2026-12-24T07:58:38+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate FAIL attempt 3: RF-1 test-app choice lets healthy apps reach 17.11 min when the same 10% of apps fails twice; no defined storage/owner for an app's last attempt and failed-sync result (T-025, T-047, T-053); T-055 has a criterion that cannot be met at the 5-minute interval; +5 minor",
+      "attempts": 3
+    },
+    {
+      "time": "2026-12-24T08:06:29+00:00",
+      "event": "unblocked",
+      "stage": "specification",
+      "by": "<name>",
+      "note": "Fix the attempt 3 findings"
+    },
+    {
+      "time": "2026-12-24T09:20:32+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate review FAIL (1 major, 5 minor): no task makes sign-in and usage-event inserts take the instance_state lock (T-029, T-113, T-155, T-031) that sign out everywhere and delete all data rely on; minor: RF-3 rejection drops outage-row repair, 3 s answer limit wrong during outages, 30% 502 case missing from summary, task/contract slips, PRD section 6 states unconfirmed reading as fact",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-24T10:00:24+00:00",
+      "event": "approved",
+      "stage": "specification",
+      "by": "auto:gate-reviewer",
+      "kind": "auto",
+      "report": "docs/reports/gates/specification.md",
+      "note": ""
+    },
+    {
+      "time": "2026-12-24T10:00:24+00:00",
+      "event": "completed",
+      "stage": "specification",
+      "evidence": "check specification 4/4 ok; validate OK; independent gate review and delta review PASS (0 major, 1 minor: T-139 port list omits trends/queue-backfill); reviewer script: 158 tasks, no cycles, 365 scenarios assigned, 14 tasks blocked on undecided RF-1 to RF-4; docs/reports/gates/specification.md"
     }
   ]
 }

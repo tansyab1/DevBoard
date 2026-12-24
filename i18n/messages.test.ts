@@ -12,6 +12,11 @@ import { ClientMessages } from "./client-messages";
 import { FORMATS, LOCALE } from "./config";
 import { NOT_INTERFACE_TEXT, requirementTexts, SHOWN_AS_PART } from "./requirement-texts.fixture";
 
+vi.mock("next/headers", () => ({
+  cookies: () => Promise.resolve(new Map()),
+  headers: () => Promise.resolve(new Headers()),
+}));
+
 interface Tree {
   readonly [key: string]: string | Tree;
 }
@@ -246,24 +251,22 @@ describe("message catalogue", () => {
 describe("messages on a page", () => {
   const SignInPanel = () => createElement("h1", null, useTranslations("signIn")("heading"));
   const Shell = () => createElement("h1", null, useTranslations("shell")("overview"));
-  const page = (content: () => ReturnType<typeof SignInPanel>) =>
+  const page = async (content: () => ReturnType<typeof SignInPanel>) =>
     renderToStaticMarkup(
-      createElement(
-        RootLayout,
-        null,
-        createElement(ClientMessages, { namespaces: ["signIn"] }, createElement(content)),
-      ),
+      await RootLayout({
+        children: createElement(ClientMessages, { namespaces: ["signIn"] }, createElement(content)),
+      }),
     );
 
-  it("a rendered page shows a text of the catalogue", () => {
-    expect(page(SignInPanel)).toContain("<h1>Your whole portfolio, synced from git.</h1>");
+  it("a rendered page shows a text of the catalogue", async () => {
+    expect(await page(SignInPanel)).toContain("<h1>Your whole portfolio, synced from git.</h1>");
     expect(metadata.title).toEqual({ default: "DevBoard", template: "%s · DevBoard" });
   });
 
-  it("a page gives the browser only the namespaces that it names", () => {
+  it("a page gives the browser only the namespaces that it names", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    expect(page(Shell)).toContain("<h1>shell.overview</h1>");
+    expect(await page(Shell)).toContain("<h1>shell.overview</h1>");
     expect(String(log.mock.calls[0]?.[0])).toContain("MISSING_MESSAGE");
   });
 });

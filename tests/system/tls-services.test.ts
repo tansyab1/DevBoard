@@ -1,36 +1,15 @@
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { lookAtConnections, undecided, unexpected, type Connection } from "./support/connections";
 import { docker, Stack, STACK_HOOK_MS, type Service } from "./support/stack";
 
 /* `migrate`, the refusal of a client without TLS, and the certificates themselves are in tls.test.ts. */
 
 const WAIT = { timeout: 300_000, interval: 1_000 };
-const MODERN = ["TLSv1.2", "TLSv1.3"];
 const FOREIGN = "/tmp/foreign.crt";
 
 const stack = new Stack();
 beforeAll(() => stack.start(), STACK_HOOK_MS);
 afterAll(() => stack.remove(), STACK_HOOK_MS);
-
-interface Connection {
-  readonly address: string;
-  /** Whether it holds the lock of the one worker (ADR-0004). */
-  readonly isLock: boolean;
-  /** `none` without TLS. */
-  readonly version: string;
-}
-
-/** Every connection to `db` that comes from another container, seen by the superuser inside it. */
-async function connections(): Promise<Connection[]> {
-  const sql = `
-    SELECT json_agg(json_build_object(
-      'address', host(client_addr),
-      'isLock', EXISTS (
-        SELECT 1 FROM pg_locks WHERE pg_locks.pid = activity.pid AND locktype = 'advisory' AND granted),
-      'version', CASE WHEN ssl THEN version ELSE 'none' END))
-    FROM pg_stat_activity activity JOIN pg_stat_ssl USING (pid) WHERE client_addr IS NOT NULL`;
-  const command = ["psql", "--username=postgres", "--dbname=devboard", "-At", "-c", sql];
-  return JSON.parse((await stack.exec("db", command)).trim() || "[]") as Connection[];
-}
 
 /** The addresses of the running container. Both services use the same role, so only these tell them apart. */
 async function addressesOf(service: Service): Promise<string[]> {
@@ -47,7 +26,8 @@ test("each connection of web and worker, the lock connection included, is TLS 1.
   const seen: Connection[] = [];
   await vi.waitFor(async () => {
     expect((await stack.exec("web", ["node", "-e", readyz])).trim()).toBe("200");
-    seen.push(...(await connections()));
+    const looks = await lookAtConnections(stack);
+    seen.push(...looks.flat());
     const of = (addresses: readonly string[]) =>
       seen.filter(({ address }) => addresses.includes(address));
     expect(of(web), "web").not.toEqual([]);
@@ -59,12 +39,39 @@ test("each connection of web and worker, the lock connection included, is TLS 1.
       of(worker).filter(({ isLock }) => !isLock),
       "pool of worker",
     ).not.toEqual([]);
+    expect(undecided(looks.at(-1) ?? []), "still logging in").toEqual([]);
   }, WAIT);
 
-  expect(seen.filter(({ version }) => !MODERN.includes(version))).toEqual([]);
   // Nobody else is connected, so none was left out.
-  const known = [...web, ...worker];
-  expect(seen.filter(({ address }) => !known.includes(address))).toEqual([]);
+  expect(unexpected(seen, [...web, ...worker])).toEqual([]);
+});
+
+describe("what the test above accepts", () => {
+  const [web, health] = ["172.18.0.3", "127.0.0.1"];
+  const good = { id: "1", address: web, isLoggedIn: true, isLock: false, version: "TLSv1.3" };
+  const starting = { ...good, isLoggedIn: false, version: "none" };
+
+  test.each<[string, Connection[]]>([
+    ["a login with TLS", [good]],
+    ["a login with TLS that an earlier look saw half done", [starting, good]],
+    ["the health check inside db, which never logs in", [{ ...starting, address: health }]],
+  ])("%s", (_, seen) => {
+    expect(unexpected(seen, [web])).toEqual([]);
+  });
+
+  test.each<[string, Connection]>([
+    ["a login without TLS", { ...good, version: "none" }],
+    ["a login with TLS 1.1", { ...good, version: "TLSv1.1" }],
+    ["another container that never logged in", starting],
+    ["a login without TLS inside db", { ...good, address: health, version: "none" }],
+    ["a login with TLS inside db", { ...good, address: health }],
+    ["an unknown address with TLS", { ...good, address: "172.18.0.9" }],
+    ["an unknown address that never logged in", { ...starting, address: "172.18.0.9" }],
+    ["another loopback address that never logged in", { ...starting, address: "::1" }],
+  ])("not %s", (_, connection) => {
+    // One good connection does not hide it.
+    expect(unexpected([{ ...good, id: "2" }, connection], [web])).toEqual([connection]);
+  });
 });
 
 test("worker does not start when the certificate of db is from another authority", async () => {

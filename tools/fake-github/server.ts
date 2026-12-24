@@ -75,6 +75,7 @@ import {
   type FaultEffect,
   type Resource,
 } from "./limits";
+import { Manifests, manifestRoutes } from "./manifest";
 import { Packages, registryControl, registryRoutes } from "./registries";
 import { contentRoutes } from "./repos";
 import { scenarioControl } from "./scenarios";
@@ -107,7 +108,7 @@ export interface Call {
   readonly repository: Repository | undefined;
 }
 
-/** One endpoint. T-134 adds its own to `routesOf()`. */
+/** One endpoint. */
 export interface Route {
   readonly service: Service;
   readonly method: string;
@@ -171,6 +172,7 @@ class Instance {
   readonly stars = new Stars(this.now, this.world, this.contents);
   readonly packages = new Packages();
   readonly failures = new Failures(this.now);
+  readonly manifests = new Manifests(this.now);
   readonly auth: Auth;
   areTagsPerToken = false;
 
@@ -469,6 +471,7 @@ const routesOf = (instance: Instance): readonly Route[] => [
   ...starRoutes(instance.stars),
   graphqlRoute(instance),
   ...registryRoutes(instance.packages),
+  ...manifestRoutes(instance.manifests, instance.world),
 ];
 
 /** What the test asked for: first the faults that count requests, then the failures by a plan. */
@@ -508,7 +511,7 @@ async function answerGithub(
 ): Promise<Answer | null> {
   const { service, method, url } = exchange;
   const found = findRoute(routes, instance.world, service, method, url.pathname);
-  const { route, repository } = found;
+  const { route, repository, params } = found;
   const kind = route?.kind ?? null;
   const asked =
     kind === "graphql" ? describeQuery(parseBody(exchange.text), instance.world) : undefined;
@@ -517,6 +520,8 @@ async function answerGithub(
   const [only, ...others] = repositories;
   note({
     kind,
+    // The code of a new App is a secret in a path.
+    ...(route && params.code !== undefined && { path: route.path }),
     repository: only && others.length === 0 ? instance.world.fullName(only) : null,
     ...(operation !== undefined && { query: { operationName: operation } }),
   });

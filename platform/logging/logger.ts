@@ -1,6 +1,6 @@
 import pino from "pino";
 import { serialiseError } from "./serialiser";
-import { scrubFields, scrubText } from "./scrub";
+import { scrubFields, scrubMessage } from "./scrub";
 
 /** Internal IDs, counts, codes and route templates. No name, path, query or header value. */
 export type LogFields = Readonly<
@@ -50,9 +50,9 @@ const createOutput = (stream?: pino.DestinationStream): Output =>
 function loggerOn(output: Output, bound: LogFields): Logger {
   const method =
     (level: "debug" | "info" | "warn" | "error" | "fatal" | "audit"): LogMethod =>
-    (message, fields = {}, ...error) => {
+    (message, fields, ...error) => {
       const thrown = error.length > 0 ? { err: serialiseError(error[0]) } : {};
-      output[level]({ ...bound, ...scrubFields(fields), ...thrown }, scrubText(message));
+      output[level]({ ...bound, ...scrubFields(fields), ...thrown }, scrubMessage(message));
     };
   return {
     debug: method("debug"),

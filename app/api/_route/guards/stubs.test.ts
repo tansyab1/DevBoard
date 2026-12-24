@@ -4,6 +4,9 @@ import { noContent } from "@/platform/http/respond";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import { defineRoute } from "../define-route";
 
+// The guard for rate limits is real and reads the number of trusted proxies.
+vi.mock("@/platform/config", () => ({ getConfig: () => ({ trustedProxyHops: 0 }) }));
+
 /** What a route does while its guards are not finished. T-028 replaces the guards and this file. */
 
 const CONNECTION = "/api/v1/github-connection";

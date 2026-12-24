@@ -1,6 +1,7 @@
 import { allowedPackages } from "./allowed-packages.mjs";
 import { noDirectFetch } from "./no-direct-fetch.mjs";
 import { noLiteralText } from "./no-literal-text.mjs";
+import { noPackageCn } from "./no-package-cn.mjs";
 import { noProcessEnv } from "./no-process-env.mjs";
 import { noRawSql } from "./no-raw-sql.mjs";
 import { noRawVisualValues } from "./no-raw-visual-values.mjs";
@@ -11,6 +12,7 @@ export const devboard = {
     "allowed-packages": allowedPackages,
     "no-direct-fetch": noDirectFetch,
     "no-literal-text": noLiteralText,
+    "no-package-cn": noPackageCn,
     "no-process-env": noProcessEnv,
     "no-raw-sql": noRawSql,
     "no-raw-visual-values": noRawVisualValues,

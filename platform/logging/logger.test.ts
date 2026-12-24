@@ -86,17 +86,45 @@ describe("field names", () => {
     "x-hub-signature-256",
     "sessionId",
     "csrf",
+    "dsn",
+    "DB_PWD",
+    "dbPass",
+    "auth",
+    "basic-auth",
+    "passphrase",
   ])("redacts the value of %s", (name) => {
     expect(capture().entryOf({ [name]: MARKER })[name]).toBe("[redacted]");
     expect(capture().entryOf({ [name]: 12345 })[name]).toBe("[redacted]");
   });
 
-  test.each(["url", "path", "query", "Referer", "referrer", "headers", "body", "message"])(
-    "withholds %s, which may hold names and search text",
-    (name) => {
-      expect(capture().entryOf({ [name]: MARKER })[name]).toBe("[withheld]");
-    },
-  );
+  test.each([
+    ...["url", "path", "query", "Referer", "referrer", "headers", "body", "message"],
+    ...["requestUrl", "originalUrl", "searchQuery", "requestURL", "DATABASE_URL", "file_path"],
+    ...["request-path", "HTTPHeaders", "path-name"],
+  ])("withholds %s, which may hold names and search text", (name) => {
+    expect(capture().entryOf({ [name]: MARKER })[name]).toBe("[withheld]");
+  });
+
+  test("keeps the names that the code needs", () => {
+    const fields = {
+      method: "GET",
+      route: "/apps/[owner]/[repo]",
+      status: 200,
+      durationMs: 12,
+      requestId: "0198f2a4-7c1e-7d5a-9b3c-2f6e8a1d4c70",
+      jobId: 1,
+      appId: 2,
+      "x-github-request-id": "C0DE:1",
+      event: "sign_in_refused",
+      reason: "not_owner",
+      group: "write",
+      author: "internal",
+      passed: 3,
+      queryCount: 4,
+      _: 5,
+    };
+    expect(capture().entryOf(fields)).toMatchObject(fields);
+  });
 
   test("cannot replace level, time or message, or carry text", () => {
     const { lines, entryOf } = capture();
@@ -119,6 +147,16 @@ describe("field values", () => {
     ["a -----BEGIN RSA PRIVATE KEY-----\nf4ke", "a [redacted]"],
     ["to postgres://u:f4ke@db:5432/x now", "to [address withheld] now"],
     ["https://github.com/f4ke/f4ke?code=f4ke", "[address withheld]"],
+    ["postgres://devboard_app:f4 ke@db:5432/devboard now", "[address withheld] now"],
+    ["a://b postgres://u:f4 k@e@db/x", "[address withheld]"],
+    ["for client_secret=f4ke&code=f4ke", "for client_[redacted]"],
+    ["Cookie: name=f4ke; other=f4ke", "[redacted]"],
+    ["Authorization: token f4ke", "[redacted]"],
+    ['{"accessToken": "f4ke"}', '{"access[redacted]'],
+    ["host=db password=f4 ke dbname=x", "host=db [redacted]"],
+    ["DB_PWD = f4ke", "DB_[redacted]"],
+    ["api_key:f4ke", "api_[redacted]"],
+    ["author: x, passed: 3, the token is missing", "author: x, passed: 3, the token is missing"],
   ])("cleans %j", (value, expected) => {
     expect(capture().entryOf({ detail: value }).detail).toBe(expected);
   });
@@ -136,14 +174,14 @@ describe("field values", () => {
     expect(capture().entryOf({ detail: value }).detail).toBe("[long text withheld]");
   });
 
-  test.each(["a-", "a.", "eyJ.", "ghs_", "://", "bearer ", "-----BEGIN"])(
-    "handles many repetitions of %j quickly",
-    (part) => {
-      const start = performance.now();
-      capture().entryOf({ detail: part.repeat(4_000 / part.length) });
-      expect(performance.now() - start).toBeLessThan(500);
-    },
-  );
+  test.each([
+    ...["a-", "a.", "eyJ.", "ghs_", "://", "bearer ", "-----BEGIN"],
+    ...["token", "token ", "a://b ", "a://@ ", "pass_", "key-"],
+  ])("handles many repetitions of %j quickly", (part) => {
+    const start = performance.now();
+    capture().entryOf({ detail: part.repeat(4_000 / part.length) });
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 
   test("keeps numbers, booleans and null, prints bigint, and leaves undefined out", () => {
     const entry = capture().entryOf({ a: 1, b: true, c: null, d: 5n, e: undefined });
@@ -188,6 +226,29 @@ describe("field values", () => {
     const entry = capture().entryOf(new TypeError(MARKER) as unknown as LogFields);
     expect(entry.err).toMatchObject({ class: "TypeError" });
   });
+
+  test.each([MARKER, 1, true, null, [MARKER], () => MARKER, Symbol(MARKER)])(
+    "withholds fields that are no object, and never throws: %s",
+    (fields) => {
+      const { logger, lines, entries } = capture();
+      logger.info("test entry", fields as unknown as LogFields);
+      logger.child(fields as unknown as LogFields).info("test entry");
+      expect(entries()).toHaveLength(2);
+      for (const entry of entries()) expect(entry).toMatchObject({ msg: "test entry" });
+      for (const entry of entries()) expect(entry).not.toHaveProperty("0");
+      expect(lines.join("")).not.toContain(MARKER);
+    },
+  );
+
+  test.each([[{ login: MARKER }], [undefined], [new Error(MARKER)], [Symbol(MARKER)]])(
+    "withholds a message that is no text, and never throws",
+    (message) => {
+      const { logger, lines, entries } = capture();
+      logger.info(message as unknown as "constant");
+      expect(entries()[0]).toMatchObject({ level: "info", msg: "[withheld]" });
+      expect(lines[0]).not.toContain(MARKER);
+    },
+  );
 
   test("getters and proxies that throw lose their field only", () => {
     const trap = () => {

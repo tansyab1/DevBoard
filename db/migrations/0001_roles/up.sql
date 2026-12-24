@@ -1,8 +1,10 @@
 -- The runtime role of `web` and `worker`. It reads and writes rows and cannot change the schema (NR-024).
 -- The owner role is the one that runs this file, from DATABASE_MIGRATION_URL.
 --
--- The role gets no password here, because this file is public. The operator sets it once:
---   ALTER ROLE devboard_app LOGIN PASSWORD '…';
+-- The role gets no password here, because this file is public. The operator sets it once, in psql:
+--   ALTER ROLE devboard_app LOGIN;
+--   \password devboard_app
+-- `\password` sends only a hash, so the password cannot get into the log of the server.
 
 DO $$
 BEGIN
@@ -38,6 +40,17 @@ BEGIN
 END
 $$;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+
+-- An owner keeps CREATE whatever is revoked, and a REVOKE leaves what another role has granted.
+DO $$
+BEGIN
+  IF has_database_privilege('devboard_app', current_database(), 'CREATE')
+    OR has_schema_privilege('devboard_app', 'public', 'CREATE')
+  THEN
+    RAISE insufficient_privilege USING MESSAGE = 'devboard_app may create objects';
+  END IF;
+END
+$$;
 
 -- Every table and sequence that the owner creates in this schema later.
 GRANT USAGE ON SCHEMA public TO devboard_app;

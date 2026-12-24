@@ -1,5 +1,7 @@
 import { isBuiltin } from "node:module";
 
+import { moduleSources } from "./ast.mjs";
+
 const OWN_FILE = /^(\.|\/|@\/)/;
 
 /** `@scope/name/path` and `name/path` without the path. */
@@ -34,29 +36,14 @@ export const allowedPackages = {
   create(context) {
     const packages = new Set(context.options[0].packages);
 
-    const check = (source) => {
-      if (typeof source?.value !== "string") return;
-      const { value } = source;
-      if (OWN_FILE.test(value) || isBuiltin(value)) return;
-      const name = packageName(value);
-      if (value === "next/font" || value.startsWith("next/font/")) {
-        context.report({ node: source, messageId: "font" });
+    return moduleSources((node, source) => {
+      if (OWN_FILE.test(source) || isBuiltin(source)) return;
+      const name = packageName(source);
+      if (source === "next/font" || source.startsWith("next/font/")) {
+        context.report({ node, messageId: "font" });
       } else if (!packages.has(name)) {
-        context.report({ node: source, messageId: "package", data: { name } });
+        context.report({ node, messageId: "package", data: { name } });
       }
-    };
-    const checkSource = (node) => check(node.source);
-
-    return {
-      ImportDeclaration: checkSource,
-      ImportExpression: checkSource,
-      ExportAllDeclaration: checkSource,
-      ExportNamedDeclaration: checkSource,
-      CallExpression(node) {
-        if (node.callee.type === "Identifier" && node.callee.name === "require") {
-          check(node.arguments[0]);
-        }
-      },
-    };
+    });
   },
 };

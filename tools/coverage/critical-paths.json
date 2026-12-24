@@ -35,6 +35,16 @@
     "reason": "Trusted client address for the rate limits"
   },
   {
+    "path": "app/api/_route/define-route.ts",
+    "task": "T-014",
+    "reason": "Decides which guards run, and checks signatures"
+  },
+  {
+    "path": "platform/http/body.ts",
+    "task": "T-014",
+    "reason": "Body limits, also before any sign-in"
+  },
+  {
     "path": "app/api/_route/guards/rate-limit.ts",
     "task": "T-015",
     "reason": "Rate limits"

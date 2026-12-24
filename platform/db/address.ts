@@ -2,7 +2,7 @@ import "server-only";
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ClientConfig } from "pg";
-import { ConfigError, type Environment } from "@/platform/config";
+import { ConfigError, getConfig, type Environment } from "@/platform/config";
 import { unreadable } from "@/platform/config/source";
 
 /** The variable that holds the address of each process (architecture §8). */
@@ -57,6 +57,15 @@ export function connectionOptions(
       ...authority(url.searchParams.get("sslrootcert"), refuse),
     },
   };
+}
+
+/**
+ * Throws a `ConfigError` if this process may not use its address. `web` and `worker` call it at start,
+ * so that a wrong address ends the process and not its first query. It connects to nothing.
+ */
+export function checkDatabaseAddress(processName: Exclude<DatabaseProcess, "migrate">): void {
+  const { environment, databaseUrl } = getConfig(processName);
+  connectionOptions(processName, environment, databaseUrl);
 }
 
 type Refuse = (reason: string) => never;

@@ -82,6 +82,13 @@ describe("callApi", () => {
     },
   );
 
+  it("refuses a missing parameter that got past the types", async () => {
+    const input = { path: {} } as { path: { deletionId: string } };
+
+    await expect(callApi("get", DELETION, input)).rejects.toThrow("deletionId");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("only accepts operations, parameters and bodies of the contract", () => {
     const wrongCalls = () => [
       // @ts-expect-error The path has no such method.
@@ -124,6 +131,43 @@ describe("callApi", () => {
       retryAfterSeconds: 7,
     });
   });
+
+  it.each(["soon", "-1", "1.5", "", "9".repeat(400), "Wed, 21 Oct 2026 07:28:00 GMT"])(
+    "leaves out the wait '%s', which is no number of seconds",
+    async (wait) => {
+      const answer = problemResponse(
+        new ProblemError("rate_limited", { retryAfterSeconds: 7 }),
+        REQUEST_ID,
+      );
+      answer.headers.set("Retry-After", wait);
+      send.mockResolvedValue(answer);
+
+      await expect(callApi("get", EXCLUDED)).rejects.toMatchObject({
+        code: "rate_limited",
+        retryAfterSeconds: undefined,
+      });
+    },
+  );
+});
+
+describe("a problem with a wrong shape", () => {
+  it.each([
+    ["errors is a text", { errors: "boom" }],
+    ["errors is null", { errors: null }],
+    ["an error is no object", { errors: ["boom"] }],
+    ["an error has no code", { errors: [{ field: "a" }] }],
+    ["an error has a number as field", { errors: [{ field: 1, code: "x" }] }],
+    ["the reference is no UUID", { requestId: "<b>call 0800</b>" }],
+    ["the reference is missing", { requestId: undefined }],
+    ["the status is another one", { status: 500 }],
+    ["the code is unknown", { code: "new_code" }],
+    ["the code is inherited", { code: "toString" }],
+  ])("is no answer of the API: %s", async (_, change) => {
+    const problem = { status: 422, code: "validation_failed", requestId: REQUEST_ID, ...change };
+    send.mockResolvedValue(Response.json(problem, { status: 422 }));
+
+    await expect(callApi("get", EXCLUDED)).rejects.toBeInstanceOf(NoAnswerError);
+  });
 });
 
 describe("without a usable answer", () => {
@@ -142,6 +186,10 @@ describe("without a usable answer", () => {
     ["a page with status 200", new Response("<html>")],
     ["JSON without data", Response.json({ meta: { serverTime: "x" } })],
     ["JSON without a server time", Response.json({ data: [], meta: {} })],
+    [
+      "JSON with a server time that is no time",
+      Response.json({ data: [], meta: { serverTime: "soon" } }),
+    ],
     ["JSON that is no object", Response.json(null)],
     ["an unknown problem", Response.json({ code: "new_code", requestId: "x" }, { status: 400 })],
     ["a problem without a reference", Response.json({ code: "not_found" }, { status: 404 })],

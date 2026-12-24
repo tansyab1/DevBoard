@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
 
 /**
  * Builds a small Next.js app for production with the real `instrumentation.ts` and `platform/`, and
@@ -186,6 +187,51 @@ describe("a production build with the console guard", () => {
     expect(output()).toContain("GITHUB_CLIENT_SECRET is missing");
     expect(output()).toContain("GITHUB_APP_ID must be a whole number above 0");
     expect(output()).not.toContain(MARKER);
+  });
+
+  /** `web` in production, with an address on a port that counts its connections. */
+  async function startInProduction(query: string) {
+    let connections = 0;
+    const database = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await once(database.listen(0, "127.0.0.1"), "listening");
+    const { port } = database.address() as AddressInfo;
+    const env = {
+      ...ENV,
+      DEVBOARD_ENV: "production",
+      APP_URL: "https://devboard.example",
+      DATABASE_URL: `postgres://runtime:${MARKER}@127.0.0.1:${port}/devboard${query}`,
+    };
+    const web = next(folder, ["start", "-H", "127.0.0.1", "-p", "0"], env);
+    onTestFinished(async () => {
+      database.close();
+      await stop(web);
+    });
+    return { ...web, connections: () => connections };
+  }
+
+  test.each(["", "?sslmode=disable", `?sslmode=require&${MARKER}`])(
+    "web does not start in production with the database address ending %j",
+    async (query) => {
+      const { child, exited, output, connections } = await startInProduction(query);
+
+      // A `web` that does start would never end.
+      await vi.waitFor(() => expect(child.exitCode ?? output()).toBe(1), { timeout: 30_000 });
+      await exited;
+      expect(output()).toContain("DATABASE_URL m");
+      expect(output()).not.toContain(MARKER);
+      expect(connections()).toBe(0);
+    },
+  );
+
+  test("web starts in production with checked TLS and opens no connection yet", async () => {
+    const { output, connections } = await startInProduction("?sslmode=verify-full");
+
+    await vi.waitFor(() => expect(output()).toContain("Ready in"), { timeout: 30_000 });
+    expect(output()).not.toContain(MARKER);
+    expect(connections()).toBe(0);
   });
 
   test("LOG_LEVEL reaches the routes", async () => {

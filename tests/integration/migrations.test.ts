@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runCommand } from "@/db/migrate";
 import { isSchemaCurrent, openDatabase, type Database } from "@/platform/db";
 import { applyMigrations, rollbackLastMigration } from "@/platform/db/migrator";
-import { RUNTIME_ROLE, setupPostgres, type TestDatabase } from "./support/postgres";
+import { OWNER_ROLE, RUNTIME_ROLE, setupPostgres, type TestDatabase } from "./support/postgres";
 
 const MARKER = "marker-value";
 const postgres = setupPostgres();
@@ -80,6 +80,28 @@ describe("the migrations of DevBoard", () => {
       );
     } finally {
       await postgres.asSuperuser(`ALTER ROLE ${RUNTIME_ROLE} NOCREATEDB`);
+    }
+  });
+
+  test.each([
+    ["owns the database", (name: string) => `ALTER DATABASE ${name} OWNER TO ${RUNTIME_ROLE}`],
+    ["owns the schema", () => `ALTER SCHEMA public OWNER TO ${RUNTIME_ROLE}`],
+    [
+      "may create in the database",
+      (name: string) => `GRANT CREATE ON DATABASE ${name} TO ${RUNTIME_ROLE}`,
+    ],
+    ["may create in the schema", () => `GRANT CREATE ON SCHEMA public TO ${RUNTIME_ROLE}`],
+  ])("refuse a runtime role that %s", async (_case, statement) => {
+    const database = await emptyDatabase();
+    // As a superuser, because the owner role could not even begin in a database of another role.
+    await postgres.asSuperuser(`ALTER ROLE ${OWNER_ROLE} SUPERUSER`);
+    try {
+      await database.owner.execute(sql.raw(statement(database.name)));
+      await expect(applyMigrations({ connectionString: database.ownerUrl })).rejects.toThrow(
+        "Migration 0001_roles failed (SQLSTATE 42501)",
+      );
+    } finally {
+      await postgres.asSuperuser(`ALTER ROLE ${OWNER_ROLE} NOSUPERUSER`);
     }
   });
 });

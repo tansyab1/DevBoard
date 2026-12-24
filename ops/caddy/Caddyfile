@@ -1,0 +1,41 @@
+# Reference proxy of DevBoard. APP_URL is the only address that it serves. For `localhost` Caddy signs the
+# certificate itself; for a public name it gets one. T-152 sets and tests the TLS versions.
+{
+	admin off
+	persist_config off
+	skip_install_trust
+
+	# No access log is turned on. An error entry holds the whole request, with names in the address, so
+	# that field is deleted (ADR-0008).
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			# Until the whole request has arrived. The answer may take longer, such as that of "Delete all data".
+			read_body 60s
+			idle 2m
+		}
+		max_header_size 16KiB
+	}
+}
+
+{$APP_URL} {
+	# `web` has the exact limits: 64 KB, and 5 MB for webhooks. This one only stops what is far too large.
+	request_body {
+		max_size 5400KB
+	}
+
+	# Without `trusted_proxies`, which must stay unset, Caddy drops the client's own X-Forwarded-For and
+	# sends the address of the connection. This is the one hop of TRUSTED_PROXY_HOPS=1.
+	reverse_proxy {$WEB_UPSTREAM:web:3000}
+}

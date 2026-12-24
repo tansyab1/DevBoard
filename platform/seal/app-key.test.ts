@@ -1,12 +1,26 @@
 import { generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import type * as fileSystem from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConfigError, readConfig, type AppKeyFile } from "@/platform/config";
 import { createSealedAppKey, loadAppKey, parseAppKey } from "./index";
 import { seal } from "./seal";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof fileSystem>();
+  return { ...original, writeFileSync: vi.fn(original.writeFileSync) };
+});
 
 /** Part of every path, which must never reach a message. */
 const MARKER = "marker-path";
@@ -61,6 +75,34 @@ describe("the sealed file", () => {
     } finally {
       process.umask(umask);
     }
+  });
+
+  test("leaves nothing behind when the disk is full, so the next run works", () => {
+    const path = newPath();
+    const before = readdirSync(folder);
+    vi.mocked(writeFileSync).mockImplementationOnce((file, text, options) => {
+      writeFileSync(file, (text as string).slice(0, 20), options);
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    });
+
+    expect(() => createSealedAppKey(path, privateKey, ENCRYPTION_KEY)).toThrow("full");
+
+    expect(readdirSync(folder)).toEqual(before);
+    createSealedAppKey(path, privateKey, ENCRYPTION_KEY);
+    expect(load(path).equals(privateKey)).toBe(true);
+    expect(readdirSync(folder)).toHaveLength(before.length + 1);
+  });
+
+  test("keeps a file that another program creates at the same moment", () => {
+    const path = newPath();
+    vi.mocked(writeFileSync).mockImplementationOnce((file, text, options) => {
+      writeFileSync(file, text, options);
+      writeFileSync(path, "keep");
+    });
+
+    expect(() => createSealedAppKey(path, privateKey, ENCRYPTION_KEY)).toThrow("EEXIST");
+
+    expect(readFileSync(path, "utf8")).toBe("keep");
   });
 
   test("never replaces a file, and never follows a link", () => {

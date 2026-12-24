@@ -33,7 +33,12 @@ const PROBLEMS: Readonly<Record<ProblemCode, { status: number; title: string }>>
 export const isProblemCode = (value: unknown): value is ProblemCode =>
   typeof value === "string" && Object.hasOwn(PROBLEMS, value);
 
-interface Details extends ErrorOptions {
+interface CommonDetails extends ErrorOptions {
+  /** The rest of the body must not be received. Always so for `payload_too_large`. */
+  readonly closesConnection?: boolean;
+}
+
+interface Details extends CommonDetails {
   /** Only for `validation_failed`. */
   readonly errors?: readonly FieldProblem[];
   /** Only for `rate_limited`, and required there. */
@@ -41,9 +46,9 @@ interface Details extends ErrorOptions {
 }
 
 type ProblemArguments =
-  | [code: "rate_limited", details: ErrorOptions & { readonly retryAfterSeconds: number }]
-  | [code: "validation_failed", details?: ErrorOptions & Pick<Details, "errors">]
-  | [code: Exclude<ProblemCode, "rate_limited" | "validation_failed">, details?: ErrorOptions];
+  | [code: "rate_limited", details: CommonDetails & { readonly retryAfterSeconds: number }]
+  | [code: "validation_failed", details?: CommonDetails & Pick<Details, "errors">]
+  | [code: Exclude<ProblemCode, "rate_limited" | "validation_failed">, details?: CommonDetails];
 
 /**
  * Throw this in a guard or handler to answer with a problem of the contract. The client gets the code
@@ -55,20 +60,22 @@ export class ProblemError extends Error {
   readonly status: number;
   readonly errors: Details["errors"];
   readonly retryAfterSeconds: Details["retryAfterSeconds"];
+  readonly closesConnection: boolean;
 
   constructor(...[code, details = {}]: ProblemArguments) {
     super(code, details);
-    const { errors, retryAfterSeconds }: Details = details;
+    const { errors, retryAfterSeconds, closesConnection }: Details = details;
     this.code = code;
     this.status = PROBLEMS[code].status;
     this.errors = errors;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.closesConnection = closesConnection ?? code === "payload_too_large";
   }
 }
 
 /** The answer for a problem, as RFC 9457 problem details. */
 export function problemResponse(
-  { code, status, errors, retryAfterSeconds }: ProblemError,
+  { code, status, errors, retryAfterSeconds, closesConnection }: ProblemError,
   requestId: string,
 ): Response {
   const problem: Problem = {
@@ -83,7 +90,6 @@ export function problemResponse(
   if (retryAfterSeconds !== undefined) {
     headers.set("Retry-After", String(Math.max(1, Math.ceil(retryAfterSeconds))));
   }
-  // The rest of a body that is too large must not be received either.
-  if (code === "payload_too_large") headers.set("Connection", "close");
+  if (closesConnection) headers.set("Connection", "close");
   return new Response(JSON.stringify(problem), { status, headers });
 }

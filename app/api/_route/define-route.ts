@@ -4,8 +4,8 @@ import {
   BODY_LIMIT,
   parseJson,
   readBody,
+  readWebhookBody,
   requireJsonType,
-  WEBHOOK_BODY_LIMIT,
 } from "@/platform/http/body";
 import { ProblemError, problemResponse } from "@/platform/http/problem";
 import {
@@ -74,7 +74,8 @@ export type RouteDefinition<P extends Schema, Q extends Schema, B extends Schema
   readonly successLogLevel?: "debug";
   /**
    * The answer to an unexpected error, if the contract declares another one than a problem. The error is
-   * logged as usual. A `ProblemError` still becomes a problem.
+   * logged as usual. A `ProblemError` still becomes a problem. So does the error if this throws or gives
+   * no usable answer or a 2xx.
    */
   readonly failureResponse?: () => Response;
 };
@@ -190,15 +191,29 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
     const response = await definition.handler({ ...checked, headers, requestId, log });
     return { response: withoutCaching(response), failure: [] };
   } catch (error) {
-    if (definition.failureResponse && !(error instanceof ProblemError)) {
-      return { response: withoutCaching(definition.failureResponse()), failure: [error] };
-    }
-    const problem =
-      error instanceof ProblemError ? error : new ProblemError("internal_error", { cause: error });
+    const isProblem = error instanceof ProblemError;
+    const ownResponse = isProblem ? undefined : failureResponseOf(definition);
+    if (ownResponse) return { response: ownResponse, failure: [error] };
+
+    const problem = isProblem ? error : new ProblemError("internal_error", { cause: error });
     return {
       response: withoutCaching(problemResponse(problem, requestId)),
       failure: problem.status >= 500 ? [error] : [],
     };
+  }
+}
+
+/** `undefined` without a usable one. A success is not usable: the error may come from a guard. */
+function failureResponseOf({
+  failureResponse,
+}: Pick<RouteDefinition<Schema, Schema, Schema>, "failureResponse">): Response | undefined {
+  if (!failureResponse) return undefined;
+  try {
+    const response = withoutCaching(failureResponse());
+    return response.ok ? undefined : response;
+  } catch {
+    // The log line of the request holds the error that came first, and status 500 instead of this answer.
+    return undefined;
   }
 }
 
@@ -249,9 +264,7 @@ async function readSignedBody(
   const signature = request.headers.get(signatureHeader);
   if (!signature) return refuse("missing_signature", new ProblemError("invalid_signature"));
 
-  const rawBody = await readBody(request, WEBHOOK_BODY_LIMIT).catch(
-    refuseFor("payload_too_large", "too_large"),
-  );
+  const rawBody = await readWebhookBody(request).catch(refuseFor("payload_too_large", "too_large"));
   try {
     const isValid: unknown = await verifySignature({ signature, rawBody, requestId });
     if (isValid !== true) throw new ProblemError("invalid_signature");

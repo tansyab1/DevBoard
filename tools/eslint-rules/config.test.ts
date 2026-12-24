@@ -17,6 +17,15 @@ const SCRIPT = `export const Theme = ({ code, nonce }: { code: string; nonce: st
   <script nonce={nonce} dangerouslySetInnerHTML={{ __html: code }} />
 );\n`;
 const JOB = `declare const boss: { work(name: string): void };\nboss.work("app-sync");\nexport {};\n`;
+const SANITISED = `export type SanitisedHtml = string & { readonly __brand: "SanitisedHtml" };\n`;
+const BRAND = `import type { SanitisedHtml } from "@/lib/sanitised-html";\n\n`;
+const CAST = `${BRAND}export const mark = (text: string) => text as SanitisedHtml;\n`;
+const CAST_ROW = `${BRAND}export const mark = (row: { html: string }) => row as { html: SanitisedHtml };\n`;
+const GUARD = `${BRAND}export const isSafe = (text: string): text is SanitisedHtml => text !== "";\n`;
+const RENAMED = `import type { SanitisedHtml as Html } from "@/lib/sanitised-html";
+
+export const mark = (text: string) => text as Html;\n`;
+const USE = `${BRAND}export const measure = (html: SanitisedHtml): number => html.length;\n`;
 const CONFIG = "export const getConfig = (name: string): unknown => name;\n";
 const configOf = (name: string) =>
   `import { getConfig } from "@/platform/config";\n\nexport const config = getConfig(${name});\n`;
@@ -75,6 +84,14 @@ const REPORTED: Case[] = [
   ["react/no-danger", "features/repo-content/ui/html.tsx", HTML],
   ["no-restricted-syntax", "app/layout.tsx", HTML],
   ["no-restricted-syntax", "worker/handlers/job.ts", JOB],
+  ["no-restricted-syntax", "features/repo-content/ui/cast.tsx", CAST],
+  ["no-restricted-syntax", "features/repo-content/infrastructure/other.ts", CAST],
+  ["no-restricted-syntax", "components/devboard/cast.tsx", CAST],
+  ["no-restricted-syntax", "app/(owner)/cast.tsx", CAST],
+  ["no-restricted-syntax", "platform/jobs/cast.ts", CAST],
+  ["no-restricted-syntax", "worker/handlers/row.ts", CAST_ROW],
+  ["no-restricted-syntax", "lib/guard.ts", GUARD],
+  ["no-restricted-syntax", "features/portfolio/ui/renamed.ts", RENAMED],
 ];
 
 const ACCEPTED: Case[] = [
@@ -109,6 +126,10 @@ const ACCEPTED: Case[] = [
   ["react/no-danger", "components/devboard/prose.tsx", HTML],
   ["react/no-danger", "components/ui/chart.tsx", HTML],
   ["no-restricted-syntax", "platform/jobs/define-job.ts", JOB],
+  ["no-restricted-syntax", "platform/markdown/pipeline.ts", CAST],
+  ["no-restricted-syntax", "features/repo-content/infrastructure/documents.ts", CAST],
+  ["no-restricted-syntax", "components/devboard/cast.test.tsx", CAST],
+  ["no-restricted-syntax", "features/repo-content/ui/use.ts", USE],
 ];
 
 let findings: Map<string, string[]>;
@@ -118,6 +139,7 @@ beforeAll(async () => {
   [findings, layout] = await Promise.all([
     lintProject({
       "platform/config.ts": CONFIG,
+      "lib/sanitised-html.ts": SANITISED,
       ...Object.fromEntries([...REPORTED, ...ACCEPTED].map(([, path, code]) => [path, code])),
     }),
     lintProject({

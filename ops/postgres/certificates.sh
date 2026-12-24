@@ -23,7 +23,7 @@ DAY=86400
 AUTHORITY_DAYS=3650
 SERVER_DAYS=365
 RENEW_DAYS=30
-# A certificate is replaced as "not valid yet" only if it becomes valid later than this from now. A clock
+# The authority is replaced as "not valid yet" only if it becomes valid later than this from now. A clock
 # that is behind, by seconds or by the hour of the summer time, must not cost a good authority: running
 # clients keep the old one and would fail until they are restarted. Until the clock has caught up, clients
 # refuse new connections with "certificate is not yet valid", for at most this time. So it is not longer.
@@ -65,10 +65,11 @@ is_good_in() {
     "$file" >/dev/null 2>&1
 }
 
-# Whether the certificate names the host and is good for more than RENEW_DAYS. One that a clock far ahead of
-# time has made is not good yet.
+# Whether the certificate names the host and is good now and for more than RENEW_DAYS. One that a clock
+# ahead of time has made is not good yet. It gets no TOLERANCE, because no client needs a restart for a new
+# one. The authority is not looked at, so one that is not valid yet does not cause new ones again and again.
 is_server_good() {
-  is_good_in "$keys/server.pem" "$TOLERANCE" -verify_hostname "$host" &&
+  is_good_in "$keys/server.pem" 0 -verify_hostname "$host" &&
     is_good_in "$keys/server.pem" $((RENEW_DAYS * DAY)) -verify_hostname "$host"
 }
 

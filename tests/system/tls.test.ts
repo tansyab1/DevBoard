@@ -269,7 +269,8 @@ describe("the certificates of db", () => {
     `-not_before "$(date -u -d "+${minutes} minutes" +%Y%m%d%H%M%SZ)" -not_after "$(date -u -d "+4000 days" +%Y%m%d%H%M%SZ)"`;
   const PAIR = "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc";
   const RUNNING = CERTIFICATES.replace(" start ", " running ");
-  // certificates.sh tolerates 120 minutes. The 10 minutes on both sides are for a busy machine.
+  // For the authority certificates.sh tolerates 120 minutes. The 10 minutes on both sides are for a busy
+  // machine.
   const INSIDE = 110;
   const BEYOND = [130, 20 * 24 * 60];
   const futureAuthority = (minutes: number) =>
@@ -280,7 +281,7 @@ describe("the certificates of db", () => {
        -CA keys/authority.pem -CAkey keys/authority.pem -keyout s.key -out s.crt 2>/dev/null
      cat s.crt s.key > keys/server.pem`;
 
-  test.each(BEYOND)(
+  test.each([5, INSIDE, ...BEYOND])(
     "a certificate that becomes valid in %i minutes is made again, also while db runs",
     async (minutes) => {
       for (const [name, command] of Object.entries({ start: CERTIFICATES, running: RUNNING })) {
@@ -310,20 +311,30 @@ describe("the certificates of db", () => {
     },
   );
 
-  test("a clock that is less than 2 hours behind replaces nothing, and clients wait for it", async () => {
-    const later = VERIFY.replace("verify", 'verify -attime "$(($(date +%s) + 7200))"');
-    const output = await inFolder(
-      "slow-clock",
-      `${CERTIFICATES} >/dev/null; ${futureAuthority(INSIDE)}; ${futureServer(INSIDE)}; ${FINGERPRINTS}
-       ${CERTIFICATES}; ${FINGERPRINTS}; ${RUNNING}; ${FINGERPRINTS}
-       ${VERIFY} 2>&1 || true; echo "2 hours later:"; ${later}`,
-    );
-    expect(output).not.toContain("new authority");
-    const prints = output.match(/Fingerprint=.+/gi) ?? [];
-    expect(prints).toHaveLength(6);
-    expect(prints.slice(2)).toEqual([...prints.slice(0, 2), ...prints.slice(0, 2)]);
-    expect(output).toMatch(/certificate is not yet valid[^]*2 hours later:\nkeys\/server\.pem: OK/);
-  });
+  test.each([5, INSIDE])(
+    "an authority that becomes valid in %i minutes stays, and the certificate is made again only once",
+    async (minutes) => {
+      const later = VERIFY.replace("verify", 'verify -attime "$(($(date +%s) + 7200))"');
+      const output = await inFolder(
+        `slow-clock-${minutes}`,
+        `${CERTIFICATES} >/dev/null; ${futureAuthority(minutes)}; ${futureServer(minutes)}; ${FINGERPRINTS}
+         ${RUNNING}; ${FINGERPRINTS}; ${RUNNING}; ${FINGERPRINTS}; ${CERTIFICATES}; ${FINGERPRINTS}
+         openssl verify -partial_chain -trusted keys/server.pem -verify_hostname db keys/server.pem
+         ${VERIFY} 2>&1 || true; echo "2 hours later:"; ${later}`,
+      );
+      expect(output).not.toContain("new authority");
+      const prints = output.match(/Fingerprint=.+/gi) ?? [];
+      expect(prints).toHaveLength(8);
+      const [authority, server, ...rest] = prints;
+      const renewed = rest[1];
+      expect(renewed).not.toBe(server);
+      expect(rest).toEqual([authority, renewed, authority, renewed, authority, renewed]);
+      // The certificate itself is valid now. Clients wait only for the authority.
+      expect(output).toMatch(
+        /server\.pem: OK\n[^]*CN ?= ?future\n[^]*not yet valid[^]*2 hours later:\nkeys\/server\.pem: OK/,
+      );
+    },
+  );
 
   /** The certificate that a new connection gets. */
   const served = async () => {

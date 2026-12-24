@@ -139,7 +139,24 @@
     "readOnly": "Read-only access. DevBoard never writes to GitHub.",
     "failed": "GitHub sign-in didn't complete. Try again — if it keeps failing, check that the GitHub App is installed for this instance.",
     "deleted": "All DevBoard data was deleted. To disconnect fully, uninstall the GitHub App in your GitHub settings.",
-    "signedOutEverywhere": "You're signed out everywhere. Every DevBoard session has ended."
+    "signedOutEverywhere": "You're signed out everywhere. Every DevBoard session has ended.",
+    "preview": {
+      "trailNotes": {
+        "name": "trail-notes",
+        "description": "Offline maps for long hikes",
+        "release": "v2.4.0"
+      },
+      "tinyLedger": {
+        "name": "tiny-ledger",
+        "description": "Bookkeeping for one person",
+        "release": "v0.9.1"
+      },
+      "paperKit": {
+        "name": "paper-kit",
+        "description": "React components for printed pages",
+        "release": "v1.12.3"
+      }
+    }
   },
   "accessDenied": {
     "title": "Access denied",

@@ -102,6 +102,7 @@ export default defineConfig(
       "devboard/no-raw-sql": "error",
       "devboard/no-process-env": "error",
       "devboard/no-direct-fetch": "error",
+      "devboard/no-package-cn": "error",
       "devboard/allowed-packages": ["error", { packages: [...RUNTIME_PACKAGES, ...TYPE_PACKAGES] }],
     },
   },
@@ -117,6 +118,11 @@ export default defineConfig(
       "devboard/no-raw-visual-values": ["error", { allowedLengths: ALLOWED_LENGTHS }],
       "devboard/no-literal-text": "error",
     },
+  },
+  {
+    // It makes the one configured `cn`.
+    files: ["lib/utils.ts"],
+    rules: { "devboard/no-package-cn": "off" },
   },
   {
     files: ["features/*/domain/**"],

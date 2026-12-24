@@ -1,6 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -144,6 +152,8 @@ describe("refuses", () => {
       expect(exitCode).toBe(1);
       expect(output).toContain("GITHUB_APP_KEY_SEALED_FILE names a file that cannot be read");
       expect(output).not.toMatch(/delete the plain key/i);
+      // No broken file blocks the next run.
+      expect(readdirSync(".")).toEqual([INPUT]);
     } finally {
       process.umask(umask);
     }

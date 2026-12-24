@@ -1,5 +1,6 @@
-import { createPrivateKey, type KeyObject } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createPrivateKey, randomUUID, type KeyObject } from "node:crypto";
+import { linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { ConfigError, type Config } from "@/platform/config";
 import { unreadable } from "@/platform/config/source";
 import { open, seal } from "./seal";
@@ -27,12 +28,21 @@ export function parseAppKey(pem: string): KeyObject | undefined {
 /**
  * Writes the sealed key to a new file that only its owner may read, and opens it once as a check.
  * Throws the error of the file system, for example `EEXIST`: it never replaces a file.
+ *
+ * The file gets its name only when it is complete and checked. A link does that in one step and fails
+ * if the name is taken, also by a file that came a moment ago; a rename would replace that file.
  */
 export function createSealedAppKey(path: string, key: KeyObject, encryptionKey: string): void {
   const pem = Buffer.from(key.export({ type: "pkcs8", format: "pem" }));
   const text = seal(pem, PURPOSE, encryptionKey);
-  writeFileSync(path, text, { flag: "wx", mode: OWNER_ONLY, flush: true });
-  loadAppKey({ appKey: { form: "sealed", path }, encryptionKey });
+  const temporary = join(dirname(path), `.devboard-seal-${randomUUID()}`);
+  try {
+    writeFileSync(temporary, text, { flag: "wx", mode: OWNER_ONLY, flush: true });
+    loadAppKey({ appKey: { form: "sealed", path: temporary }, encryptionKey });
+    linkSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /**

@@ -18,10 +18,16 @@ mode="$1"
 keys="${2:-/var/lib/postgresql/tls}"
 clients="${3:-/run/db-authority}"
 
+HOUR=3600
 DAY=86400
 AUTHORITY_DAYS=3650
 SERVER_DAYS=365
 RENEW_DAYS=30
+# The authority is replaced as "not valid yet" only if it becomes valid later than this from now. A clock
+# that is behind, by seconds or by the hour of the summer time, must not cost a good authority: running
+# clients keep the old one and would fail until they are restarted. Until the clock has caught up, clients
+# refuse new connections with "certificate is not yet valid", for at most this time. So it is not longer.
+TOLERANCE=$((2 * HOUR))
 
 # Makes <file> with openssl's further options. The key is written to the memory of the container first.
 make_pair() {
@@ -51,19 +57,20 @@ make_server() {
     -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth
 }
 
-# Whether the certificate in <file> is good in <days> from now. Further options of openssl may follow.
+# Whether the certificate in <file> is good in <seconds> from now. Further options of openssl may follow.
 is_good_in() {
-  local file="$1" days="$2"
+  local file="$1" seconds="$2"
   shift 2
-  openssl verify -partial_chain -trusted "$file" -attime "$(($(date +%s) + days * DAY))" "$@" \
+  openssl verify -partial_chain -trusted "$file" -attime "$(($(date +%s) + seconds))" "$@" \
     "$file" >/dev/null 2>&1
 }
 
 # Whether the certificate names the host and is good now and for more than RENEW_DAYS. One that a clock
-# ahead of time has made is not good yet, and clients refuse it.
+# ahead of time has made is not good yet. It gets no TOLERANCE, because no client needs a restart for a new
+# one. The authority is not looked at, so one that is not valid yet does not cause new ones again and again.
 is_server_good() {
   is_good_in "$keys/server.pem" 0 -verify_hostname "$host" &&
-    is_good_in "$keys/server.pem" "$RENEW_DAYS" -verify_hostname "$host"
+    is_good_in "$keys/server.pem" $((RENEW_DAYS * DAY)) -verify_hostname "$host"
 }
 
 owner_address
@@ -74,10 +81,10 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # The clients read the authority at their start only, so a running `db` keeps it. It is replaced in its
-# last year, before a certificate could outlive it, and when it is not valid yet.
+# last year, before a certificate could outlive it, and when it becomes valid only after TOLERANCE.
 if [ "$mode" = start ]; then
-  { is_good_in "$keys/authority.pem" 0 && is_good_in "$keys/authority.pem" "$SERVER_DAYS"; } ||
-    make_authority
+  { is_good_in "$keys/authority.pem" "$TOLERANCE" &&
+    is_good_in "$keys/authority.pem" $((SERVER_DAYS * DAY)); } || make_authority
   openssl x509 -in "$keys/authority.pem" -out "$work/ca.crt"
   chmod 644 "$work/ca.crt"
   cp --preserve=mode "$work/ca.crt" "$clients/ca.crt.new"

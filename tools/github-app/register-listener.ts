@@ -11,6 +11,13 @@
  * - The key can be seen where the address goes: in the arguments of a browser that is started with it,
  *   in the terminal, in the history of the browser. Who takes it before the owner opens the address
  *   can send an App of their own. That is why register-question.ts asks before anything is saved.
+ * - Through `ssh -L`, the port on the owner's own computer is free again when ssh ends, and another
+ *   program there can take it. It then gets what the browser sends: the key, or the cookie and the code
+ *   from GitHub, with which it can fetch the secrets of the App itself. The register command therefore
+ *   tells the owner when to open the address, and to keep ssh open.
+ * - A cookie belongs to 127.0.0.1 and not to one port. If the owner's browser visits a page of another
+ *   program on another port, that program gets the cookie. It can then load the form and send an App of
+ *   its own, or lock the owner out with a cookie of its own. Again only the question protects.
  * - A program with the rights of the owner, or of root, can read the memory and the files of this
  *   command and type into its terminal. Nothing here can stop it.
  */

@@ -120,3 +120,16 @@ export const ANSWER = {
 };
 
 export const withLogin = (login: string) => ({ ...ANSWER, owner: { id: OWNER.id, login } });
+
+/** What the owner's browser does, up to the address to which GitHub sends it back. */
+export async function createApp(address: string, webUrl: string) {
+  const { cookie, page: first } = await openForm(address);
+  const form = formOf(first.text);
+  const confirm = formOf((await send(form.action, form.fields)).text);
+  const created = await send(new URL(confirm.action, webUrl), confirm.fields);
+  const manifest = JSON.parse(form.fields.manifest ?? "") as Record<string, unknown>;
+  return { cookie, callback: String(created.headers.location), manifest, first };
+}
+
+export const finish = ({ callback, cookie }: { callback: string; cookie: string }) =>
+  visit(callback, { headers: { cookie } });

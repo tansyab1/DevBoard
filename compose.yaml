@@ -68,7 +68,7 @@ services:
       GITHUB_CLIENT_SECRET_FILE: ${GITHUB_CLIENT_SECRET_FILE:+/run/secrets/github_client_secret}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       GITHUB_WEBHOOK_SECRET_FILE: ${GITHUB_WEBHOOK_SECRET_FILE:+/run/secrets/github_webhook_secret}
-      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     secrets: [database_url, github_client_secret, github_webhook_secret]
     volumes: ["db-authority:/run/db-authority:ro"]
     tmpfs: ["/tmp:mode=1777", "/app/.next/cache:mode=1777"]

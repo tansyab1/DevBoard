@@ -41,8 +41,9 @@ describe("base styles", () => {
     expect(source).toContain(THEME_IMPORT);
     // The theme comes from a fresh build, so the test needs no app/theme.css.
     const input = `${source.replace(THEME_IMPORT, "")}\n${themeCss}
-      @source inline("bg-card dark:bg-card text-muted-foreground animate-spin animate-pulse
-        text-2xs text-xs text-sm text-base text-lg text-xl text-2xl text-3xl text-display");`;
+      @source inline("bg-card dark:bg-card text-muted-foreground animate-spin animate-pulse");
+      @source inline("text-2xs text-xs text-sm text-base text-lg text-xl text-2xl text-3xl");
+      @source inline("text-display");`;
     const result = await postcss([tailwindcss({ optimize: false })]).process(input, {
       from: GLOBALS_PATH,
     });

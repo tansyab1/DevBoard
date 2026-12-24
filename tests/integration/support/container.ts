@@ -1,7 +1,13 @@
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { randomUUID } from "node:crypto";
+import { getContainerRuntimeClient } from "testcontainers";
 
 export const SUPERUSER = "postgres";
 const IMAGE = "postgres:18";
+/** On every container of this file, with a value of its own, so that nothing else is ever removed. */
+const LABEL = "devboard.test-container";
+/** Docker's answers when a container does not exist, or when its removal has already begun. */
+const GONE = [404, 409];
 const CERTIFICATES = "/tmp/devboard-tls";
 
 /** Longer than any test file. The container then ends and removes itself, also after a killed run. */
@@ -19,6 +25,9 @@ const SETTINGS = {
   ssl_cert_file: `${CERTIFICATES}/server.crt`,
   ssl_key_file: `${CERTIFICATES}/server.key`,
 };
+
+/** Far longer than a run waits between creating a container and starting it. */
+const FORGOTTEN_MS = 600_000;
 
 const NEW_KEY = "-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2";
 
@@ -47,6 +56,10 @@ exec timeout ${MAX_LIFETIME_SECONDS} docker-entrypoint.sh "$@"
  * - Testcontainers' own clean-up container is off: it is one more image and needs the Docker socket.
  */
 export class PostgresContainer extends PostgreSqlContainer {
+  readonly label = `${LABEL}=${randomUUID()}`;
+  /** What Docker is doing during `start()`. */
+  step = "creating the container";
+
   constructor(password: string) {
     super(IMAGE);
     this.withUsername(SUPERUSER)
@@ -58,7 +71,30 @@ export class PostgresContainer extends PostgreSqlContainer {
         "postgres",
         ...Object.entries(SETTINGS).flatMap(([name, value]) => ["-c", `${name}=${value}`]),
       ])
+      .withLabels(Object.fromEntries([this.label.split("=")]) as Record<string, string>)
       .withAutoCleanup(false);
+  }
+
+  protected override containerCreated(): Promise<void> {
+    this.step = "starting the container";
+    return Promise.resolve();
+  }
+
+  protected override containerStarting(): Promise<void> {
+    this.step = "waiting for PostgreSQL in the container";
+    return Promise.resolve();
+  }
+
+  /** The IDs of what Docker still has of this container: one or none, in any state. */
+  async remains(): Promise<string[]> {
+    const { dockerode } = (await getContainerRuntimeClient()).container;
+    const found = await dockerode.listContainers({ all: true, filters: { label: [this.label] } });
+    return found.map(({ Id }) => Id);
+  }
+
+  /** Removes it in any state. Does nothing if Docker has already done so, or is doing it. */
+  async remove(): Promise<void> {
+    await removeAll(await this.remains());
   }
 
   protected override beforeContainerCreated(): Promise<void> {
@@ -72,6 +108,29 @@ export class PostgresContainer extends PostgreSqlContainer {
     };
     return Promise.resolve();
   }
+}
+
+async function removeAll(ids: string[]): Promise<void> {
+  const { dockerode } = (await getContainerRuntimeClient()).container;
+  for (const id of ids) {
+    try {
+      await dockerode.getContainer(id).remove({ force: true, v: true });
+    } catch (error) {
+      if (!GONE.includes((error as { statusCode?: number }).statusCode ?? 0)) throw error;
+    }
+  }
+}
+
+/**
+ * Removes what an earlier run could not wait for: containers of this file that were created long ago and
+ * never started. Docker may finish a request after the process that made it has ended.
+ */
+export async function removeForgotten(minimumAgeMs = FORGOTTEN_MS, label = LABEL): Promise<void> {
+  const { dockerode } = (await getContainerRuntimeClient()).container;
+  const filters = { label: [label], status: ["created"] };
+  const found = await dockerode.listContainers({ all: true, filters });
+  const latest = Date.now() - minimumAgeMs;
+  await removeAll(found.filter(({ Created }) => Created * 1_000 <= latest).map(({ Id }) => Id));
 }
 
 /** The path of a certificate inside the container. */

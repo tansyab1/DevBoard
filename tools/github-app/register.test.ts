@@ -589,6 +589,8 @@ describe("the question before anything is saved", () => {
     expect(exitCode).toBe(1);
     expect(output).toContain("Stopped");
     expect(output).toContain(`${fake.urls.web}/settings/apps/my-devboard`);
+    // The owner may have stopped because they do not know the App.
+    expect(output).toMatch(/the App is not yours:\s+another program on this computer has sent it/);
     expectNothingSaved();
   });
 
@@ -611,6 +613,15 @@ describe("the question before anything is saved", () => {
     expect(afterAnswer).toContain(
       "If you typed your own login correctly, the App is not yours: type no.",
     );
+    expectNothingSaved();
+  });
+
+  test("a login that only starts with the one of the App is a wrong answer", async () => {
+    answers = ["save ntsy", "no"];
+    answerWith(withLogin("nts"));
+    const { output, exitCode } = await (await ask()).ended;
+    expect(output).toMatch(/Owner: +nts /);
+    expect(exitCode).toBe(1);
     expectNothingSaved();
   });
 

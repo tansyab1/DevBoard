@@ -4,7 +4,8 @@ import { sessionCookie } from "@/features/auth/domain/session";
 import type { SignInResult } from "@/features/auth/application/sign-in";
 
 /** Every place in DevBoard where a sign-in can end. Nothing in a request chooses another one. */
-type Target = "/" | "/onboarding" | "/access-denied" | "/sign-in?error=sign_in_failed";
+type Target = "/" | "/onboarding" | "/access-denied" | typeof FAILED;
+const FAILED = "/sign-in?error=sign_in_failed";
 
 /** 303 to an address, with these values of `Set-Cookie`. */
 function redirect(location: string, cookies: readonly string[]): Response {
@@ -13,6 +14,12 @@ function redirect(location: string, cookies: readonly string[]): Response {
   return new Response(null, { status: 303, headers });
 }
 
+/**
+ * For a request that opens no page, such as an image on another site. It ends no attempt and sets no cookie.
+ * The contract has only 303, 421 and 429. A person who follows a link from elsewhere can start here.
+ */
+export const noPageOpened = (): Response => redirect("/sign-in", []);
+
 /** To GitHub, with the cookie of the attempt. `address` comes from `beginSignIn()`. */
 export const toGithub = (address: string, cookie: string): Response => redirect(address, [cookie]);
 
@@ -20,9 +27,8 @@ export const toGithub = (address: string, cookie: string): Response => redirect(
 const end = (target: Target, appUrl: string, ...cookies: string[]): Response =>
   redirect(target, [endedAttemptCookie(appUrl), ...cookies]);
 
-/** The same answer for every reason. The reason is only in the log. */
-export const signInFailed = (appUrl: string): Response =>
-  end("/sign-in?error=sign_in_failed", appUrl);
+/** The same page for every reason. The reason is only in the log. */
+export const signInFailed = (appUrl: string): Response => end(FAILED, appUrl);
 
 export function answerTo(result: SignInResult, appUrl: string): Response {
   switch (result.outcome) {
@@ -35,6 +41,7 @@ export function answerTo(result: SignInResult, appUrl: string): Response {
     case "other_account":
       return end("/access-denied", appUrl, refusedCookie(result.account, appUrl));
     case "failed":
-      return signInFailed(appUrl);
+      // An answer that is not for the open attempt must not end it: any site can send the browser here.
+      return result.endsAttempt ? signInFailed(appUrl) : redirect(FAILED, []);
   }
 }

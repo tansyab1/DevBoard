@@ -37,6 +37,8 @@ interface Finding {
 const EXCEPTIONS: readonly {
   readonly plan: string;
   readonly allows: (finding: Finding) => boolean;
+  /** The most findings in one file. Without it there is no limit. */
+  readonly atMost?: number;
 }[] = [
   {
     plan: "one statement that changes or deletes the row of one session",
@@ -58,6 +60,7 @@ const EXCEPTIONS: readonly {
     // The one statement that hands pg-boss its SQL. A job of ours that is queued there is still found.
     allows: ({ file, kind }) =>
       file === "platform/jobs/boss-database.ts" && kind === "SQL that cannot be read",
+    atMost: 1,
   },
 ];
 
@@ -71,8 +74,8 @@ const UNCHECKED: Readonly<Record<string, readonly string[]>> = {
 };
 
 const DRIZZLE_WRITES = new Set(["insert", "update", "delete", "refreshMaterializedView"]);
-/** Methods that take SQL text: `execute` of Drizzle, `query` of pg. */
-const TAKES_SQL = new Set(["execute", "query"]);
+/** Methods that take SQL text: `execute` of Drizzle, `query` of pg, `executeSql` of the database of pg-boss. */
+const TAKES_SQL = new Set(["execute", "query", "executeSql"]);
 /** pg-boss methods that add job rows. A change of the state of its own rows needs no lock. */
 const ADDS_JOBS = /^(send\w*|insert|publish)$/;
 
@@ -198,7 +201,9 @@ class Inventory {
     if (this.declaredIn(symbol, /\/(@types\/pg|@types\/pg-pool|pg)\//)) {
       return TAKES_SQL.has(name) ? "SQL" : undefined;
     }
-    return this.declaredIn(symbol, /\/pg-boss\//) && ADDS_JOBS.test(name) ? "a job" : undefined;
+    if (!this.declaredIn(symbol, /\/pg-boss\//)) return undefined;
+    if (TAKES_SQL.has(name)) return "SQL";
+    return ADDS_JOBS.test(name) ? "a job" : undefined;
   }
 
   private declaredIn(symbol: ts.Symbol, path: RegExp): boolean {
@@ -324,7 +329,14 @@ const compilerOptions = (): ts.CompilerOptions => {
   return { ...options, incremental: false, noUnusedLocals: false };
 };
 
-const isAllowed = (finding: Finding) => EXCEPTIONS.some(({ allows }) => allows(finding));
+/** The findings of one file that no exception covers. */
+const notAllowed = (findings: readonly Finding[]) =>
+  findings.filter((finding, index) => {
+    const exception = EXCEPTIONS.find(({ allows }) => allows(finding));
+    if (!exception) return true;
+    const before = findings.slice(0, index).filter((earlier) => exception.allows(earlier));
+    return before.length >= (exception.atMost ?? Infinity);
+  });
 const describeFinding = ({ file, line, kind, table }: Finding) =>
   `${file}:${line} ${kind}${table ? ` ${table}` : ""}`;
 
@@ -337,9 +349,11 @@ import * as lock from "@/platform/db/instance-lock";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import * as schema from "@/platform/db/schema";
 import { JOBS, type Jobs } from "@/platform/jobs";
+import { bossDatabase } from "@/platform/jobs/boss-database";
+import type { Logger } from "@/platform/logging";
 import { apps, sessions } from "@/platform/db/schema";
 declare const db: Database; declare const pool: Pool; declare const client: Client;
-declare const boss: PgBoss; declare const jobs: Jobs; declare const locked: LockedTransaction; declare const text: string;
+declare const log: Logger; declare const boss: PgBoss; declare const jobs: Jobs; declare const locked: LockedTransaction; declare const text: string;
 const row = {} as typeof workerRow; declare const workerRow: typeof schema.workerState.$inferInsert;
 `;
 
@@ -379,6 +393,9 @@ const MISSED_BY_A_SEARCH = {
   "many jobs": `await boss.insert("app-sync", [{ data: {} }]);`,
   "a job of platform/jobs with a forged transaction": `await jobs.send(db as unknown as LockedTransaction, JOBS.appSync, { appId: text });`,
   "a delayed job": `await boss.sendAfter("app-sync", {}, {}, 5);`,
+  "the database of pg-boss": `await bossDatabase(pool, log).executeSql("delete from apps", []);`,
+  "the database of pg-boss taken apart": `const { executeSql: run } = bossDatabase(pool, log); await run(text);`,
+  "the database that pg-boss gives back": `await boss.getDb().executeSql(text);`,
   "a sign-in elsewhere": `await lock.signInWithLock(db, async () => {});`,
   "a deletion elsewhere": `const { deleteWithLock: wipe } = lock; await lock.deleteWithLock(db, async () => {}); void wipe;`,
   "all sessions": `await db.delete(sessions);`,
@@ -392,6 +409,7 @@ const HARMLESS = {
   "a write in a function that asks for the lock": `export const store = (tx: LockedTransaction) => tx.with(tx.$with("a").as(tx.select().from(apps))).insert(apps).values([]);`,
   "a job in a function that asks for the lock": `export const queue = async (tx: LockedTransaction) => { void tx; await [1].map(() => boss.send("app-sync", {})); };`,
   "a job of platform/jobs with the lock": `await lock.writeWithLock(db, { lock: "key share", generation: 1 }, (tx) => jobs.send(tx, JOBS.appSync, { appId: text }));`,
+  "a read through the database of pg-boss": `await bossDatabase(pool, log).executeSql("select 1");`,
   "a change of the state of a job": `await boss.complete("app-sync", "1");`,
   "methods with the same name": `new Map([[1, 2]]).delete(1); new Set([1]).delete(1); new URLSearchParams().delete("a"); const store = { insert: (n: number) => n, query: (t: string) => t }; store.insert(1); store.query("delete");`,
   "one session": `await db.update(sessions).set({ lastSeenAt: new Date() }).where(eq(sessions.tokenHash, text)); await db.delete(sessions).where(eq(sessions.tokenHash, text));`,
@@ -433,8 +451,7 @@ beforeAll(() => {
   inventory = new Inventory(program);
 }, 120_000);
 
-const violations = (file: string) =>
-  inventory.findingsIn(file).filter((finding) => !isAllowed(finding));
+const violations = (file: string) => notAllowed(inventory.findingsIn(file));
 
 test("a file that writes to a table outside the lock module fails, except the entries of plan.md section 4.2", () => {
   expect(files).toContain("platform/db/index.ts");
@@ -445,6 +462,17 @@ test("every exception stands in plan.md section 4.2", () => {
   const plan = readFileSync(join(ROOT, "specs/plan.md"), "utf8");
   const paragraph = /^\*\*No lock is needed for:\*\*.*$/m.exec(plan)?.[0] ?? "";
   for (const { plan: words } of EXCEPTIONS) expect(paragraph).toContain(words);
+});
+
+test("pg-boss gets its database from exactly one statement, and a second one there fails", () => {
+  const file = "platform/jobs/boss-database.ts";
+  const [only, ...others] = inventory.findingsIn(file);
+  if (!only) throw new Error("The statement was not found, so the exception for it is not needed.");
+  expect(others).toEqual([]);
+  expect(only.kind).toBe("SQL that cannot be read");
+
+  const second = { ...only, line: only.line + 1 };
+  expect(notAllowed([only, second])).toEqual([second]);
 });
 
 describe("the search itself", () => {

@@ -7,6 +7,7 @@ import { recordUsageEvent, type UsageEvent } from "@/features/usage/application"
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
 import {
+  deleteWithLock,
   readInstanceState,
   signInWithLock,
   writeWithLock,
@@ -15,7 +16,14 @@ import {
 import { apps, instanceState, ownerProfile, usageEvents } from "@/platform/db/schema";
 import { logger } from "@/platform/logging";
 import { expectContractResponse } from "@/tests/helpers/contract";
-import { backendOf, deletionFirst, track, waitBehind, writerFirst } from "../support/deletion-race";
+import {
+  backendOf,
+  deleteEverything,
+  deletionFirst,
+  track,
+  waitBehind,
+  writerFirst,
+} from "../support/deletion-race";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
 import { newApp, present } from "./support/schema";
 import { APP_URL, captureLog, newClient, OWNER, stubWebSettings } from "./support/web";
@@ -290,6 +298,40 @@ describe("POST /v1/usage-events", () => {
     await database.owner.execute(sql`alter table usage_events rename to elsewhere`);
 
     await expectAnswer(await send(VIEWED), 500);
+  });
+
+  test("one from before a deletion is refused, also when the owner signs in again before its body ends", async () => {
+    const { promise: isReading, resolve: reading } = Promise.withResolvers<void>();
+    const { promise: mayEnd, resolve: endBody } = Promise.withResolvers<void>();
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: async (controller) => {
+          reading();
+          await mayEnd;
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(VIEWED)));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 }, // Nobody asks for the body before the route reads it.
+    );
+    const headers = {
+      ...ORIGIN,
+      ...newClient(),
+      Cookie: cookie,
+      "Content-Type": "application/json",
+    };
+    const init = { method: "POST", headers, body, duplex: "half" } as RequestInit;
+    const answering = POST(new Request(new URL(PATH, APP_URL), init), {
+      params: Promise.resolve({}),
+    });
+    await isReading;
+    await deleteWithLock(db, deleteEverything);
+    await signInWithLock(db, (tx) => createSession(tx, OWNER));
+    await db.update(instanceState).set({ status: "active" });
+    endBody();
+
+    await expectAnswer(await answering, 401);
+    expect(await stored()).toEqual([]);
   });
 
   test("one that waits for a deletion is discarded", async () => {

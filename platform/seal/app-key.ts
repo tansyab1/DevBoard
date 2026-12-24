@@ -60,8 +60,9 @@ export function loadAppKey({ appKey, encryptionKey }: AppKeySettings): KeyObject
 const openText = (text: string, encryptionKey: string) =>
   attempt(
     () => open(text, PURPOSE, encryptionKey).toString(),
+    // No colon behind the name of a secret: the log would take the rest of the text for its value.
     () =>
-      "does not open with APP_ENCRYPTION_KEY: the key is wrong, or the file is not sealed or changed",
+      "does not open with APP_ENCRYPTION_KEY, because the key is wrong or the file is changed or not sealed",
   );
 
 function attempt<T>(step: () => T, reason: (error: unknown) => string): T {

@@ -7,6 +7,7 @@ import {
   readWebhookBody,
   requireJsonType,
 } from "@/platform/http/body";
+import { isPageNavigation, type NavigationSource } from "@/platform/http/navigation";
 import { ProblemError, problemResponse } from "@/platform/http/problem";
 import {
   assertExplicitObjects,
@@ -93,6 +94,16 @@ interface Common<P extends Schema, B extends Schema> {
    * Refusals and failures keep their level.
    */
   readonly successLogLevel?: "debug";
+  /**
+   * For a route that is a page to open, not data to load. Every other request gets the refusal, before it is
+   * counted: with images or frames, a page of another site could use up the limit of the owner's browser.
+   * So `refusal` must cost nothing: no request, no database. Any client can leave the headers out,
+   * and is then counted as usual.
+   */
+  readonly navigation?: {
+    readonly from: NavigationSource;
+    readonly refusal: () => Response;
+  };
   /**
    * The answer to an unexpected error, if the contract declares another one than a problem. The error is
    * logged as usual. A `ProblemError` still becomes a problem. So does the error if this throws or gives
@@ -207,7 +218,11 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
   input: GuardInput,
 ): Promise<Outcome> {
   const { request, requestId, log } = input;
+  const { navigation } = definition;
   try {
+    if (navigation && !isPageNavigation(request.headers, navigation.from)) {
+      return { response: withoutCaching(navigation.refusal()), failure: [] };
+    }
     await runGuards(definition.access ?? "owner", input);
     const { params, query, rawQuery } = definition;
     const { searchParams } = new URL(request.url);

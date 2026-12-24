@@ -2,10 +2,13 @@
 #   COMPOSE_PROFILES=
 #   COMPOSE_FILE=compose.yaml:ops/compose/no-proxy.yaml
 #
-# The own proxy must set X-Forwarded-For itself and not pass on what the client sends. It must also keep no
-# access log, or drop the path, query and referrer. Do not use this file together with the profile `proxy`:
-# whoever reaches `web` directly can forge the client address.
+# The own proxy must keep no access log, or drop the path, query and referrer. Do not use this file together
+# with the profile `proxy`.
 services:
   web:
+    environment:
+      # `web` can be reached directly here, so no X-Forwarded-For is trusted, whatever `.env` says. All clients
+      # then share one rate limit.
+      TRUSTED_PROXY_HOPS: "0"
     ports:
       - "127.0.0.1:3000:3000"

@@ -134,6 +134,8 @@ describe("avatars", () => {
     "/u/7",
     "http://avatars.githubusercontent.com/u/7",
     "https://avatars.githubusercontent.com.evil.test/u/7",
+    "https://evilavatars.githubusercontent.com/u/7",
+    "https://evil.avatars.githubusercontent.com/u/7",
     "https://avatars.githubusercontent.com:8443/u/7",
     "https://evil@avatars.githubusercontent.com/u/7",
     "https://:evil@avatars.githubusercontent.com/u/7",
@@ -168,6 +170,16 @@ describe("the cookie of a refused account", () => {
     expect(
       readRefusedAccount(raw({ login: "a", avatarUrl: "https://evil.test/x" }), HTTPS),
     ).toEqual({ login: "a", avatarUrl: null });
+  });
+
+  it("is read up to 2,000 characters, and a longer one is not even decoded", () => {
+    const content = JSON.stringify({ login: "a", avatarUrl: null });
+    // Spaces behind the object are valid JSON. Three bytes give four characters.
+    const ofLength = (length: number) =>
+      `__Host-devboard_refused=${Buffer.from(content.padEnd((length / 4) * 3)).toString("base64url")}`;
+
+    expect(readRefusedAccount(ofLength(2_000), HTTPS)).toEqual({ login: "a", avatarUrl: null });
+    expect(readRefusedAccount(ofLength(2_004), HTTPS)).toBeUndefined();
   });
 
   it.each([

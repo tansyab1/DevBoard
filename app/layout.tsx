@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { preload } from "react-dom";
-import { IntlProvider } from "@/i18n/intl-provider";
 import { CATALOGUE } from "@/i18n/catalogue";
 import "./fonts.css";
 import "./globals.css";
@@ -22,8 +21,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        {/* A page gives its client components their texts with `ClientMessages`. */}
-        <IntlProvider messages={null}>{children}</IntlProvider>
+        {/* No provider: every page loads what stands here, also the sign-in page with its 150 kB. The layout
+            of the owner has `ClientMessages`, and so must a public page whose client components need texts. */}
+        {children}
       </body>
     </html>
   );

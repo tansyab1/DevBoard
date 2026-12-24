@@ -56,6 +56,8 @@ describe("reading the cookie", () => {
     ["alone", `${NAME}=${token}`],
     ["between others", `theme=dark; ${NAME}=${token}; a=b=c`],
     ["without spaces", `theme=dark;${NAME}=${token};a=b`],
+    ["after spaces and tabs", `theme=dark; \t ${NAME}=${token}`],
+    ["beside a name with another character before it", `${NAME}=${token}; \u00a0${NAME}=wrong`],
   ])("finds the token %s", (_case, header) => {
     expect(readSessionToken(header, HTTPS)).toBe(token);
   });
@@ -84,6 +86,15 @@ describe("reading the cookie", () => {
   ])("finds nothing for %s", (_case, header) => {
     expect(readSessionToken(header, HTTPS)).toBeUndefined();
   });
+
+  // A browser gives such a name no protection by its prefix, and a header can hold each of them.
+  it.each(["\u00a0", "\u0085", "\v", "\f", "\u00ad", "\ufeff", "\u2003", '"', "x"])(
+    "a name with %j before it is another cookie",
+    (character) => {
+      expect(readSessionToken(`${character}${NAME}=${token}`, HTTPS)).toBeUndefined();
+      expect(readSessionToken(`a=b; ${character}${NAME}=${token}`, HTTPS)).toBeUndefined();
+    },
+  );
 
   it("two Cookie headers with the cookie count as repeated", () => {
     const headers = new Headers();

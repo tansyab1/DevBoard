@@ -210,7 +210,12 @@ describe("without a usable answer", () => {
 
   it("so is no answer in the given time", async () => {
     hang();
+    const limit = vi.spyOn(AbortSignal, "timeout");
+
     await expect(callApi("get", EXCLUDED, { timeoutMs: 1 })).rejects.toBeInstanceOf(NoAnswerError);
+
+    // The usual limit would end this call too, only later.
+    expect(limit).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   it("a call that the caller stops ends with the reason of the caller", async () => {

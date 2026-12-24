@@ -1,9 +1,18 @@
 import { vi } from "vitest";
+import type { OwnerAccount } from "@/features/auth/domain/session";
 import { createLogger, logger } from "@/platform/logging";
+import { guardOutput } from "@/platform/logging/console-guard";
 
 /** A configuration of `web`, for routes with real guards. One proxy, so that a test has its own address. */
 export const APP_URL = "https://devboard.test";
 export const OWNER_ID = 4711;
+/** The account of `OWNER_GITHUB_ID`. */
+export const OWNER: OwnerAccount = {
+  githubUserId: OWNER_ID,
+  login: "some-owner",
+  displayName: null,
+  avatarUrl: null,
+};
 const SETTINGS = {
   DEVBOARD_ENV: "test",
   APP_URL,
@@ -36,4 +45,22 @@ export function captureLog(): Record<string, unknown>[] {
   });
   vi.spyOn(logger, "child").mockImplementation((fields) => capture.child(fields));
   return lines;
+}
+
+/** Sends an error through the guard of the console, and as a rejection that nobody handled. */
+export function printAsNextDoes(error: unknown): void {
+  const saved = { ...globalThis.console };
+  // The listeners of the test run stay as they are.
+  const on = vi.spyOn(process, "on").mockReturnThis();
+  const remove = vi.spyOn(process, "removeAllListeners").mockReturnThis();
+  try {
+    guardOutput(logger.child({}), { exitOnCrash: false });
+    globalThis.console.error("⨯", error);
+    const handlers = new Map(on.mock.calls as unknown as [string, (reason: unknown) => void][]);
+    handlers.get("unhandledRejection")?.(error);
+  } finally {
+    Object.assign(globalThis.console, saved);
+    on.mockRestore();
+    remove.mockRestore();
+  }
 }

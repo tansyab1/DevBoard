@@ -10,10 +10,20 @@ export const ABSOLUTE_LIMIT_HOURS = 30 * DAY_HOURS;
  */
 export const LAST_USE_STEP_HOURS = 1;
 
+/** The GitHub account that signs in, as GitHub describes it. */
+export interface OwnerAccount {
+  readonly githubUserId: number;
+  readonly login: string;
+  readonly displayName: string | null;
+  readonly avatarUrl: string | null;
+}
+
 const TOKEN_BYTES = 32;
 /** 32 bytes in base64url. */
 const TOKEN = /^[\w-]{43}$/;
 const COOKIE = "devboard_session";
+/** All that a browser ignores before a name. `trim()` would also accept names that start with others. */
+const SPACE_BEFORE_NAME = /^[ \t]+/;
 const HOUR_SECONDS = 3_600;
 
 export const createSessionToken = (): string => randomBytes(TOKEN_BYTES).toString("base64url");
@@ -34,7 +44,7 @@ export function readSessionToken(cookieHeader: string | null, appUrl: string): s
   const start = `${cookieName(appUrl)}=`;
   const [value, ...others] = (cookieHeader ?? "")
     .split(";")
-    .map((pair) => pair.trim())
+    .map((pair) => pair.replace(SPACE_BEFORE_NAME, ""))
     .filter((pair) => pair.startsWith(start))
     .map((pair) => pair.slice(start.length));
   return value !== undefined && others.length === 0 && TOKEN.test(value) ? value : undefined;

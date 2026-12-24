@@ -42,9 +42,12 @@ describe("the parse thread", () => {
        new BroadcastChannel("devboard-thread-test").postMessage(count);
        setTimeout(() => { for (;;) Atomics.add(count, 0, 1); }, 50);`,
     );
+    const start = performance.now();
     const result = renderInThread("", FILE, { ...LIMITS, timeMs: 1_000 }, thread);
     const count = await counted;
     expect(await result).toEqual({ ok: false, code: "too_slow" });
+    // The usual limit would stop it too, only later.
+    expect(performance.now() - start).toBeLessThan(LIMITS.timeMs);
     channel.close();
 
     // Two equal counts in a row: nothing runs any more.

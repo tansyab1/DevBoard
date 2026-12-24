@@ -1,12 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -16,9 +8,11 @@ import { noContent } from "@/platform/http/respond";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import {
   inspectApp,
+  inspectRoot,
   isServerAction,
   PUBLIC_ROUTES,
   readFiles,
+  readSources,
   type SourceFile,
 } from "@/tests/support/route-inventory";
 
@@ -62,18 +56,19 @@ describe("this app", () => {
   });
 
   test("no file has a server action, which would be an entry point without a route", () => {
-    const folders = ["app", "components", "features", "hooks", "i18n", "lib", "platform", "worker"];
-    const files = readFiles(
-      ROOT,
-      folders.filter((folder) => existsSync(join(ROOT, folder))),
-    );
+    const files = readSources(ROOT);
+    const folders = new Set(files.map(({ path }) => path.split("/")[0]));
 
     expect(files.length).toBeGreaterThan(50);
+    for (const name of ["app", "db", "features", "platform", "scripts", "tools", "worker"]) {
+      expect(folders).toContain(name);
+    }
+    expect(folders).toContain("instrumentation.ts");
     expect(files.filter(isServerAction).map(({ path }) => path)).toEqual([]);
   });
 
-  test("nothing else answers requests: no other routers, extensions or rewrites", () => {
-    for (const folder of ["pages", "src"]) expect(existsSync(join(ROOT, folder))).toBe(false);
+  test("nothing else answers requests: no other routers, public files, extensions or rewrites", () => {
+    expect(inspectRoot(ROOT)).toEqual([]);
     expect(readFileSync(join(ROOT, "next.config.ts"), "utf8")).not.toMatch(
       /pageExtensions|rewrites/,
     );
@@ -172,6 +167,8 @@ describe("a route handler", () => {
     ["in a slot", "app/@slot/x/route.ts"],
     ["in a folder with a dot", "app/.well-known/x/route.ts"],
     ["in an intercepted folder", "app/(.)x/route.ts"],
+    ["in a folder with an underscore inside its name", "app/a_b/route.ts"],
+    ["in a folder with an underscore at the end", "app/a_/x/route.ts"],
   ])("is found %s", (_case, path) => {
     expect(problemsOf(path, "export const GET = () => x;")).not.toEqual([]);
   });
@@ -246,9 +243,110 @@ describe("a page or layout", () => {
     expect(problemsOf(PAGE, source)).not.toEqual([]);
   });
 
-  test("fixed metadata, and metadata with the check, are fine", () => {
-    const good = page("await requireOwnerPage(); return null;");
+  const good = page("await requireOwnerPage(); return null;");
 
+  // The first three are the pages of the security review. A production build gave their data away.
+  test.each([
+    [
+      "metadata that is read when the page is loaded",
+      `${good}\nasync function title() { return SECRET; }\nexport const metadata = { title: await title() };`,
+    ],
+    [
+      "an inner function that hides the check",
+      `${page("await requireOwnerPage(); return SECRET; async function requireOwnerPage() {}")}\nexport async function generateMetadata() { await requireOwnerPage(); return {}; }`,
+    ],
+    [
+      "a default value inside a parameter",
+      `${GUARD}export default async function Page({ d = read() }) { await requireOwnerPage(); return d; }`,
+    ],
+    [
+      "a parameter that hides the check",
+      `${GUARD}export default async function Page({ params: requireOwnerPage }) { await requireOwnerPage(); }`,
+    ],
+    [
+      "a plain parameter that hides the check",
+      `${GUARD}export default async function Page(requireOwnerPage) { await requireOwnerPage(); }`,
+    ],
+    [
+      "a variable that hides the check",
+      page("await requireOwnerPage(); return null; var { x: requireOwnerPage } = y;"),
+    ],
+    [
+      "a variable of the whole file that hides the check",
+      page("await requireOwnerPage();", "const requireOwnerPage = async () => {};\n"),
+    ],
+    [
+      "the check under another name",
+      page(
+        "await check();",
+        GUARD.replace("{ requireOwnerPage }", "{ requireOwnerPage as check }"),
+      ),
+    ],
+    [
+      "another function under the name of the check",
+      page("await requireOwnerPage();", 'import { x as requireOwnerPage } from "@/lib/x";\n'),
+    ],
+    [
+      "another function under its name beside the real one",
+      page(
+        "await check(); await requireOwnerPage();",
+        `${GUARD.replace("{ requireOwnerPage }", "{ requireOwnerPage as check }")}import { x as requireOwnerPage } from "@/lib/x";\n`,
+      ),
+    ],
+    [
+      "a default value deep in a parameter",
+      `${GUARD}export default async function Page({ a: { b: [c = read()] } }) { await requireOwnerPage(); return c; }`,
+    ],
+    [
+      "a computed name in a parameter",
+      `${GUARD}export default async function Page({ [read()]: d }) { await requireOwnerPage(); return d; }`,
+    ],
+    [
+      "a default value in generateMetadata",
+      `${good}\nexport async function generateMetadata({ d = read() }) { await requireOwnerPage(); return d; }`,
+    ],
+    ["metadata from a call", `${good}\nexport const metadata = read();`],
+    ["metadata from a variable", `${good}\nexport const metadata = { title: name };`],
+    ["metadata with a shorthand", `${good}\nexport const metadata = { title };`],
+    ["metadata with a spread", `${good}\nexport const metadata = { ...more };`],
+    ["metadata with a spread list", `${good}\nexport const metadata = { keywords: [...more] };`],
+    ["metadata with a computed name", `${good}\nexport const metadata = { [read()]: "a" };`],
+    ["metadata with a getter", `${good}\nexport const metadata = { get title() { return x; } };`],
+    [
+      "metadata with a text of parts",
+      `${good}\nexport const metadata = { title: \`a ${"$"}{x}\` };`,
+    ],
+    ["metadata without a value", `${good}\nexport const metadata;`],
+    ["a computed viewport", `${good}\nexport const viewport = { themeColor: color() };`],
+    ["metadata that can change", `${good}\nexport let metadata = { title: "a" };`],
+    [
+      "metadata that changes later",
+      `${good}\nexport const metadata = { title: "a" };\nmetadata.title = await title();`,
+    ],
+    [
+      "metadata that another function changes",
+      `${good}\nexport const metadata = { title: "a" };\nObject.assign(metadata, await read());`,
+    ],
+    ["a further export from elsewhere", `${good}\nexport * from "@/features/x/ui/page";`],
+    ["a named export from elsewhere", `${good}\nexport { metadata } from "@/features/x/ui/page";`],
+    ["a class as the page", `${good}\nexport class Other {}`],
+  ])("fails with %s", (_case, source) => {
+    expect(problemsOf(PAGE, source)).not.toEqual([]);
+  });
+
+  test("literal metadata of every kind, types and parameters without code are fine", () => {
+    const source = `${GUARD}
+export const metadata = { title: "a", robots: { index: false }, x: [1, -1, null, \`b\`], "y": true } satisfies Metadata;
+export const viewport: Viewport = { width: "device-width" as const };
+export const dynamic = "force-dynamic";
+export type Props = { params: Promise<{ [key: string]: string }>; metadata: string };
+export async function generateMetadata({ params }: Props) { await requireOwnerPage(); return { metadata: (await params).metadata }; }
+export default async function Page({ params: { a, ...rest } }: Props) { await requireOwnerPage(); return a; }`;
+
+    expect(problemsOf(PAGE, source)).toEqual([]);
+  });
+
+  test("fixed metadata, and metadata with the check, are fine", () => {
     expect(problemsOf(PAGE, `${good}\nexport const metadata = { title: "a" };`)).toEqual([]);
     expect(
       problemsOf(
@@ -272,6 +370,15 @@ describe("a page or layout", () => {
     expect(problemsOf(`app/(owner)/${name}.tsx`, page("await requireOwnerPage();"))).toEqual([]);
   });
 
+  test.each(["layout", "template", "default"])(
+    "%s needs the check also at a public address, because only the page is on the public list",
+    (name) => {
+      for (const folder of ["app/(public)/sign-in", "app/access-denied"]) {
+        expect(problemsOf(`${folder}/${name}.tsx`, page("return null;"))).not.toEqual([]);
+      }
+    },
+  );
+
   test("the start page may wait for its check only as long as it uses nothing", () => {
     const file = "app/(owner)/page.tsx";
 
@@ -282,6 +389,56 @@ describe("a page or layout", () => {
     expect(problemsOf(file, page('return (await import("@/lib/x")).x;', ""))).not.toEqual([]);
     expect(problemsOf(file, page("return process.env.X;", ""))).not.toEqual([]);
   });
+});
+
+describe("the root layout", () => {
+  const FILE = "app/layout.tsx";
+  const layout = "export default function Layout({ children }) { return children; }";
+
+  test("may show what is the same for everybody", () => {
+    const source = `import type { Metadata } from "next";\nimport { CATALOGUE } from "@/i18n/catalogue";\nimport "./globals.css";\nexport const metadata: Metadata = { title: CATALOGUE.app.name };\n${layout}`;
+
+    expect(problemsOf(FILE, source)).toEqual([]);
+  });
+
+  test.each([
+    ["the database", `import { getWebDatabase } from "@/platform/db";\n${layout}`],
+    ["a feature", `import { x } from "@/features/a/application/b";\n${layout}`],
+    ["a way up", `import { x } from "@/components/../platform/db";\n${layout}`],
+    ["an import inside the code", `const x = await import("@/platform/db");\n${layout}`],
+    ["an import whose name is not known", `const x = await import(name);\n${layout}`],
+    ["a request", `const x = await fetch("http://db.test");\n${layout}`],
+    ["the environment", `const x = process.env.SECRET;\n${layout}`],
+    ["the environment by another way", `const x = globalThis["process"].env;\n${layout}`],
+    ["a re-export", `export { default } from "@/platform/db";`],
+  ])("may not use %s", (_case, source) => {
+    expect(problemsOf(FILE, source)).not.toEqual([]);
+  });
+
+  test("lends its imports to no other file", () => {
+    const source = `import { CATALOGUE } from "@/i18n/catalogue";\n${layout}`;
+
+    expect(problemsOf("app/error.tsx", source)).not.toEqual([]);
+    expect(problemsOf("app/(owner)/layout.tsx", source)).not.toEqual([]);
+  });
+});
+
+test.each([
+  "app/(owner)/inbox/helper.ts",
+  "app/api/_route/guards/helper.ts",
+  "app/(public)/sign-in/page.tsx",
+])("no import in %s goes up behind the alias", (path) => {
+  for (const source of [
+    'import { x } from "@/components/../platform/db";',
+    'import "@/../secret";',
+    'export { x } from "@/lib/..";',
+    'const x = import("@/lib/a/../../platform/db");',
+    'const x = require("@/lib/../platform/db");',
+    'import x = require("@/lib/../platform/db");',
+  ]) {
+    expect(problemsOf(path, source)).not.toEqual([]);
+  }
+  expect(problemsOf(path, 'import { x } from "../x..y/z";')).toEqual([]);
 });
 
 describe("other files", () => {
@@ -297,11 +454,16 @@ describe("other files", () => {
         "@/features/a/application/b",
         "../data",
         "next/headers",
+        "@/components/../platform/db",
+        "@/lib/x/../../platform/db",
       ]) {
         expect(problemsOf(file, `import { x } from "${source}";\n${view}`)).not.toEqual([]);
       }
       expect(problemsOf(file, 'const x = import("@/platform/db");')).not.toEqual([]);
       expect(problemsOf(file, 'export { default } from "@/platform/db";')).not.toEqual([]);
+      expect(problemsOf(file, 'import x = require("@/platform/db");')).not.toEqual([]);
+      expect(problemsOf(file, `fetch("/x");\n${view}`)).not.toEqual([]);
+      expect(problemsOf(file, `const x = process.env.SECRET;\n${view}`)).not.toEqual([]);
     },
   );
 
@@ -370,9 +532,9 @@ describe("reading the files", () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  const write = (path: string) => {
+  const write = (path: string, source = "export const GET = () => x;") => {
     mkdirSync(join(root, dirname(path)), { recursive: true });
-    writeFileSync(join(root, path), "export const GET = () => x;");
+    writeFileSync(join(root, path), source);
   };
 
   test("finds files in hidden and deep folders", () => {
@@ -382,6 +544,44 @@ describe("reading the files", () => {
 
     expect(problems.some((text) => text.includes(".well-known"))).toBe(true);
     expect(problems.some((text) => text.includes("[d]"))).toBe(true);
+  });
+
+  test.each([
+    ["the old router", "pages/x.tsx"],
+    ["another source folder", "src/app/x/route.ts"],
+    ["the old name of the proxy", "middleware.ts"],
+    ["a proxy that is no TypeScript file", "proxy.js"],
+    ["a second configuration, which would replace ours", "next.config.mjs"],
+    ["a public file", "public/robots.txt"],
+    ["a public file in a folder", "public/.well-known/x.json"],
+  ])("beside app/, it reports %s", (_case, path) => {
+    write(path);
+
+    expect(inspectRoot(root)).toEqual([expect.stringContaining(path.split("/")[0] ?? "")]);
+  });
+
+  test("beside app/, proxy.ts and our own configuration are known", () => {
+    for (const path of ["proxy.ts", "proxy.test.ts", "next.config.ts", "lib/proxy.js"]) write(path);
+
+    expect(inspectRoot(root)).toEqual([]);
+  });
+
+  test("a server action is found in every folder and kind of module, not in what tools made", () => {
+    const paths = ["proxy.ts", "db/a.ts", "tools/b.mjs", "scripts/c.cjs", "new/deep/d.mts"];
+    const others = ["node_modules/x/e.js", ".next/f.js", "coverage/g.js"];
+    for (const path of [...paths, ...others]) write(path, '"use server";');
+
+    const found = readSources(root).filter(isServerAction);
+
+    expect(found.map(({ path }) => path).toSorted()).toEqual(paths.toSorted());
+  });
+
+  test.each(["app", "public"])("refuses a link in place of the folder %s", (name) => {
+    write("elsewhere/route.ts");
+    symlinkSync(join(root, "elsewhere"), join(root, name));
+
+    expect(() => readFiles(root, [name])).toThrow(name);
+    expect(() => readSources(root)).toThrow(name);
   });
 
   test("refuses a link, because Next.js would follow it", () => {

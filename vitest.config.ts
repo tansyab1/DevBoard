@@ -8,6 +8,11 @@ const fromRoot = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const SOURCE = "{app,components,db,features,hooks,i18n,lib,platform,tools,worker}";
 
 const SECOND = 1_000;
+/**
+ * A busy machine can need over ten times as long as a quiet one, where these tests take under a second.
+ * This only ends a test that hangs. A test of a time limit of the product states its own bound.
+ */
+const QUICK_TEST_TIMEOUT = 20 * SECOND;
 /** Starting a PostgreSQL container or a Compose stack takes longer than Vitest's 5 seconds. */
 const CONTAINER_TIMEOUT = 120 * SECOND;
 const SYSTEM_TIMEOUT = 600 * SECOND;
@@ -36,6 +41,7 @@ export default defineConfig({
         test: {
           name: "unit",
           environment: "node",
+          testTimeout: QUICK_TEST_TIMEOUT,
           include: [
             "tests/{unit,factories,helpers,support,load}/**/*.test.ts",
             `${SOURCE}/**/*.test.ts`,
@@ -48,6 +54,7 @@ export default defineConfig({
         test: {
           name: "component",
           environment: "jsdom",
+          testTimeout: QUICK_TEST_TIMEOUT,
           include: [
             "tests/component/**/*.test.{ts,tsx}",
             "tests/helpers/**/*.test.tsx",

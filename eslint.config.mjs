@@ -55,6 +55,11 @@ const FORGED_HTML = {
   ].join(", "),
   message: "Only the Markdown pipeline and the reader of its stored result mark HTML as sanitised.",
 };
+/** A path that leaves its folder again hides from every list of allowed imports. */
+const WAY_UP = {
+  regex: String.raw`^@/(?:.*/)?\.\.(?:/|$)`,
+  message: "Name the folder itself: no `..` behind the alias.",
+};
 /** The pipeline (T-050) and the reader of its stored result (T-051). */
 const HTML_SOURCES = ["platform/markdown/**", "features/repo-content/infrastructure/documents.ts"];
 
@@ -111,6 +116,7 @@ export default defineConfig(
     settings: boundarySettings,
     rules: {
       "react/no-danger": "error",
+      "no-restricted-imports": ["error", { patterns: [WAY_UP] }],
       "no-restricted-syntax": ["error", JOB_CALL, FORGED_HTML],
       "devboard/no-raw-sql": "error",
       "devboard/no-process-env": "error",
@@ -152,7 +158,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["components/devboard/prose.tsx", "components/ui/chart.tsx"],
+    files: ["components/devboard/prose.tsx"],
     rules: { "react/no-danger": "off" },
   },
   {

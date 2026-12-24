@@ -1,0 +1,185 @@
+# DevBoard on one host (ADR-0008). First start:
+#   cp .env.example .env     and fill in the empty names
+#   docker compose up --detach --build
+#
+# - The two database addresses are postgres://devboard_app:<password>@db:5432/devboard and
+#   postgres://devboard_owner:<other password>@db:5432/devboard. `db` makes both roles from them at its first
+#   start. Changing a password later needs `\password` in psql as well.
+# - A secret can be a file on the host: leave NAME empty and set NAME_FILE to its path. The user of the
+#   container must be able to read it: 1000 in `web`, `worker` and `migrate`, 999 in `db`.
+# - Every service lists its variables, so none holds a secret of another. Do not use `env_file`.
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  ulimits:
+    core: 0
+  restart: unless-stopped
+
+x-app: &app
+  <<: *hardening
+  image: ${COMPOSE_PROJECT_NAME:-devboard}-app
+  # `migrate` builds it. With `build` here, each service would build an image of its own under this name.
+  pull_policy: never
+  user: node
+  tmpfs: ["/tmp:mode=1777"]
+
+x-settings: &settings
+  DEVBOARD_ENV: ${DEVBOARD_ENV:-production}
+  APP_URL: ${APP_URL:-}
+  LOG_LEVEL: ${LOG_LEVEL:-}
+  DATABASE_URL: ${DATABASE_URL:-}
+  DATABASE_URL_FILE: ${DATABASE_URL_FILE:+/run/secrets/database_url}
+  OWNER_GITHUB_ID: ${OWNER_GITHUB_ID:-}
+  GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+  GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+  GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+  # production refuses to start when one of these is set. They are passed on so that it can.
+  GITHUB_API_URL: ${GITHUB_API_URL:-}
+  GITHUB_WEB_URL: ${GITHUB_WEB_URL:-}
+  NPM_REGISTRY_URL: ${NPM_REGISTRY_URL:-}
+  PYPI_URL: ${PYPI_URL:-}
+
+services:
+  proxy:
+    <<: *hardening
+    profiles: [proxy]
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    user: "1000:1000"
+    environment:
+      APP_URL: ${APP_URL:-}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - proxy-data:/data
+    tmpfs: ["/tmp:mode=1777", "/config:mode=1777"]
+    networks: [front]
+    depends_on: [web]
+
+  web:
+    <<: *app
+    # The command of the image. It publishes no port: whoever reaches it around the proxy can forge the
+    # client address. Without the profile `proxy` see ops/compose/no-proxy.yaml.
+    environment:
+      <<: *settings
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_CLIENT_SECRET_FILE: ${GITHUB_CLIENT_SECRET_FILE:+/run/secrets/github_client_secret}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_WEBHOOK_SECRET_FILE: ${GITHUB_WEBHOOK_SECRET_FILE:+/run/secrets/github_webhook_secret}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-}
+    secrets: [database_url, github_client_secret, github_webhook_secret]
+    tmpfs: ["/tmp:mode=1777", "/app/.next/cache:mode=1777"]
+    networks: [front, data]
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # `/readyz` answers after 2 seconds at the latest.
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1:3000/readyz")
+          .then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))
+      interval: 15s
+      timeout: 10s
+      start_period: 60s
+      start_interval: 2s
+
+  worker:
+    <<: *app
+    # An empty entry point until T-038: it ends at once with 0, and Docker starts it again, at most once a
+    # minute after some tries. T-038 brings `/healthz` on port 9464, which the health check then calls.
+    command: [node, --conditions=react-server, --enable-source-maps, dist/worker/main.js]
+    environment:
+      <<: *settings
+      GITHUB_APP_KEY_SEALED_FILE: ${GITHUB_APP_KEY_SEALED_FILE:+/run/secrets/github_app_key}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+      APP_ENCRYPTION_KEY_FILE: ${APP_ENCRYPTION_KEY_FILE:+/run/secrets/app_encryption_key}
+    secrets: [database_url, github_app_key, app_encryption_key]
+    networks: [outbound, data]
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  migrate:
+    <<: *app
+    build: .
+    command: [node, --conditions=react-server, --enable-source-maps, dist/db/migrate.js, up]
+    restart: "no"
+    environment:
+      DEVBOARD_ENV: ${DEVBOARD_ENV:-production}
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:-}
+      DATABASE_MIGRATION_URL_FILE: ${DATABASE_MIGRATION_URL_FILE:+/run/secrets/database_migration_url}
+    secrets: [database_migration_url]
+    networks: [data]
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    <<: *hardening
+    image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    user: postgres
+    entrypoint: [/etc/devboard/start.sh]
+    # No failed statement, statement text or parameter reaches the log: an error can quote a stored value
+    # (ADR-0008). `log` is the level that still shows start, stop and fatal events.
+    command:
+      - postgres
+      - -c
+      - log_min_messages=log
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_statement=none
+      - -c
+      - log_duration=off
+      - -c
+      - log_min_duration_statement=-1
+      - -c
+      - log_min_duration_sample=-1
+      - -c
+      - log_lock_waits=off
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL_FILE: ${DATABASE_URL_FILE:+/run/secrets/database_url}
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:-}
+      DATABASE_MIGRATION_URL_FILE: ${DATABASE_MIGRATION_URL_FILE:+/run/secrets/database_migration_url}
+    secrets: [database_url, database_migration_url]
+    volumes:
+      # Since version 18 the image keeps its data in /var/lib/postgresql/18/docker and wants the parent.
+      - db-data:/var/lib/postgresql
+      - ./ops/postgres/start.sh:/etc/devboard/start.sh:ro
+      - ./ops/postgres/addresses.sh:/etc/devboard/addresses.sh:ro
+      - ./ops/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    tmpfs: ["/tmp:mode=1777", "/var/run/postgresql:mode=1777"]
+    networks: [data]
+    healthcheck:
+      # Over TCP, because the server that runs during the first set-up listens on its socket only.
+      test: [CMD, pg_isready, --quiet, --host=127.0.0.1]
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      start_interval: 1s
+
+networks:
+  front:
+  outbound:
+  data:
+    internal: true
+
+volumes:
+  db-data:
+  proxy-data:
+
+# The files that the names ending in _FILE point to. One that is not set gives an empty file.
+secrets:
+  database_url: { file: "${DATABASE_URL_FILE:-/dev/null}" }
+  database_migration_url: { file: "${DATABASE_MIGRATION_URL_FILE:-/dev/null}" }
+  github_client_secret: { file: "${GITHUB_CLIENT_SECRET_FILE:-/dev/null}" }
+  github_webhook_secret: { file: "${GITHUB_WEBHOOK_SECRET_FILE:-/dev/null}" }
+  github_app_key: { file: "${GITHUB_APP_KEY_SEALED_FILE:-/dev/null}" }
+  app_encryption_key: { file: "${APP_ENCRYPTION_KEY_FILE:-/dev/null}" }

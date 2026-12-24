@@ -29,12 +29,12 @@ const command = (name: string, body: unknown = {}, headers: Record<string, strin
   });
 
 describe("addresses", () => {
-  test("three loopback ports that are free, also for two at a time", async () => {
+  test("five loopback ports that are free, also for two at a time", async () => {
     const other = await startFakeGithub();
     const urls = [...Object.values(fake.urls), ...Object.values(other.urls)];
     await other.close();
 
-    expect(new Set(urls).size).toBe(6);
+    expect(new Set(urls).size).toBe(10);
     for (const url of urls) expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   });
 
@@ -175,6 +175,67 @@ describe("control", () => {
     expect(simple.headers.has("access-control-allow-origin")).toBe(false);
   });
 
+  describe("the Host header", () => {
+    const statusFor = (other: FakeGithub, host: string, path = "/state") =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const headers = { host, "content-type": "application/json" };
+        // Without `setHost: false`, Node replaces an empty name with the right one.
+        const options = { method: "POST", headers, setHost: false };
+        httpRequest(new URL(path, other.urls.control), options, (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        })
+          .on("error", reject)
+          .end("{}");
+      });
+
+    test("a name that is not of this machine is refused, so DNS rebinding reaches nothing", async () => {
+      const { port } = new URL(fake.urls.control);
+      const wrong = [
+        "rebound.example",
+        `rebound.example:${port}`,
+        "127.0.0.1.rebound.example",
+        "localhost.rebound.example",
+        "rebound.example@localhost",
+        "192.0.2.1",
+        "fake-github",
+        "",
+      ];
+      for (const host of wrong) {
+        expect({ host, status: await statusFor(fake, host) }).toEqual({ host, status: 403 });
+      }
+      expect(await statusFor(fake, "rebound.example", "/health")).toBe(403);
+    });
+
+    test("loopback names and addresses are accepted, with or without a port", async () => {
+      const { port } = new URL(fake.urls.control);
+      for (const host of ["localhost", `LOCALHOST:${port}`, "127.0.0.1", `[::1]:${port}`]) {
+        expect({ host, status: await statusFor(fake, host) }).toEqual({ host, status: 200 });
+      }
+    });
+
+    test("a service name is accepted only if it is a setting", async () => {
+      const options = readSettings({ FAKE_GITHUB_CONTROL_HOSTS: "fake-github, Other.test" });
+      const other = await startFakeGithub({ host: "0.0.0.0", controlHosts: options.controlHosts });
+      try {
+        expect(await statusFor(other, "fake-github:4012")).toBe(200);
+        expect(await statusFor(other, "other.test")).toBe(200);
+        expect(await statusFor(other, "0.0.0.0:4012")).toBe(200);
+        expect(await statusFor(other, "third.test")).toBe(403);
+      } finally {
+        await other.close();
+      }
+    });
+
+    test("the setting takes names and no pattern", () => {
+      for (const FAKE_GITHUB_CONTROL_HOSTS of ["*", "*.test", "a.test:80", "http://a.test", ""]) {
+        expect(() => readSettings({ FAKE_GITHUB_CONTROL_HOSTS })).toThrow(
+          "FAKE_GITHUB_CONTROL_HOSTS",
+        );
+      }
+    });
+  });
+
   test("answers a health check", async () => {
     const response = await fetch(new URL("/health", fake.urls.control));
 
@@ -247,7 +308,7 @@ describe("start from the command line", () => {
   test("reads its settings and has fixed ports", () => {
     expect(readSettings({})).toEqual({
       host: "127.0.0.1",
-      ports: { api: 4010, web: 4011, control: 4012 },
+      ports: { api: 4010, web: 4011, control: 4012, npm: 4013, pypi: 4014 },
     });
     expect(
       readSettings({
@@ -255,13 +316,17 @@ describe("start from the command line", () => {
         FAKE_GITHUB_API_PORT: "1",
         FAKE_GITHUB_WEB_PORT: "2",
         FAKE_GITHUB_CONTROL_PORT: "3",
+        FAKE_GITHUB_NPM_PORT: "4",
+        FAKE_GITHUB_PYPI_PORT: "5",
+        FAKE_GITHUB_CONTROL_HOSTS: "fake-github",
         FAKE_GITHUB_WEB_URL: "http://github.test:2",
         FAKE_GITHUB_APP_URL: "https://localhost",
         FAKE_GITHUB_APP_KEY_FILE: "/keys/app.pem",
       }),
     ).toEqual({
       host: "0.0.0.0",
-      ports: { api: 1, web: 2, control: 3 },
+      ports: { api: 1, web: 2, control: 3, npm: 4, pypi: 5 },
+      controlHosts: ["fake-github"],
       webUrl: "http://github.test:2",
       appKeyFile: "/keys/app.pem",
       app: {
@@ -284,6 +349,8 @@ describe("start from the command line", () => {
         FAKE_GITHUB_API_PORT: "0",
         FAKE_GITHUB_WEB_PORT: "0",
         FAKE_GITHUB_CONTROL_PORT: "0",
+        FAKE_GITHUB_NPM_PORT: "0",
+        FAKE_GITHUB_PYPI_PORT: "0",
       },
       stdio: ["ignore", "pipe", "inherit"],
     });

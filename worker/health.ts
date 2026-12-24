@@ -10,7 +10,9 @@ export type Health = "ok" | "standby" | "unavailable";
 export const HEALTH_PORT = 9464;
 /** A client that sends its request slowly must not hold connections. */
 const REQUEST_LIMIT_MS = 5_000;
-const MAX_CONNECTIONS = 50;
+/** How often Node.js looks for such clients. Its default of 30 seconds would make the limit that long. */
+const REQUEST_CHECK_MS = 1_000;
+export const MAX_CONNECTIONS = 50;
 
 interface HealthOptions {
   readonly environment: Environment;
@@ -28,7 +30,11 @@ export interface HealthServer {
 export async function startHealthServer(options: HealthOptions): Promise<HealthServer> {
   const { environment, port = HEALTH_PORT, health } = options;
   const server = createServer(
-    { requestTimeout: REQUEST_LIMIT_MS, headersTimeout: REQUEST_LIMIT_MS },
+    {
+      requestTimeout: REQUEST_LIMIT_MS,
+      headersTimeout: REQUEST_LIMIT_MS,
+      connectionsCheckingInterval: REQUEST_CHECK_MS,
+    },
     answer(health),
   );
   server.maxConnections = MAX_CONNECTIONS;

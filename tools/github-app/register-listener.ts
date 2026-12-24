@@ -140,7 +140,11 @@ export async function startListener({ webUrl, manifestFor, signal }: Options): P
     }
     const code = query.get("code") ?? "";
     if (!CODE.test(code)) {
-      return refuse(response, 400, "GitHub sent no usable code. Open the address from the terminal again.");
+      return refuse(
+        response,
+        400,
+        "GitHub sent no usable code. Open the address from the terminal again.",
+      );
     }
     isUsed = true;
     resolve({

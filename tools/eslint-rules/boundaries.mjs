@@ -22,12 +22,14 @@ const FILES = [
   { category: "db", pattern: "db/**" },
   { category: "lib", pattern: "lib/**" },
   { category: "hooks", pattern: "hooks/**" },
+  { category: "catalogue", pattern: "i18n/catalogue.ts" },
   { category: "i18n", pattern: "i18n/**" },
   { category: "messages", pattern: "messages/**" },
   { category: "tools", pattern: "tools/**" },
   { category: "tests", pattern: "tests/**" },
 ];
 
+const I18N = ["i18n", "catalogue"];
 const PLATFORM = ["platform", "github", "api-client"];
 const FEATURE_SERVER = [
   "feature-index",
@@ -55,20 +57,20 @@ const POLICIES = [
   from(
     "app",
     any("app", "primitive", "composition", "feature-ui", ...FEATURE_SERVER, ...PLATFORM),
-    any("lib", "hooks", "i18n"),
+    any("lib", "hooks", ...I18N),
   ),
   from("worker", any("worker", "lib", "seal", ...FEATURE_SERVER, ...PLATFORM)),
-  from("root-entry", any("lib", "i18n", ...PLATFORM)),
+  from("root-entry", any("lib", ...I18N, ...PLATFORM)),
 
   from("primitive", any("primitive", "lib", "hooks")),
-  from("composition", any("composition", "primitive", "lib", "hooks", "i18n", "api-client")),
+  from("composition", any("composition", "primitive", "lib", "hooks", ...I18N, "api-client")),
 
   // ui → application → domain
   from(
     "feature-ui",
     own("feature-ui", "feature-application", "feature-port", "feature-domain"),
     PUBLIC,
-    any("primitive", "composition", "lib", "hooks", "i18n", "api-client"),
+    any("primitive", "composition", "lib", "hooks", ...I18N, "api-client"),
   ),
   from(
     "feature-application",
@@ -102,7 +104,9 @@ const POLICIES = [
   from("db", any("db", "lib", ...FEATURE_SERVER, ...PLATFORM)),
   from("lib", any("lib")),
   from("hooks", any("hooks", "lib")),
-  from("i18n", any("i18n", "messages", "lib")),
+  from("i18n", any(...I18N, "lib")),
+  // The one loader of the texts. It has `server-only`, so that they never reach the browser as a whole.
+  from("catalogue", any("messages", "i18n", "lib")),
   from("tools", any("tools", "lib", "seal", ...PLATFORM)),
 ];
 

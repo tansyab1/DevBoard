@@ -32,6 +32,9 @@ const INTERFACE = "{app,components,features,hooks,lib}/**/*.{ts,tsx}";
 /** Hairlines (design-system.md §4). Every other size has a token. */
 const ALLOWED_LENGTHS = ["1px"];
 
+/** Shared code that gets the name of its process from its caller. */
+const CONFIG_FROM_CALLER = ["platform/db/address.ts", "platform/logging/start.ts"];
+
 /** ADR-0004: only `defineJob()` registers and ends jobs. */
 const JOB_CALL = {
   selector:
@@ -103,6 +106,7 @@ export default defineConfig(
       "devboard/no-process-env": "error",
       "devboard/no-direct-fetch": "error",
       "devboard/no-package-cn": "error",
+      "devboard/no-foreign-config": ["error", { processes: ["web"] }],
       "devboard/allowed-packages": ["error", { packages: [...RUNTIME_PACKAGES, ...TYPE_PACKAGES] }],
     },
   },
@@ -151,7 +155,27 @@ export default defineConfig(
     rules: { "devboard/no-process-env": "off" },
   },
   {
-    files: ["platform/http/**", "platform/github/**"],
+    files: CONFIG_FROM_CALLER,
+    rules: {
+      "devboard/no-foreign-config": ["error", { processes: ["web"], fromCaller: true }],
+    },
+  },
+  {
+    files: ["worker/**"],
+    rules: { "devboard/no-foreign-config": ["error", { processes: ["worker"] }] },
+  },
+  {
+    files: ["db/**"],
+    rules: { "devboard/no-foreign-config": ["error", { processes: ["migrate"] }] },
+  },
+  {
+    // Each tool is a process of its own, and tests check every process.
+    files: ["tools/**", ...TESTS],
+    rules: { "devboard/no-foreign-config": "off" },
+  },
+  {
+    // The wrapper with the allow-list, the gateway that uses it, and the client of our own API.
+    files: ["platform/http/{outbound,client}.ts", "platform/github/**"],
     rules: { "devboard/no-direct-fetch": "off" },
   },
   {

@@ -4,7 +4,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
+import { watchOutput } from "../helpers/child-output";
 
 /**
  * Builds a small Next.js app for production with the real `instrumentation.ts` and `platform/`, and
@@ -87,11 +88,7 @@ function makeApp({ guarded }: { guarded: boolean }): string {
 function next(folder: string, args: string[], env: NodeJS.ProcessEnv) {
   const child = spawn(process.execPath, [NEXT, ...args], { cwd: folder, env });
   children.push(child);
-  const chunks: string[] = [];
-  child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
-  child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
-  const exited = once(child, "exit").then(([code]) => code as number | null);
-  return { child, exited, output: () => chunks.join("") };
+  return { child, ...watchOutput(child) };
 }
 
 async function build(folder: string) {
@@ -99,21 +96,15 @@ async function build(folder: string) {
   expect(await exited, output()).toBe(0);
 }
 
-async function start(folder: string) {
-  const server = next(folder, ["start", "-H", "127.0.0.1", "-p", "0"], ENV);
-  const address = await vi.waitFor(
-    () => {
-      const found = /http:\/\/127\.0\.0\.1:\d+/.exec(server.output());
-      if (!found) throw new Error(`no address in: ${server.output()}`);
-      return found[0];
-    },
-    { timeout: 30_000, interval: 50 },
-  );
+async function start(folder: string, env: NodeJS.ProcessEnv = ENV) {
+  const server = next(folder, ["start", "-H", "127.0.0.1", "-p", "0"], env);
+  const address = await server.until((text) => /http:\/\/127\.0\.0\.1:\d+/.exec(text)?.[0]);
   const get = (path: string, headers = {}) => fetch(`${address}${path}`, { headers });
   const entries = () =>
     server
       .output()
       .split("\n")
+      .slice(0, -1) // The last line may not be complete yet.
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line) as { msg: string; err?: object } & Record<string, unknown>);
   return { ...server, get, entries };
@@ -143,22 +134,20 @@ describe("a production build with the console guard", () => {
     expect((await server.get(`/?q=${MARKER}`)).status).toBe(500);
     expect((await server.get(`/fail?code=${MARKER}`)).status).toBe(500);
 
-    await vi.waitFor(() => {
-      const errors = server.entries().filter((entry) => entry.err);
-      expect(errors.length).toBeGreaterThanOrEqual(2);
-      expect(errors[0]).toMatchObject({ level: "error", err: { class: "Error" } });
-    });
+    const errors = () => server.entries().filter((entry) => entry.err);
+    await server.until(() => errors().length >= 2);
+    expect(errors()[0]).toMatchObject({ level: "error", err: { class: "Error" } });
     expect(server.output()).not.toContain(MARKER);
   });
 
   test("a late rejection prints no marker", async () => {
     expect((await server.get("/late")).status).toBe(200);
 
-    await vi.waitFor(() => {
+    await server.until(() => {
       const messages = server.entries().map((entry) => entry.msg);
-      expect(messages).toContain("unhandled rejection");
-      expect(messages).toContain("uncaught exception");
-      expect(messages).toContain("process warning");
+      return ["unhandled rejection", "uncaught exception", "process warning"].every((message) =>
+        messages.includes(message),
+      );
     });
     expect(server.output()).not.toContain(MARKER);
     expect((await server.get("/id")).status).toBe(200);
@@ -171,10 +160,9 @@ describe("a production build with the console guard", () => {
 
     expect(kept).toBe(given);
     expect(replaced).toMatch(UUID);
-    await vi.waitFor(() => {
+    await server.until(() => {
       const ids = server.entries().map((entry) => entry.requestId);
-      expect(ids).toContain(given);
-      expect(ids).toContain(replaced);
+      return ids.includes(given) && ids.includes(replaced);
     });
     expect(server.output()).not.toContain(MARKER);
   });
@@ -215,11 +203,10 @@ describe("a production build with the console guard", () => {
   test.each(["", "?sslmode=disable", `?sslmode=require&${MARKER}`])(
     "web does not start in production with the database address ending %j",
     async (query) => {
-      const { child, exited, output, connections } = await startInProduction(query);
+      const { exited, output, connections } = await startInProduction(query);
 
-      // A `web` that does start would never end.
-      await vi.waitFor(() => expect(child.exitCode ?? output()).toBe(1), { timeout: 30_000 });
-      await exited;
+      // A `web` that does start would never end, and this test would reach its limit.
+      expect(await exited, output()).toBe(1);
       expect(output()).toContain("DATABASE_URL m");
       expect(output()).not.toContain(MARKER);
       expect(connections()).toBe(0);
@@ -227,25 +214,19 @@ describe("a production build with the console guard", () => {
   );
 
   test("web starts in production with checked TLS and opens no connection yet", async () => {
-    const { output, connections } = await startInProduction("?sslmode=verify-full");
+    const { output, until, connections } = await startInProduction("?sslmode=verify-full");
 
-    await vi.waitFor(() => expect(output()).toContain("Ready in"), { timeout: 30_000 });
+    await until((text) => text.includes("Ready in"));
     expect(output()).not.toContain(MARKER);
     expect(connections()).toBe(0);
   });
 
   test("LOG_LEVEL reaches the routes", async () => {
     await stop(server);
-    const env = { ...ENV, LOG_LEVEL: "error" };
-    const quiet = next(folder, ["start", "-H", "127.0.0.1", "-p", "0"], env);
-    const address = await vi.waitFor(() => {
-      const found = /http:\/\/127\.0\.0\.1:\d+/.exec(quiet.output());
-      if (!found) throw new Error("no address yet");
-      return found[0];
-    });
-    await fetch(`${address}/id`);
-    await fetch(`${address}/fail`);
-    await vi.waitFor(() => expect(quiet.output()).toContain("error on the console"));
+    const quiet = await start(folder, { ...ENV, LOG_LEVEL: "error" });
+    await quiet.get("/id");
+    await quiet.get("/fail");
+    await quiet.until((text) => text.includes("error on the console"));
     expect(quiet.output()).not.toContain("request finished");
     await stop(quiet);
   });
@@ -259,10 +240,10 @@ test("without the guard Next.js prints the marker", async () => {
   await server.get("/");
   await server.get("/fail");
   await server.get("/late");
-  await vi.waitFor(() => {
-    for (const text of ["page of", "late", "thrown late", "warning of"]) {
-      expect(server.output()).toContain(`${text} ${MARKER}`);
-    }
-  });
+  await server.until((output) =>
+    ["page of", "late", "thrown late", "warning of"].every((text) =>
+      output.includes(`${text} ${MARKER}`),
+    ),
+  );
   await stop(server);
 });

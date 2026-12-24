@@ -9,6 +9,8 @@
 
 Checked against `build/devboard` at `5cc8864`. Line numbers refer to that commit.
 
+> **[Added 2026-12-24, second addition]** §9 is new. It adds three decisions: rows B (7 details as they are built), rows E (6 technical rules for later tasks) and DG-5 (wide tables on a phone). It also solves C-1. Group A and DG-1 to DG-4 are unchanged, so an answer to them stays valid.
+
 ## Summary for the user
 While M0 was built, the approved documents were silent, unclear or contradictory in 19 places (`docs/reports/implementation-report.md` §7). The tasks T-025 (database tables) and T-145 (menus and toasts) found some more. **You need to make five decisions: one for the whole of group A, and four small choices.**
 
@@ -255,5 +257,234 @@ After the decision, for the accepted items only:
 | User | **DG-2:** "GitHub returned an error", without a number | Accept | Pending | Pending |
 | User | **DG-3:** progress only for syncs that the owner starts | Accept | Pending | Pending |
 | User | **DG-4:** separate counters for IPv4 and IPv6 | Accept | Pending | Pending |
+| User | **Rows B:** B-1 to B-7, describe what is built [Added 2026-12-24, second addition] | Accept all | Pending | Pending |
+| User | **Rows E:** E-1 to E-6, technical rules for later tasks, with C-1 [Added 2026-12-24, second addition] | Accept all | Pending | Pending |
+| User | **DG-5:** wide tables scroll inside their own box [Added 2026-12-24, second addition] | Accept | Pending | Pending |
 | None | **C-1 to C-4:** nothing to decide now. C-1 comes back with a solution | None | None | None |
 | Orchestrator | **No approval recorded.** No approval command was run | None | None | None |
+
+## 9. Second addition
+[Added 2026-12-24, second addition]
+
+Checked against `build/devboard` at `dc18b14`. The tables of T-026 are not merged yet. Their lines refer to its branch, commit `bb36816`.
+
+**Names.** "Rows B-1 to B-7" are new and describe what is built. They have nothing to do with the heading "Group B" in §2, whose items are DG-1 to DG-4.
+
+| Decision | Question | We recommend |
+|---|---|---|
+| **Rows B** | May the documents describe 7 more details as they are built? Nothing in the app changes | Accept in one go |
+| **Rows E** | May 6 technical rules for later tasks be added? None of them is built yet | Accept in one go |
+| **DG-5** | Wide tables on a phone: break words, or swipe sideways inside the table? | Swipe sideways |
+
+Rows B and E are technical. Only DG-5 is a matter of taste.
+
+### Rows B — Describe what is built
+**One decision for all rows. Recommendation: accept.** If a row is rejected, somebody has to say what the code should do instead.
+
+| # | Approved text | Built today | Proposed text | For you |
+|---|---|---|---|---|
+| **B-1** (T-028, 1) | ADR-0003 does not say what the owner check does while the database is down. NR-015: "pages show S8 without internals" | The API answers `500`, with or without a valid session, and pages throw the error that leads to S8. Nobody gets in (`require-owner.ts`, line 21; `owner-page.ts`, line 21; `define-route.ts`, line 198) | ADR-0003: "If the database cannot be read, the check fails with `500`, not `401`" | You see an error page and are not sent to sign in for no reason |
+| **B-2** (T-028, 2) | ADR-0003, line 34: "Idle limit 7 days". Nothing on how often the last use is saved | At most once an hour (`session.ts`, line 11; `sessions.ts`, lines 37 and 44 to 49) | "The last use is saved at most once an hour, so a session can end up to 1 hour early, never late" | After almost 7 days without a visit you may have to sign in up to an hour earlier |
+| **B-3** (T-028, 3) | ADR-0003, line 33, lists the attributes of the cookie, but no lifetime | `Max-Age` of 30 days (`session.ts`, line 45) | "`Max-Age` is the absolute limit, 30 days. The server alone enforces the idle limit" | You stay signed in after you close the browser, within the same limits |
+| **B-4** (T-028, 5) | ADR-0003, line 44: "Requests with a body must be `application/json`" | `415` only where the contract has a body. Elsewhere a body is never read (`define-route.ts`, line 242; `body.ts`, line 19) | "… on routes that take a body. Other routes never read one" | Nothing new. The CSRF check applies to every change as before |
+| **B-5** (T-036, 3) | design-system §2 has no icon for two states: an app that was never synced, and a status that cannot be read | `circle-minus` for "Not synced yet", `circle-question-mark` for "Sync status unavailable" (`freshness-indicator.tsx`, lines 27 and 28) | Two rows in that table, both in the quiet colour of "Fresh" | Two more icons, always with their text or name |
+| **B-6** (T-036, 6) | design-system §7, EmptyState: "compact (in table/card)", without sizes | Tile 40 px, icon 20 px, heading 16 px (`empty-state.tsx`, lines 50, 54 and 65) | Those values | Nothing new |
+| **B-7** (T-036, S6) | ux-spec, line 393 (S6): "icon + '4 min ago'". R-036: "Synced 4 min ago" | "Synced 4 min ago" everywhere (`messages/en.json`, `sync.synced`) | ux-spec: "Synced 4 min ago" | The same words in every place |
+
+### Rows E — Technical rules for later tasks
+**One decision for all rows. Recommendation: accept.** These rows describe nothing that exists. They fill gaps that the tasks would otherwise have to guess.
+
+| # | Gap | Proposed rule | Task | For you |
+|---|---|---|---|---|
+| **E-1** (C-1) | No document says where the "stored cursor" of ADR-0005 is | Use `apps.last_synced_at` minus 10 minutes, with the six rules below. No new column | T-049, T-052, T-053 | Nothing you can see. At worst an item appears a day late |
+| **E-2** (T-026) | `releases` has no `renderer_version`, although ADR-0006 and NR-010 ask to render stored sources again. It also cannot say why notes are missing, although both texts exist ("larger than 1 MB", "took too long to process") | Two columns that may be empty, `renderer_version` and `warning_code`, with the same types and check as in `repo_documents`. See below | See below | Release notes follow later safety fixes, and a missing text has the right reason |
+| **E-3** (T-036) | `EmptyState` needs a heading and a sentence, but seven texts, and `onboarding.scope.empty` as an eighth, are one text | The rule and texts below | T-081 and the later panels | The same words. One sentence is new |
+| **E-4** (T-036) | `Prose` takes "from {source}" from the texts of the roadmap (`prose.tsx`, line 48), also for release notes | A neutral key `common.source` with the same text | T-081 | Nothing |
+| **E-5** (T-028, note on T-059) | `/github/setup` needs a session, but the contract has no answer without one, and no `500` | "Without a session: `303` to `/sign-in`." Add `500` to the contract. See below | T-059 | If your session ends while you are on GitHub, you land on the sign-in page and not on a page of raw text |
+| **E-6** (T-028, 4) | No document says what happens to old sessions when `OWNER_GITHUB_ID` changes. **The code has a gap, see below** | "A sign-in by another account than the stored owner first deletes all sessions, in the same transaction" | T-029 | Nobody who owned this DevBoard before gets back in |
+
+#### E-1 — Up to where issues and pull requests are read
+**This is a purely technical matter.** You could not see a difference between the two ways. It needs your approval only because ADR-0005 is approved.
+
+**GitHub's side, checked in its public GraphQL schema on 2026-12-24:** issues can be filtered by "updated at or after" (`IssueFilters.since`). Pull requests cannot. They can only be sorted by the time of their last update, so they are read newest first until the first one that is older than the limit.
+
+**Does `last_synced_at` do the job?**
+
+| Question | Answer |
+|---|---|
+| Is it the start time of a stored sync? | Yes, by ADR-0005 and R-031. The column has no writer yet |
+| Does it move when only a part was stored? | Not by the approved rules: everything of an app is stored in one transaction, and a sync that an outage or a limit ends stores nothing. One case is not covered: GraphQL can answer `200` with errors and a part of the data. Rule 2 |
+| More items than fit on one page? | Safe only if all pages are read. Rule 2 |
+| An item that changes during the sync? | Its time is later than the start, so the next sync reads it |
+| Different clocks? | Up to 10 minutes are covered. If the database clock is further ahead of GitHub's, changes are missed until the daily full pass |
+| A renamed or transferred repository? | The ID stays the same, so the row and its time stay valid. If access is lost, the app is deleted, and a later import starts from the beginning |
+| An interrupted import? | The time is still empty, so everything is read again. An import reads several repositories together, so the start must be the time before the first of these requests. Rule 1 |
+| A sync that finds nothing new? | **The weak point.** The time then moves although no item was read. If GitHub's first answer shows a change before its GraphQL answer does, the item is skipped. Rule 4 |
+| Does the daily full pass repair what was missed? | **Not as written.** ADR-0005 only says that it ignores the validators. It would still read only recent changes. R-031 needs more: a review that did not change `updated_at` must be found. Rule 5 |
+
+**Proposed text for ADR-0005:**
+1. "The limit is `last_synced_at` minus 10 minutes. Empty means: read all open items. `last_synced_at` is taken before the first request whose answer is stored."
+2. "All pages up to the limit are read. A missing page, or an answer with errors, makes the sync fail, and nothing is stored."
+3. "Items are read in every state, so a closed item is noticed. Reading one twice changes nothing."
+4. "The issues probe returns the item that changed last. If that item is newer than the limit and the read did not return it in at least that version, the new validator is not stored. The next sync then reads again."
+5. "The daily full pass ignores the limit as well as the validators and reads all open items."
+6. "An item that is open in DevBoard, but missing from that complete list, is read by its number. If GitHub no longer has it in this repository, it is deleted." Without this rule, an issue that was deleted or moved on GitHub would wait in the inbox for ever, because it never counts as updated.
+
+**The alternative: a column of its own**, `apps.items_synced_until`, written only when items were really read.
+
+| | `last_synced_at` (recommended) | Own column |
+|---|---|---|
+| Migration | None | A small one |
+| A sync that finds nothing new | Needs rule 4 | The limit stays where it is. The missed item comes with the next change, or with the full pass |
+| Rules 1, 2, 3, 5 and 6 | Needed | Needed as well |
+| Risk | One value has two uses. Whoever changes the meaning of the age later also changes what is read | Two times that can drift apart |
+
+**Recommendation: `last_synced_at`.** The column would save only rule 4, and rule 4 finds the item with the next sync instead of the next change. If T-053 shows that rule 4 does not work, the column can be added later without loss: empty means read everything.
+
+`architecture.md` §6 gets one more sentence at `last_synced_at`: "also the limit for reading issues and pull requests (ADR-0005)".
+
+#### E-2 — Two columns for release notes
+- **Why not without columns?** Nothing would say which notes were rendered by an old version, and "too large" could only be guessed from an empty field.
+- **Migration:** if T-026 is not merged when you decide, the columns go into its `0003_content`, and there is no further migration. If it is merged, a new small task adds them in a migration of its own, with the next free number, before T-052. T-026 need not wait. Nothing is deployed, so no data is at risk.
+- **Later tasks:** T-052 stores the two values. T-051 renders old release notes again together with old documents, because only its file may mark HTML as safe. T-084 shows the text for the code.
+- **Codes:** `too_large` and `too_slow`.
+
+#### E-3 — Empty states
+**Rule:** the first sentence is the heading, without its full stop. The rest is the sentence below. A text without a second sentence stays a plain line inside its panel and does not use `EmptyState`. The keys are `empty.heading` and `empty.body`, as in `overview.empty`.
+
+| Key | Heading | Sentence |
+|---|---|---|
+| `appDetail.roadmap.empty` | No roadmap found | DevBoard looked in ROADMAP.md, docs/roadmap.md, docs/product/roadmap.md, the PRD's Release plan, and GitHub milestones. |
+| `appDetail.journeys.empty` | No user journeys found | Checked docs/product/prd.md, docs/ux/user-journeys.md, docs/design/ux-spec.md. |
+| `appDetail.releases.empty` | No published releases yet | Releases you publish on GitHub appear here. |
+| `syncCenter.empty` | No apps to sync | Import repositories, or unhide an app, to start syncing. |
+| `onboarding.scope.empty` | No repositories were shared with DevBoard | Adjust the GitHub App's repository access, then come back. |
+| `appDetail.community.empty` | No open issues or pull requests | **New:** New issues and pull requests appear here after the next sync. |
+| `appDetail.trends.empty` | Plain line: "No history yet". R-026 shows it beside the current value, so the panel is not empty | None |
+| `responseTime.empty` | Plain line: "No community issues or PRs were answered in this period." It has 55 characters, and a heading may have 50 | None |
+
+The requirements that quote these texts then name the heading and the sentence separately.
+
+#### E-5 — Return from GitHub without a session
+The contract already allows `303`. The route kit answers `401` today (`guards/owner.ts`, line 8), and a browser shows that as raw text, the same problem as in C-2. T-059 therefore needs a small option in the route kit, which is critical code and needs tests for 100% of its lines and branches.
+
+**Alternative:** only add `401` and `500` to the contract. That needs no new code, but leaves you on the raw text.
+
+The two sign-in routes, `/auth/github/start` and `/auth/github/callback`, have no `500` in the contract either. T-029 has to send failures back to `/sign-in`, as in C-2.
+
+#### E-6 — Sessions of a previous owner
+**Built today:** a session counts only while the stored profile has the ID in `OWNER_GITHUB_ID` (`sessions.ts`, line 41). After a change of the setting, the old sessions are refused.
+
+**The gap:** a session row does not say whose it is (`core.ts`, lines 89 to 97). When the new owner signs in, the stored profile gets the new ID. From then on **the old sessions of the previous owner are valid again**, until they are 7 days unused or 30 days old. This was read in the code, not tried out. Nobody can sign in yet, so nobody is affected today.
+
+**Proposed:** the rule in the table, for T-029. `endAllSessions()` already exists (`sessions.ts`, line 76). Without the rule, the comment in line 27 of that file is wrong. This row should not be taken out.
+
+### DG-5 — Wide tables from your repositories on a phone
+**Question: should a wide table in a roadmap or in release notes break words so that it fits, or keep its words whole and let you swipe sideways inside the table?**
+
+| | |
+|---|---|
+| Approved text | None for such tables. NR-019: "320 to 1440 px and up without overflow", which is about the page. design-system §8 turns DevBoard's own tables into lists, but these come from your files |
+| Built today | Everything wraps, also inside words, so nothing scrolls (`prose.tsx`, lines 16 to 18, 27 and 28). T-036 reports that seven columns at 320 px break inside words |
+| What WCAG 2.2 says | Criterion 1.4.10 (Reflow) forbids scrolling in two directions, except for content that needs two dimensions. It names "data tables (not individual cells)" as such content. So both ways are allowed, but the text of a single cell must still fit the screen. A box that scrolls must also work with the keyboard (2.1.1) |
+
+| Way | Good | Bad |
+|---|---|---|
+| **1. Swipe inside the table** (recommended) | Words stay whole, and the page itself never moves sideways | You see only a part of a wide table at once. Needs a focusable, named box around each table |
+| 2. Break words (today) | Everything is visible, no more work | Wide tables are hard to read on a phone |
+| 3. Turn rows into lists | Good to read when the first row holds the names | Unreliable for tables that other people wrote. The most work |
+
+**Proposed text**, design-system §7, Prose: "Code wraps. A table keeps its words whole. If it is then wider than the text, it scrolls inside its own box, which has a name and can be reached by keyboard. A cell is never wider than the box."
+
+**What changes for you:** only wide tables on narrow screens. Small tables look as they do now.
+
+**Cost:** T-050 adds the box as one of its own changes to the HTML, and the sanitiser must let it pass. `prose.tsx` gets new rules for tables and a browser test at 320 px. T-050 has not started, so this is the cheap moment. **If rejected:** way 2 is written down, and nothing is built.
+
+### No decision needed
+| # | Gap | Why no decision |
+|---|---|---|
+| **C-1** | The sync cursor | Now solved by E-1 |
+| **C-5** | Nothing deletes expired session rows yet (T-028, note on T-114) | The approved text asks for it: architecture §6 limits them to 7 and 30 days, and NR-013 says that "every period of architecture §6 is applied by the daily `maintenance` run". T-114 builds it, with a test for sessions. Until then the rows hold only a hash and open nothing |
+
+### Impact
+- **Documents:** ADR-0003 (B-1 to B-4, E-6), ADR-0005 (E-1), architecture §6 (E-1, E-2), design-system §2 and §7 (B-5, B-6, DG-5), ux-spec S1, S3 and S6 (B-7, E-3), R-018, R-019, R-021, R-024, R-004 and R-034 where they quote the texts (E-3), API contract (E-5). The PRD does not change.
+- **Route:** design (B-5 to B-7, E-3, DG-5) and architecture (the rest), then specification.
+
+| Item | Must be decided before | Blocked today? |
+|---|---|---|
+| E-1 | T-049, T-052, T-053 | T-053 is also blocked by RF-1. Rule 5 needs the column `last_full_sync_at` of T-156, which waits for RF-1 too |
+| E-2 | T-052, then T-051 and T-084 | T-052 waits for T-026 anyway |
+| E-3, E-4 | T-081, T-084 and the later panels | No |
+| E-5 | T-059 | No |
+| **E-6** | **T-029** | No, but T-029 is the first task that lets anybody in |
+| DG-5 | T-050 | No. T-050 waits for T-026 |
+| Rows B | None | No |
+
+### Acceptance criteria
+```gherkin
+# E-1, R-031, NR-016
+Scenario: An item changes during a sync
+  Given an issue that is updated after the sync started and after its page was read
+  Then the next sync stores the new version
+
+Scenario: A part of the items cannot be read
+  When a page is missing or GraphQL answers with errors
+  Then nothing is stored, and `last_synced_at` and the validators stay as they were
+
+Scenario: GraphQL is behind the probe
+  Given the probe shows an issue that the GraphQL answer does not hold yet
+  Then the validator of the probe is not stored, and the next sync finds the issue
+
+Scenario: The full pass finds what has no new date
+  Given a review that did not change `updated_at`, and an open issue that was deleted on GitHub
+  When the daily full pass has run
+  Then the review is stored and the issue is gone from the inbox
+
+# E-2, NR-010, R-021
+Scenario: Release notes after a new pipeline version
+  When `renderer_version` changes
+  Then stored release notes are rendered again without a request to GitHub
+
+Scenario Outline: Release notes that cannot be shown
+  Given notes that <problem>
+  Then the tab says <text>
+  Examples:
+    | problem                    | text                                                              |
+    | are larger than 1 MB       | The release notes aren't shown: they are larger than 1 MB.        |
+    | take more than 5 seconds   | The release notes aren't shown: they took too long to process.    |
+
+# E-5, R-003
+Scenario: Return from GitHub without a session
+  When `/github/setup` is opened without a session
+  Then the answer is `303` to `/sign-in`
+
+# E-6, NR-008
+Scenario: The owner changes
+  Given a session of the previous owner
+  When `OWNER_GITHUB_ID` changes and the new owner signs in
+  Then the old session is refused, before and after that sign-in
+
+# DG-5, NR-019, NR-025
+Scenario: A table with seven columns at 320 px
+  Then no word that fits the box is broken, the page does not scroll sideways, and the table scrolls by touch and by keyboard
+```
+
+### Tasks (draft)
+After the decision, for the accepted items only:
+- [ ] Edit the approved texts, through the stages above
+- [ ] E-1: tests and rules in `specs/tasks.md` for T-049 (order, all pages, errors), T-052 (validator) and T-053 (limit, full pass, missing items)
+- [ ] E-2: the two columns, in `0003_content` or in a new small task before T-052
+- [ ] E-3 and E-4: add `messages/en.json` and `prose.tsx` to the files of T-081
+- [ ] E-5: `500` in `specs/api/openapi.yaml`, and the route kit in the files of T-059
+- [ ] E-6: one more test for T-029
+- [ ] DG-5: the box in T-050, the rules in `prose.tsx`
+
+### Risks and what was not verified
+- **E-1:** how long GitHub's GraphQL can be behind its REST answers is not documented on the pages read. The 10 minutes are a choice, not a measured value. T-136, the live check, can measure it.
+- **E-1, rule 6:** how GraphQL answers for an issue that was moved to another repository was not checked. T-049 has to find out.
+- **E-6** was found by reading. No test was run for it.
+- **B-1:** S8 is not built yet (T-108), so only the error behind it was checked.
+- **DG-5:** the broken words were reported by T-036 and not looked at again.
+- No test, build or browser was run for this addition, because only this document changed.
+
+**Sources:** hand-backs of T-026, T-028 and T-036. GitHub: https://docs.github.com/public/fpt/schema.docs.graphql. WCAG 2.2, 1.4.10: https://www.w3.org/WAI/WCAG22/Understanding/reflow.html. Both read on 2026-12-24.

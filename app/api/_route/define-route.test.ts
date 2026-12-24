@@ -329,52 +329,198 @@ describe("guards", () => {
   });
 });
 
+describe("access that got past the types", () => {
+  const define = (definition: object) => () =>
+    defineRoute({ route: EXCLUDED, handler: () => noContent(), ...definition });
+
+  it.each(["Owner", "private", "", "PUBLIC", " public", null, true, ["public"]])(
+    "fails at load for the unknown access %j",
+    (access) => {
+      expect(define({ access })).toThrow(/access/);
+    },
+  );
+
+  it.each([
+    ["no check of the signature", { verifySignature: undefined }],
+    ["no header", { signatureHeader: "" }],
+    ["no test of the configuration", { isConfigured: undefined }],
+  ])("fails at load for a signature route with %s", (_, change) => {
+    expect(define({ ...signed, ...change })).toThrow(/signature/);
+  });
+
+  it("fails at load when a signature check stands on another route, where it never runs", () => {
+    expect(define({ access: "public", verifySignature: () => true })).toThrow(/signature/);
+  });
+
+  it("a definition that changes later keeps its owner check", async () => {
+    const definition = { route: EXCLUDED, handler: () => noContent() } as const;
+    const route = defineRoute(definition);
+    Object.assign(definition, { access: "public" });
+
+    await route(get(EXCLUDED), withParams());
+
+    expect(checkOwner).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["false", false],
+    ["an answer", new Response()],
+  ])("a guard that returns %s instead of throwing lets nobody in", async (_, result) => {
+    vi.mocked(checkOwner).mockResolvedValue(result as unknown as undefined);
+
+    expect((await listExcluded(get(EXCLUDED), withParams())).status).toBe(500);
+  });
+});
+
+const verifySignature = vi.fn<(input: object) => boolean | Promise<boolean>>();
+const isConfigured = vi.fn(() => true);
+const signed = {
+  access: "signature",
+  signatureHeader: "X-Hub-Signature-256",
+  isConfigured,
+  verifySignature,
+} as const;
+
 describe("routes with a signature", () => {
-  const verifySignature = vi.fn();
   const handler = vi.fn(() => new Response(null, { status: 202 }));
   const webhook = defineRoute({
+    ...signed,
     route: WEBHOOK,
-    access: "signature",
-    verifySignature,
     body: z.looseObject({}),
     handler,
   });
+  const SIGNATURE = { "X-Hub-Signature-256": "sha256=fake", "X-Request-Id": REQUEST_ID };
+  const deliver = (body = '{ "a":1 }', headers: Record<string, string> = SIGNATURE) =>
+    webhook(jsonRequest(WEBHOOK, body, headers), withParams());
+  const audit = vi.fn();
+  const refusal = (reason: string) => [
+    "security event",
+    {
+      action: "webhook_refusal",
+      requestId: REQUEST_ID,
+      actor: "unverified",
+      result: "refused",
+      reason,
+    },
+  ];
 
   beforeEach(() => {
-    verifySignature.mockReset();
+    verifySignature.mockReset().mockReturnValue(true);
+    isConfigured.mockReset().mockReturnValue(true);
     handler.mockClear();
+    audit.mockReset();
+    vi.spyOn(logger, "audit").mockImplementation(audit);
   });
 
   it("check the raw bytes and need no owner and no CSRF check", async () => {
-    const answer = await webhook(jsonRequest(WEBHOOK, '{ "a":1 }'), withParams());
+    const answer = await deliver();
 
     await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 202 });
-    const [input] = verifySignature.mock.calls[0] as [{ rawBody: Uint8Array; headers: Headers }];
+    expect(verifySignature).toHaveBeenCalledExactlyOnceWith({
+      signature: "sha256=fake",
+      rawBody: expect.any(Uint8Array) as unknown,
+      requestId: REQUEST_ID,
+    });
+    const [input] = verifySignature.mock.calls[0] as [{ rawBody: Uint8Array }];
     expect(new TextDecoder().decode(input.rawBody)).toBe('{ "a":1 }');
-    expect(input.headers.get("content-type")).toBe("application/json");
     expect(checkRateLimit).toHaveBeenCalledOnce();
     expect(checkCsrf).not.toHaveBeenCalled();
     expect(checkOwner).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
   });
 
-  it("refuse a wrong signature before they parse the body", async () => {
+  it.each([false, undefined, null, 1, "true", {}])(
+    "only true lets a delivery in, and not %j",
+    async (result) => {
+      verifySignature.mockReturnValue(result as boolean);
+
+      // The body is not valid JSON, which must not be noticed before the signature.
+      const answer = await deliver("{");
+
+      await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 401 });
+      expect(await answer.json()).toMatchObject({ code: "invalid_signature" });
+      expect(handler).not.toHaveBeenCalled();
+      expect(audit.mock.calls).toEqual([refusal("wrong_signature")]);
+    },
+  );
+
+  it("a check that throws invalid_signature refuses and is recorded in the same way", async () => {
     verifySignature.mockRejectedValue(new ProblemError("invalid_signature"));
 
-    const answer = await webhook(jsonRequest(WEBHOOK, "{"), withParams());
+    expect((await deliver()).status).toBe(401);
+    expect(audit.mock.calls).toEqual([refusal("wrong_signature")]);
+  });
+
+  it("a check that fails gives 500 and is no refusal of the sender", async () => {
+    verifySignature.mockRejectedValue(new Error("marker"));
+
+    expect((await deliver()).status).toBe(500);
+    expect(handler).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no signature", {}],
+    ["an empty signature", { "X-Hub-Signature-256": "" }],
+  ])("refuse %s before the body is read", async (_, headers) => {
+    const chunked = chunkedRequest(WEBHOOK, new Uint8Array(KB), {
+      headers: { "X-Request-Id": REQUEST_ID, ...headers },
+    });
+
+    const answer = await webhook(chunked.request, withParams());
 
     await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 401 });
-    expect(handler).not.toHaveBeenCalled();
+    expect(chunked.sent()).toBe(0);
+    expect(verifySignature).not.toHaveBeenCalled();
+    expect(audit.mock.calls).toEqual([refusal("missing_signature")]);
   });
 
   it("read up to 5 MB, and no more", async () => {
-    const large = chunkedRequest(WEBHOOK, new Uint8Array(KB).fill(0x20), { parts: 5 * KB });
+    const part = new Uint8Array(KB).fill(0x20);
+    const large = chunkedRequest(WEBHOOK, part, { parts: 5 * KB, headers: SIGNATURE });
     expect((await webhook(large.request, withParams())).status).toBe(400);
     expect(large.isCancelled()).toBe(false);
+    expect(audit).not.toHaveBeenCalled();
 
-    const tooLarge = chunkedRequest(WEBHOOK, new Uint8Array(KB).fill(0x20));
+    const tooLarge = chunkedRequest(WEBHOOK, part, { headers: SIGNATURE });
     const answer = await webhook(tooLarge.request, withParams());
     await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 413 });
     expect(tooLarge.sent()).toBe(5 * KB + 1);
+    expect(audit.mock.calls).toEqual([refusal("too_large")]);
+  });
+
+  it("answer 404 without a secret, read nothing and record nothing", async () => {
+    isConfigured.mockReturnValue(false);
+    const chunked = chunkedRequest(WEBHOOK, new Uint8Array(KB));
+
+    const answer = await webhook(chunked.request, withParams());
+
+    await expectContractResponse(answer, { method: "POST", path: WEBHOOK, status: 404 });
+    expect(chunked.sent()).toBe(0);
+    expect(audit).not.toHaveBeenCalled();
+  });
+});
+
+describe("a handler without a usable answer", () => {
+  const used = async () => {
+    const answer = new Response("marker");
+    await answer.text();
+    return answer;
+  };
+
+  it.each<[string, () => unknown]>([
+    ["nothing", () => undefined],
+    ["a plain object", () => ({ status: 200 })],
+    ["Response.error()", () => Response.error()],
+    ["an answer that was already read", used],
+  ])("gives 500 with a problem, no-store and one log line for %s", async (_, handler) => {
+    const route = defineRoute({ route: EXCLUDED, handler: handler as () => Response });
+
+    const answer = await route(get(EXCLUDED), withParams());
+
+    await expectContractResponse(answer, { method: "GET", path: EXCLUDED, status: 500 });
+    expect(answer.headers.get("cache-control")).toBe("private, no-store");
+    expect(lines).toMatchObject([{ level: "error", status: 500, route: EXCLUDED }]);
   });
 });
 

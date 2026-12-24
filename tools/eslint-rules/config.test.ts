@@ -1,0 +1,119 @@
+import { beforeAll, describe, expect, test } from "vitest";
+
+import { lintProject } from "./testing/lint-project";
+
+const LINT_TIMEOUT = 120_000;
+
+const ENV = "export const value = process.env.VALUE;\n";
+const FETCH = `export const load = () => fetch("/healthz");\n`;
+const SQL = `declare const sql: { raw(text: string): string };\nexport const query = sql.raw("select 1");\n`;
+const COLOR = `export const Box = () => <div className="text-[#fff]" />;\n`;
+const LENGTH = `export const Box = () => <div className="w-[37px]" />;\n`;
+const TEXT = `export const Box = () => <p>Save</p>;\n`;
+const HTML = `export const Box = ({ html }: { html: string }) => (
+  <div dangerouslySetInnerHTML={{ __html: html }} />
+);\n`;
+const SCRIPT = `export const Theme = ({ code, nonce }: { code: string; nonce: string }) => (
+  <script nonce={nonce} dangerouslySetInnerHTML={{ __html: code }} />
+);\n`;
+const JOB = `declare const boss: { work(name: string): void };\nboss.work("app-sync");\nexport {};\n`;
+const importOf = (name: string) => `import value from "${name}";\n\nexport default value;\n`;
+
+type Case = [rule: string, path: string, code: string];
+
+const REPORTED: Case[] = [
+  ["devboard/no-raw-visual-values", "components/ui/color.tsx", COLOR],
+  ["devboard/no-raw-visual-values", "features/inbox/ui/length.tsx", LENGTH],
+  ["devboard/no-raw-visual-values", "app/(owner)/length.tsx", LENGTH],
+  ["devboard/no-raw-visual-values", "lib/color.ts", `export const accent = "#ff0000";\n`],
+  ["devboard/no-literal-text", "components/devboard/text.tsx", TEXT],
+  ["devboard/no-literal-text", "features/inbox/ui/text.tsx", TEXT],
+  ["devboard/no-literal-text", "app/(owner)/text.tsx", TEXT],
+  ["devboard/no-raw-sql", "features/inbox/infrastructure/sql.ts", SQL],
+  ["devboard/no-raw-sql", "platform/db/sql.ts", SQL],
+  ["devboard/no-raw-sql", "worker/sql.ts", SQL],
+  ["devboard/no-process-env", "app/env.ts", ENV],
+  ["devboard/no-process-env", "platform/db/env.ts", ENV],
+  ["devboard/no-process-env", "worker/env.ts", ENV],
+  ["devboard/no-process-env", "db/env.ts", ENV],
+  ["devboard/no-process-env", "instrumentation.ts", ENV],
+  ["devboard/no-process-env", "next.config.ts", ENV],
+  ["devboard/no-process-env", "tools/github-app/env.ts", ENV],
+  ["devboard/no-direct-fetch", "features/inbox/ui/fetch.ts", FETCH],
+  ["devboard/no-direct-fetch", "features/packages/infrastructure/fetch.ts", FETCH],
+  ["devboard/no-direct-fetch", "worker/fetch.ts", FETCH],
+  ["devboard/no-direct-fetch", "tools/github-app/fetch.ts", FETCH],
+  ["devboard/allowed-packages", "app/font.ts", importOf("next/font/google")],
+  ["devboard/allowed-packages", "lib/package.ts", importOf("lodash")],
+  ["devboard/allowed-packages", "platform/http/package.ts", importOf("msw")],
+  ["devboard/allowed-packages", "tools/github-app/package.ts", importOf("msw")],
+  ["devboard/allowed-packages", "tests/unit/package.test.ts", importOf("lodash")],
+  ["devboard/allowed-packages", "features/inbox/domain/react.ts", importOf("react")],
+  ["devboard/allowed-packages", "features/inbox/domain/next.ts", importOf("next/headers")],
+  ["devboard/allowed-packages", "features/inbox/domain/drizzle.ts", importOf("drizzle-orm")],
+  ["react/no-danger", "features/repo-content/ui/html.tsx", HTML],
+  ["no-restricted-syntax", "app/layout.tsx", HTML],
+  ["no-restricted-syntax", "worker/handlers/job.ts", JOB],
+];
+
+const ACCEPTED: Case[] = [
+  ["devboard/no-raw-visual-values", "tests/component/color.test.tsx", COLOR],
+  ["devboard/no-raw-visual-values", "components/ui/box.test.tsx", LENGTH],
+  ["devboard/no-literal-text", "features/inbox/ui/box.test.tsx", TEXT],
+  ["devboard/no-raw-sql", "tests/integration/sql.test.ts", SQL],
+  ["devboard/no-raw-sql", "db/migrate.ts", SQL],
+  ["devboard/no-process-env", "platform/config/index.ts", ENV],
+  ["devboard/no-process-env", "platform/logging/env.test.ts", ENV],
+  ["devboard/no-process-env", "tests/system/env.ts", ENV],
+  ["devboard/no-process-env", "tools/fake-github/env.ts", ENV],
+  ["devboard/no-process-env", "playwright.config.ts", ENV],
+  ["devboard/no-process-env", "drizzle.config.ts", ENV],
+  ["devboard/no-direct-fetch", "platform/http/outbound.ts", FETCH],
+  ["devboard/no-direct-fetch", "platform/github/gateway.ts", FETCH],
+  ["devboard/no-direct-fetch", "tests/integration/fetch.test.ts", FETCH],
+  ["devboard/allowed-packages", "tests/unit/msw.test.ts", importOf("msw")],
+  ["devboard/allowed-packages", "tools/tokens/tokens.test.ts", importOf("style-dictionary")],
+  ["devboard/allowed-packages", "features/inbox/domain/schema.ts", importOf("zod")],
+  ["react/no-danger", "components/devboard/prose.tsx", HTML],
+  ["react/no-danger", "components/ui/chart.tsx", HTML],
+  ["no-restricted-syntax", "platform/jobs/define-job.ts", JOB],
+];
+
+let findings: Map<string, string[]>;
+let layout: Map<string, string[]>;
+
+beforeAll(async () => {
+  [findings, layout] = await Promise.all([
+    lintProject(
+      Object.fromEntries([...REPORTED, ...ACCEPTED].map(([, path, code]) => [path, code])),
+    ),
+    lintProject({
+      "tests/fixtures/http/answer.json": "{}\n",
+      "app/theme.css": ":root {}\n",
+      "app/layout.tsx": SCRIPT,
+      "instrumentation.ts": `export const isNode = process.env.NEXT_RUNTIME === "nodejs";\n`,
+    }),
+  ]);
+}, LINT_TIMEOUT);
+
+describe("eslint.config.mjs", () => {
+  test.each(REPORTED)("%s reports %s", (rule, path) => {
+    expect(findings.get(path)).toEqual([rule]);
+  });
+
+  test.each(ACCEPTED)("%s accepts %s", (_rule, path) => {
+    expect(findings.get(path)).toEqual([]);
+  });
+
+  test("leaves files that are not code alone", () => {
+    expect([...layout.keys()].sort()).toEqual(["app/layout.tsx", "instrumentation.ts"]);
+  });
+
+  test("app/layout.tsx may hold the inline theme script", () => {
+    expect(layout.get("app/layout.tsx")).toEqual([]);
+  });
+
+  test("instrumentation.ts may read NEXT_RUNTIME, which Next.js replaces at build time", () => {
+    expect(layout.get("instrumentation.ts")).toEqual([]);
+  });
+});

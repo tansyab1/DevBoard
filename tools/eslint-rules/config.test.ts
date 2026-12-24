@@ -27,11 +27,16 @@ const RENAMED = `import type { SanitisedHtml as Html } from "@/lib/sanitised-htm
 export const mark = (text: string) => text as Html;\n`;
 const USE = `${BRAND}export const measure = (html: SanitisedHtml): number => html.length;\n`;
 const CONFIG = "export const getConfig = (name: string): unknown => name;\n";
+const LOCK = ["readInstanceState", "writeWithLock", "deleteWithLock"]
+  .map((name) => `export const ${name} = (): void => undefined;\n`)
+  .join("");
 const configOf = (name: string) =>
   `import { getConfig } from "@/platform/config";\n\nexport const config = getConfig(${name});\n`;
 const CALLER = `import { getConfig } from "@/platform/config";
 
 export const start = (name: "web" | "worker"): unknown => getConfig(name);\n`;
+const lockImport = (name: string, from = "@/platform/db/instance-lock") =>
+  `import { ${name} } from "${from}";\n\nexport const value: unknown = ${name};\n`;
 const importOf = (name: string) => `import value from "${name}";\n\nexport default value;\n`;
 
 type Case = [rule: string, path: string, code: string];
@@ -85,6 +90,14 @@ const REPORTED: Case[] = [
   ["react/no-danger", "components/ui/chart.tsx", HTML],
   ["no-restricted-imports", "app/(owner)/parent.ts", importOf("@/lib/../platform/config")],
   ["no-restricted-imports", "app/(owner)/top.ts", importOf("@/../platform/config")],
+  ["no-restricted-imports", "worker/handlers/up.ts", importOf("@/lib/../platform/config")],
+  ["no-restricted-imports", "worker/handlers/write.ts", lockImport("writeWithLock")],
+  [
+    "no-restricted-imports",
+    "worker/handlers/near.ts",
+    lockImport("writeWithLock", "../../platform/db/instance-lock"),
+  ],
+  ["no-restricted-imports", "worker/handlers/delete.ts", lockImport("deleteWithLock")],
   ["no-restricted-syntax", "app/layout.tsx", HTML],
   ["no-restricted-syntax", "worker/handlers/job.ts", JOB],
   ["no-restricted-syntax", "features/repo-content/ui/cast.tsx", CAST],
@@ -129,6 +142,9 @@ const ACCEPTED: Case[] = [
   ["react/no-danger", "components/devboard/prose.tsx", HTML],
   ["no-restricted-imports", "app/(owner)/child.ts", importOf("@/platform/config")],
   ["no-restricted-imports", "app/(owner)/beside.ts", importOf("../(owner)/child")],
+  ["no-restricted-imports", "worker/handlers/read.ts", lockImport("readInstanceState")],
+  ["no-restricted-imports", "worker/heartbeat.ts", lockImport("writeWithLock")],
+  ["no-restricted-imports", "worker/handlers/write.test.ts", lockImport("writeWithLock")],
   ["no-restricted-syntax", "platform/jobs/define-job.ts", JOB],
   ["no-restricted-syntax", "platform/markdown/pipeline.ts", CAST],
   ["no-restricted-syntax", "features/repo-content/infrastructure/documents.ts", CAST],
@@ -143,6 +159,7 @@ beforeAll(async () => {
   [findings, layout] = await Promise.all([
     lintProject({
       "platform/config.ts": CONFIG,
+      "platform/db/instance-lock.ts": LOCK,
       "lib/sanitised-html.ts": SANITISED,
       ...Object.fromEntries([...REPORTED, ...ACCEPTED].map(([, path, code]) => [path, code])),
     }),

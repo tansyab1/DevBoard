@@ -60,6 +60,12 @@ const WAY_UP = {
   regex: String.raw`^@/(?:.*/)?\.\.(?:/|$)`,
   message: "Name the folder itself: no `..` behind the alias.",
 };
+/** ADR-0004: `context.write()` also stops at the end of the job, so that no late write is stored. */
+const LOCK_IN_HANDLER = {
+  regex: "platform/db/instance-lock$",
+  importNames: ["writeWithLock", "signInWithLock", "deleteWithLock"],
+  message: "A handler writes through `context.write()` of its job.",
+};
 /** The pipeline (T-050) and the reader of its stored result (T-051). */
 const HTML_SOURCES = ["platform/markdown/**", "features/repo-content/infrastructure/documents.ts"];
 
@@ -179,6 +185,11 @@ export default defineConfig(
   {
     files: ["worker/**"],
     rules: { "devboard/no-foreign-config": ["error", { processes: ["worker"] }] },
+  },
+  {
+    files: ["worker/handlers/**"],
+    ignores: TESTS,
+    rules: { "no-restricted-imports": ["error", { patterns: [WAY_UP, LOCK_IN_HANDLER] }] },
   },
   {
     files: ["db/**"],

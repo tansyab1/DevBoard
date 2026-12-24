@@ -36,7 +36,7 @@ const SETTINGS = {
 const postgres = setupPostgres();
 
 let lines: string[];
-let get: (path: Path) => Promise<Response>;
+let get: (path: Path, headers?: Record<string, string>) => Promise<Response>;
 const cleanUps: (() => unknown)[] = [];
 
 beforeEach(async () => {
@@ -52,8 +52,10 @@ beforeEach(async () => {
     "/healthz": (await import("@/app/healthz/route")).GET,
     "/readyz": (await import("@/app/readyz/route")).GET,
   };
-  get = (path) =>
-    routes[path](new Request(new URL(path, "http://localhost")), { params: Promise.resolve({}) });
+  get = (path, headers = {}) =>
+    routes[path](new Request(new URL(path, "http://localhost"), { headers }), {
+      params: Promise.resolve({}),
+    });
 });
 
 afterEach(async () => {
@@ -218,6 +220,29 @@ describe("readiness", () => {
     expect(await pool.connect()).toBe(client);
     expect(client.listenerCount("error")).toBe(before);
     client.release();
+  });
+});
+
+describe("the rate limit", () => {
+  const PROXIED = { "X-Forwarded-For": "192.0.2.1" };
+
+  test.each([
+    { hops: "0", proxied: 429, why: "all clients share one counter" },
+    { hops: "1", proxied: 200, why: "the proxy names the client" },
+  ])("probes pass with TRUSTED_PROXY_HOPS=$hops, where $why", async ({ hops, proxied }) => {
+    vi.stubEnv("TRUSTED_PROXY_HOPS", hops);
+    connectWebTo((await postgres.createDatabase()).appUrl);
+
+    // One minute of probes every 5 seconds, from inside the container and through the proxy: 48 reads.
+    for (let probe = 0; probe < 12; probe += 1) {
+      await expectStatus(await get("/healthz"), "/healthz", 200);
+      await expectStatus(await get("/readyz"), "/readyz", 200);
+      await expectStatus(await get("/healthz", PROXIED), "/healthz", 200);
+      await expectStatus(await get("/readyz", PROXIED), "/readyz", 200);
+    }
+
+    while ((await get("/healthz")).status === 200);
+    expect((await get("/healthz", PROXIED)).status).toBe(proxied);
   });
 });
 

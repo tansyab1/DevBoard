@@ -55,7 +55,7 @@ DevBoard
 │   ├── /sync                            Interval, rate-limit budget, webhooks status (FR-23, FR-25, FR-27)
 │   ├── /apps                            Visible apps (hide) and hidden apps (unhide, purge) (FR-4)
 │   ├── /appearance                      Theme (FR-29), table density, single-key shortcuts
-│   └── /account                         GitHub connection, sign out, delete all data (FR-28)
+│   └── /account                         GitHub connection, sign out, sign out everywhere, delete all data (FR-28)
 ├── Sync center (Sheet, global)      S6  Freshness per app, refresh all, errors (J5, FR-24, FR-26)
 ├── Command palette (Dialog, ⌘K)     S7  Jump to app, go to screen, refresh, hide app, toggle theme
 └── /404, global error               S8  Not found / unexpected error
@@ -90,7 +90,7 @@ flowchart LR
   P4 -->|Unhide| P5[App restored and synced]
   P4 -->|Purge data| P6[AlertDialog confirm, then only the repo ID is kept]
   P6 -->|Unhide and re-import| P5
-  O --> Q[S5 Account: sign out / delete all data with typed confirmation]
+  O --> Q[S5 Account: sign out / sign out everywhere / delete all data with typed confirmation]
 ```
 
 ### J2 — Portfolio overview
@@ -179,7 +179,7 @@ States: D = default, L = loading, E = empty, Er = error, P = partial/stale. ✓ 
 | S2 | Portfolio overview | J1, J2, J5 | Open app needing attention · Hide app | D ✓ / L ✓ / E ✓ (no apps; no matches) / Er ✓ / P ✓ (stale; per-app sync error) | 320 / 768 / 1024 / 1440 |
 | S3 | App detail (4 tabs) | J1, J3, J5 | Open repo / scan roadmap · Hide app | D ✓ / L ✓ / E ✓ (per section) / Er ✓ (load failed; not found or hidden via S8; section parse warnings) / P ✓ (partial star history; registry lookup failed; private package not checked) | 320 / 768 / 1024 / 1440 |
 | S4 | Community inbox | J4 | Open item on GitHub | D ✓ / L ✓ / E ✓ (all caught up; no matches) / Er ✓ / P ✓ (stale; some apps failed) | 320 / 768 / 1024 / 1440 |
-| S5 | Settings (Sync · Apps · Appearance · Account) | J1, J2, J5 | Save interval · Hide · Unhide · Purge · Delete all data | D ✓ / L ✓ / E ✓ (no visible or hidden apps; webhooks not configured) / Er ✓ (save, hide, purge or delete failed; budget unavailable) / P ✓ (budget near limit) | 320 / 768 / 1024 / 1440 |
+| S5 | Settings (Sync · Apps · Appearance · Account) | J1, J2, J5 | Save interval · Hide · Unhide · Purge · Delete all data | D ✓ / L ✓ / E ✓ (no visible or hidden apps; webhooks not configured) / Er ✓ (save, hide, purge, sign out everywhere or delete failed; budget unavailable) / P ✓ (budget near limit) | 320 / 768 / 1024 / 1440 |
 | S6 | Sync center (Sheet) | J5 | Refresh all / retry failed | D ✓ / L ✓ (syncing) / E ✓ (no apps) / Er ✓ (failures list) / P ✓ (deferred by rate limit) | 320 / 768 / 1024 / 1440 |
 | S7 | Command palette (Dialog) | J1, J2, J3, J4, J5 | Jump to app or action | D ✓ / L ✓ / E ✓ (no results) / Er ✓ (search unavailable falls back to commands) / P n/a | 320 / 768 / 1024 / 1440 |
 | S8 | Not found / hidden app / global error | all | Go to Overview / Unhide / Retry | D ✓ (is the error state) / L n/a / E n/a / Er ✓ / P n/a | 320 / 768 / 1024 / 1440 |
@@ -215,7 +215,7 @@ States: D = default, L = loading, E = empty, Er = error, P = partial/stale. ✓ 
 | FR-25 | S5 Sync › webhooks status |
 | FR-26 | `FreshnessIndicator` (top bar, S2, S3, S6); stale banner; S6 failures |
 | FR-27 | S5 Sync › `BudgetMeter`; S6 deferred state |
-| FR-28 | Owner menu and S5 Account: sign out, delete all data; S0 deleted notice |
+| FR-28 | Owner menu and S5 Account: sign out; S5 Account: sign out everywhere, delete all data; S0 signed-out-everywhere and deleted notices |
 | FR-29 | Top bar theme menu; S5 Appearance; S7 "Toggle theme" |
 | FR-30 | No UI by design. Events fire from S0 (`session_started`), S1, S2, S4 and S6 |
 
@@ -237,7 +237,7 @@ States: D = default, L = loading, E = empty, Er = error, P = partial/stale. ✓ 
 - Components used: `Button`, `Card`, `Alert` (error, info).
 - Content: microcopy under the button: "Read-only access. DevBoard never writes to GitHub." Error copy: "GitHub sign-in didn't complete. Try again — if it keeps failing, check that the GitHub App is installed for this instance."
 - Interactions: on click the button shows a loading state ("Redirecting to GitHub…", spinner, `aria-busy`), with a 150 ms press scale of 0.98.
-- States: L = button loading; Er = `Alert` variant destructive above the button; after "Delete all data" (`?deleted=1`), an `Alert` variant info above the button: "All DevBoard data was deleted. To disconnect fully, uninstall the GitHub App in your GitHub settings." with the link "Open GitHub App settings (opens GitHub)" (FR-28, A-UX11). Focus moves to that alert.
+- States: L = button loading; Er = `Alert` variant destructive above the button; after "Delete all data" (`?deleted=1`), an `Alert` variant info above the button: "All DevBoard data was deleted. To disconnect fully, uninstall the GitHub App in your GitHub settings." with the link "Open GitHub App settings (opens GitHub)" (FR-28, A-UX11). After "Sign out everywhere" (`?signedOut=all` together with the notice cookie that the server sets for 60 seconds; without the cookie S0 shows no notice), the same `Alert` variant info says "You're signed out everywhere. Every DevBoard session has ended." (FR-28). Focus moves to that alert in both cases.
 - Responsive: 320 has a 16 px gutter and a full-width button (44 px high); 768 is a centred 480 px column; 1024/1440 use the split layout.
 - Accessibility: `h1` is the headline. The preview is `aria-hidden` (decorative). The button has a visible label.
 
@@ -374,13 +374,14 @@ States: D = default, L = loading, E = empty, Er = error, P = partial/stale. ✓ 
   - **Sync:** interval `Select` (5, 10, 15 min; default 15; helper "Minimum 5 minutes"), a **Rate-limit budget** meter (custom `BudgetMeter`: `Progress` with a 50% cap marker; text "1,240 of 5,000 requests used this hour (25%). DevBoard stops at 50%. Resets at 14:00."; from 40% it adds the warning "Near the 50% cap. Syncs may be delayed."; if the reading fails it shows no bar, only "Budget unavailable. GitHub didn't return a rate limit. Syncing continues with the last known budget. [Try again]"), webhooks status ("Receiving webhooks — last delivery 2 min ago" or the empty state "Webhooks not configured. Scheduled sync normally keeps data fresh within 15 minutes. [Setup guide]").
   - **Apps:** two tables under `h3`s. **Visible apps (48):** a search `Input` "Find an app" (label visible), then a `Table` with name, status and a "Hide" button (name "Hide owner/repo"); 20 rows per page. Empty: "No visible apps." with "Import repositories". **Hidden apps (3):** two columns, App and Actions. App holds the name with its state under it in `xs` muted ("Hidden 3 Dec 2026"); Actions holds "Unhide" and "Purge data…". A purged row reads "Purged repository · ID 123456789" over "Purged", with no date, and has one action, "Unhide and re-import" (A-UX10). Empty: "No hidden apps. Apps you hide are listed here."
   - **Appearance:** theme `RadioGroup` as visual tiles (Light / Dark / System, each a small token-rendered preview), table density `RadioGroup` (Compact / Comfortable), and `Switch` "Single-key shortcuts" (on; helper "`/`, `g o`, `g i`, `g s`, `r` and `?`. Turn off if they conflict with your assistive technology.").
-  - **Account:** the GitHub connection (owner avatar + login, installation scope, "Manage on GitHub"), "Sign out", and a **Danger zone** `Card` with a destructive border: "Delete all data…".
+  - **Account:** the GitHub connection (owner avatar + login, installation scope, "Manage on GitHub"), "Sign out", "Sign out everywhere" (`Button` variant outline; helper "Ends every DevBoard session, including this one."), and a **Danger zone** `Card` with a destructive border: "Delete all data…".
 - Components used: `Card`, `Select`, `Progress`, `Table`, `Button`, `RadioGroup`, `Switch`, `Label`, `Form`, `AlertDialog`, `Input`, `Badge`, `Avatar`, `Alert`, `Sonner`, `Skeleton`, custom `BudgetMeter`, `StatusBadge`.
 - Content: Purge `AlertDialog`: title "Purge data for owner/repo?", body "This deletes all synced issues, PRs, releases, files and history for this app. DevBoard keeps only the repository ID, so it isn't re-imported. Unhiding it later re-imports from scratch.", actions "Cancel" (focused by default) and "Purge data" (destructive). Delete-all `AlertDialog`: requires typing the owner login; body lists what is deleted and the follow-up "To fully disconnect, uninstall the GitHub App from your GitHub settings [link]." Save error: inline `FormMessage` + toast "Couldn't save the sync interval. [Retry]".
 - States:
   - L: each `Card` renders its title at once and a `Skeleton` in place of its values; tables show 5 skeleton rows.
   - Purge: pending = the confirm button is loading ("Purging…") and Cancel is disabled; success = the dialog closes, the row turns into its purged form, focus moves to that row's action, toast "Data purged for owner/repo."; failure = the dialog stays open with an `Alert` destructive "The purge didn't finish. Nothing was purged. [Try again]". This text is only for a purge that was rolled back. If the purge succeeded but the later clean-up of unused contributor profiles did not finish, that is still a success; DevBoard repeats the clean-up in the background (ADR-0007).
   - Delete all: pending = "Deleting…" with the dialog locked; success = the session ends and the owner lands on S0 with the deleted notice (A-UX11); failure = the dialog stays open, the typed value is kept, and an `Alert` destructive says "Deletion didn't finish. Nothing was deleted, and you're still signed in. [Try again]", with focus on the alert. This text is only for a deletion that was rolled back or is confirmed as not completed (ADR-0007).
+  - Sign out everywhere: no confirmation, because nothing is deleted and the owner can sign in again. Pending = the button is loading ("Signing out…") and "Sign out" is disabled; success = the owner lands on S0 with the signed-out-everywhere notice; failure = an `Alert` destructive in the Account card says "Couldn't confirm that every session ended. Other devices may still be signed in. [Try again]", with focus on the alert.
   - Hide and unhide failures: rollback plus an error toast (§6).
 - Interactions: the interval saves on change with an optimistic update and rollback + toast on failure. Hide and Unhide apply at once (§6). Destructive actions (purge, delete all) always use an `AlertDialog`; "Delete all data" stays disabled until the typed value matches.
 - Responsive: ≥ 1024 uses the 3/9 grid; 768 turns the settings `nav` into a horizontal row of pill-styled links (still links, not `Tabs`); 320 stacks everything, makes buttons full width and lets the dialogs take the full width minus 16 px. Below 768 both Apps tables become a `ul` of stacked rows: name (wraps), then status or state, then the buttons in one row, 44 px high and sharing the width equally ("Unhide" and "Purge data…" side by side; "Hide" and "Unhide and re-import" full width).

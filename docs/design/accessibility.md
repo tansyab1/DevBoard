@@ -104,13 +104,13 @@ Every page has a unique `<title>` (`{Page} · DevBoard`, for example "owner/repo
 
 | Screen | Landmarks | Heading outline | Live regions |
 |---|---|---|---|
-| S0 Sign in (and "all data deleted" notice) | `main` | h1 "Your whole portfolio, synced from git." | Button `aria-busy` while redirecting; error `Alert` `role="alert"`; deleted notice `role="status"`, focused on load |
+| S0 Sign in (and "all data deleted" or "signed out everywhere" notice) | `main` | h1 "Your whole portfolio, synced from git." | Button `aria-busy` while redirecting; error `Alert` `role="alert"`; deleted or signed-out-everywhere notice `role="status"`, focused on load |
 | S0b Access denied | `main` | h1 "This DevBoard belongs to another account" | — (focus moved to h1) |
 | S1 Onboarding | `header` (logo), `main` | h1 "Set up DevBoard" > h2 step title ("Connect GitHub" / "Choose repositories" / "Import") | Import progress `aria-live="polite"` (every 10 items + completion); result summary |
 | S2 Overview | `header` (top bar), `nav` "Primary", `main`, `section` "Attention summary" | h1 "Overview" > h2 "Attention summary" (sr-only) > h2 "Apps" (sr-only) > h3 app names (card list only) | Result count polite ("12 apps shown"); stale banner `role="status"`; Sonner region |
 | S3 App detail | `header`, `nav` "Primary", `nav` "Breadcrumb", `main` | h1 app name > h2 per section in the active tab (Roadmap, User journeys, Workflow stage, Packages / Releases / Community, Response time, Contributors / Stars, Forks, Open issues, Contributors) > h3+ repo Markdown | Refresh result via Sonner; parse warnings `role="status"` |
 | S4 Inbox | `header`, `nav` "Primary", `main`, `aside` "Response time" | h1 "Inbox" > h2 "Items" (sr-only) / h2 "Response time" | Item count polite; dismiss + Undo via Sonner |
-| S5 Settings | `header`, `nav` "Primary", `nav` "Settings", `main` | h1 "Settings" > h2 Sync / Apps / Appearance / Account > h3 "Visible apps", "Hidden apps", "Danger zone" | Save, hide, unhide and purge results via Sonner; form errors inline |
+| S5 Settings | `header`, `nav` "Primary", `nav` "Settings", `main` | h1 "Settings" > h2 Sync / Apps / Appearance / Account > h3 "Visible apps", "Hidden apps", "Danger zone" | Save, hide, unhide and purge results via Sonner; form errors inline; "Sign out everywhere" error `Alert` `role="alert"`, focused |
 | S6 Sync center | `dialog` (labelled "Sync") | h2 "Sync" (dialog title) | Single refresh and refresh-all summary via Sonner; "Refreshing 48 apps" polite at the start |
 | S7 Command palette | `dialog` (labelled "Command palette") | h2 "Command palette" (sr-only dialog title); groups "Apps", "Go to", "Actions" are labelled `group`s, not headings | Result count polite after typing pauses for 500 ms ("4 results", "No results"); "App search unavailable" `role="status"` |
 | Shortcut list (`ShortcutDialog`) | `dialog` (labelled "Keyboard shortcuts") | h2 "Keyboard shortcuts" (dialog title) > h3 per group | — |

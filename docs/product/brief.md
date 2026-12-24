@@ -52,7 +52,7 @@ Nothing joins these sources across repos, so the maker can't answer basic questi
 - **Supporting:**
   - **Time to first import:** connecting GitHub to seeing every selected public repo as an app takes under 2 minutes (for up to 100 repos).
   - **Overview load time:** under 2 s at p75 with 50+ apps, served from cached data.
-  - **Data freshness:** at least 99% of scheduled checks find every app synced within 15 minutes, excluding GitHub outages, pauses forced by GitHub and time when the background worker is stopped. An on-demand refresh of one app finishes in under 30 s.
+  - **Data freshness:** at least 99% of scheduled checks find every healthy app synced within 15 minutes while up to 10% of the apps are failing or recovering, excluding full and partial GitHub outages, pauses forced by GitHub and time when the background worker is stopped. An on-demand refresh of one app finishes in under 30 s.
   - **Response time to contributors:** median time to the maker's first reply on community issues and PRs is shown in DevBoard and trends down. Target: under 48 h (*Assumption*).
 - **Guardrails:**
   - **Sync reliability:** sync job failure rate below 2% per week.

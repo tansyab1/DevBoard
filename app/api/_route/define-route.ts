@@ -15,7 +15,8 @@ import {
   validateQuery,
 } from "@/platform/http/validate";
 import { logger, requestIdFrom, type Logger } from "@/platform/logging";
-import type { GuardInput, RouteTemplate } from "./guard";
+import { recordSecurityEvent, type WebhookRefusal } from "@/platform/logging/security-events";
+import type { Guard, GuardInput, RouteTemplate } from "./guard";
 import { checkCsrf } from "./guards/csrf";
 import { checkOwner } from "./guards/owner";
 import { checkRateLimit } from "./guards/rate-limit";
@@ -36,18 +37,27 @@ export interface RouteInput<P extends Schema, Q extends Schema, B extends Schema
   readonly log: Logger;
 }
 
+interface SignatureCheck {
+  /** The header with the signature. A request without it is refused before the body is read. */
+  readonly signatureHeader: string;
+  /** Without a secret the answer is 404, and nothing is read. */
+  readonly isConfigured: () => boolean;
+  /** Whether the signature fits the raw bytes. Only `true` lets the request in. */
+  readonly verifySignature: (input: {
+    readonly signature: string;
+    readonly rawBody: Uint8Array;
+    readonly requestId: string;
+  }) => boolean | Promise<boolean>;
+}
+
 type Access =
   /** `owner` is the default. `public` routes have a reason in the public list (ADR-0003). */
-  | { readonly access?: "owner" | "public"; readonly verifySignature?: never }
-  /** For webhooks: up to 5 MB, no owner and no CSRF check. The signature is checked before parsing. */
-  | {
-      readonly access: "signature";
-      /** Throws a `ProblemError` unless the signature fits the raw bytes. */
-      readonly verifySignature: (input: {
-        readonly rawBody: Uint8Array;
-        readonly headers: Headers;
-      }) => void | Promise<void>;
-    };
+  | ({ readonly access?: "owner" | "public" } & { readonly [K in keyof SignatureCheck]?: never })
+  /**
+   * For webhooks: up to 5 MB, no owner and no CSRF check. The signature is checked before parsing.
+   * The kit records each refusal as the security event `webhook_refusal`.
+   */
+  | ({ readonly access: "signature" } & SignatureCheck);
 
 export type RouteDefinition<P extends Schema, Q extends Schema, B extends Schema> = Access & {
   /** The path in the contract, which stands in the log instead of the address. */
@@ -78,7 +88,10 @@ export function defineRoute<
   P extends Schema = undefined,
   Q extends Schema = undefined,
   B extends Schema = undefined,
->(definition: RouteDefinition<P, Q, B>): Route {
+>(given: RouteDefinition<P, Q, B>): Route {
+  // A copy, so that a later change of the object cannot open a route.
+  const definition = { ...given };
+  assertAccess(definition);
   const { route, access = "owner" } = definition;
   for (const schema of [definition.params, definition.query, definition.body]) {
     if (schema) assertExplicitObjects(schema);
@@ -105,7 +118,7 @@ export function defineRoute<
       },
       ...failure,
     );
-    return withoutCaching(response);
+    return response;
   };
   return Object.assign(handle, { access });
 }
@@ -114,6 +127,30 @@ interface Outcome {
   readonly response: Response;
   /** What was thrown, if the server is to blame. A tuple, because `undefined` can be thrown too. */
   readonly failure: [] | [error: unknown];
+}
+
+/** The types already refuse these mistakes. The check also holds for a cast, and runs at load. */
+function assertAccess(definition: Access): void {
+  const { access = "owner", signatureHeader, isConfigured, verifySignature } = definition;
+  if (!["owner", "public", "signature"].includes(access)) {
+    throw new TypeError("The access of a route must be owner, public or signature.");
+  }
+  const parts = [signatureHeader, isConfigured, verifySignature];
+  if (access !== "signature" && parts.some((part) => part !== undefined)) {
+    throw new TypeError("Only a route with the access signature checks a signature.");
+  }
+  if (
+    access === "signature" &&
+    !(
+      signatureHeader &&
+      typeof isConfigured === "function" &&
+      typeof verifySignature === "function"
+    )
+  ) {
+    throw new TypeError(
+      "A route with a signature needs signatureHeader, isConfigured and verifySignature.",
+    );
+  }
 }
 
 async function answer<P extends Schema, Q extends Schema, B extends Schema>(
@@ -128,45 +165,87 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
     const checked = {
       params: params && validate(params, await context.params),
       query: query && validateQuery(query, new URL(request.url).searchParams),
-      body: await checkBody(definition, request),
+      body: await checkBody(definition, input),
     } as Pick<RouteInput<P, Q, B>, "params" | "query" | "body">;
     const { headers } = request;
     const response = await definition.handler({ ...checked, headers, requestId, log });
-    return { response, failure: [] };
+    return { response: withoutCaching(response), failure: [] };
   } catch (error) {
     const problem =
       error instanceof ProblemError ? error : new ProblemError("internal_error", { cause: error });
     return {
-      response: problemResponse(problem, requestId),
+      response: withoutCaching(problemResponse(problem, requestId)),
       failure: problem.status >= 500 ? [error] : [],
     };
   }
 }
 
 async function runGuards(access: Route["access"], input: GuardInput): Promise<void> {
-  await checkRateLimit(input);
+  await runGuard(checkRateLimit, input);
   if (access === "signature") return;
-  if (!SAFE_METHODS.has(input.request.method)) await checkCsrf(input);
-  if (access === "owner") await checkOwner(input);
+  if (!SAFE_METHODS.has(input.request.method)) await runGuard(checkCsrf, input);
+  if (access !== "public") await runGuard(checkOwner, input);
+}
+
+/** A guard refuses by throwing. One that returns `false` or an answer is wrong and lets nobody in. */
+async function runGuard(guard: Guard, input: GuardInput): Promise<void> {
+  const result: unknown = await guard(input);
+  if (result !== undefined) throw new TypeError("A guard returned a value.");
 }
 
 async function checkBody<P extends Schema, Q extends Schema, B extends Schema>(
   definition: RouteDefinition<P, Q, B>,
-  request: Request,
+  input: GuardInput,
 ): Promise<unknown> {
-  const { headers } = request;
+  const { request } = input;
   if (definition.access === "signature") {
-    const rawBody = await readBody(request, WEBHOOK_BODY_LIMIT);
-    await definition.verifySignature({ rawBody, headers });
+    const rawBody = await readSignedBody(definition, input);
     return definition.body && validateBody(definition.body, parseJson(rawBody));
   }
   if (!definition.body) return undefined;
-  requireJsonType(headers);
+  requireJsonType(request.headers);
   return validateBody(definition.body, parseJson(await readBody(request, BODY_LIMIT)));
 }
 
-/** ADR-0006: no answer is stored, neither by the browser nor by a proxy. */
-function withoutCaching({ body, status, statusText, headers }: Response): Response {
+/** The bytes of a request whose signature is right. The one place that records its refusals. */
+async function readSignedBody(
+  { signatureHeader, isConfigured, verifySignature }: SignatureCheck,
+  { request, requestId }: GuardInput,
+): Promise<Uint8Array> {
+  const refuse = (reason: WebhookRefusal, problem: ProblemError): never => {
+    recordSecurityEvent({ action: "webhook_refusal", requestId, reason });
+    throw problem;
+  };
+  /** Records a problem with this code, and passes every other error on. */
+  const refuseFor = (code: ProblemError["code"], reason: WebhookRefusal) => (error: unknown) => {
+    if (error instanceof ProblemError && error.code === code) return refuse(reason, error);
+    throw error;
+  };
+
+  // Compared with true, because a forgotten await would give a promise.
+  if ((isConfigured() as unknown) !== true) throw new ProblemError("not_found");
+  const signature = request.headers.get(signatureHeader);
+  if (!signature) return refuse("missing_signature", new ProblemError("invalid_signature"));
+
+  const rawBody = await readBody(request, WEBHOOK_BODY_LIMIT).catch(
+    refuseFor("payload_too_large", "too_large"),
+  );
+  try {
+    const isValid: unknown = await verifySignature({ signature, rawBody, requestId });
+    if (isValid !== true) throw new ProblemError("invalid_signature");
+  } catch (error) {
+    return refuseFor("invalid_signature", "wrong_signature")(error);
+  }
+  return rawBody;
+}
+
+/**
+ * ADR-0006: no answer is stored, neither by the browser nor by a proxy. Throws for a value that is no
+ * answer, for `Response.error()` and for an answer whose body was already read.
+ */
+function withoutCaching(response: Response): Response {
+  if (!(response instanceof Response)) throw new TypeError("The handler returned no Response.");
+  const { body, status, statusText, headers } = response;
   const copy = new Headers(headers);
   copy.set("Cache-Control", "private, no-store");
   return new Response(body, { status, statusText, headers: copy });

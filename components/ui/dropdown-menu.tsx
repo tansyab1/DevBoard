@@ -106,11 +106,7 @@ const ITEM = cn(
 
 export type DropdownMenuItemProps = ComponentProps<typeof MenuPrimitive.Item>;
 
-/** The menu is named by its trigger, so the name leads to it. */
-function focusTrigger(item: EventTarget | null) {
-  const menu = item instanceof Element ? item.closest("[role=menu]") : null;
-  document.getElementById(menu?.getAttribute("aria-labelledby") ?? "")?.focus();
-}
+const OPEN_TRIGGER = "[aria-haspopup=menu][aria-expanded=true]";
 
 /** An icon goes first. A link is `asChild` around an `a`. */
 export function DropdownMenuItem({ className, onSelect, ...props }: DropdownMenuItemProps) {
@@ -123,7 +119,7 @@ export function DropdownMenuItem({ className, onSelect, ...props }: DropdownMenu
         onSelect?.(event);
         // Before a dialog that this item opens, so that the dialog returns focus to the trigger.
         // The item itself is gone by then.
-        if (!event.defaultPrevented) focusTrigger(event.target);
+        if (!event.defaultPrevented) document.querySelector<HTMLElement>(OPEN_TRIGGER)?.focus();
       }}
     />
   );

@@ -1,8 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-/** Both are below the `hookTimeout` of vitest.config.ts, so that these messages appear and not its own. */
-const START_LIMIT_MS = 100_000;
-const CLEAN_UP_LIMIT_MS = 110_000;
+/**
+ * For the hooks and tests that start or remove a container. On a machine with a load of 100 to 200,
+ * `docker create` alone took up to 166 s; the start after it took 4 s, and a new database 0.05 s.
+ */
+export const CONTAINER_HOOK_MS = 300_000;
+/** Below the limit of the hook, so that the messages of this file appear and not the one of Vitest. */
+const LIMIT_MS = CONTAINER_HOOK_MS - 20_000;
 const RETRY_MS = 500;
 
 /** A `PostgresContainer`, as far as this file needs it. */
@@ -22,14 +26,10 @@ export interface ContainerStart<T> {
 }
 
 /**
- * Starts a container with a limit. Docker alone can need minutes on a busy machine: a plain
- * `docker create` took 111 s there. The request cannot be taken back, so whoever stops waiting must
- * call `cleanUp()`: AutoRemove does not apply to a container that was created and never started.
+ * Starts a container with a limit. The request to Docker cannot be taken back, so whoever stops waiting
+ * must call `cleanUp()`: AutoRemove does not apply to a container that was created and never started.
  */
-export function startWithin<T>(
-  container: Startable<T>,
-  limitMs = START_LIMIT_MS,
-): ContainerStart<T> {
+export function startWithin<T>(container: Startable<T>, limitMs = LIMIT_MS): ContainerStart<T> {
   const started = container.start();
   let isSettled = false;
   const settled = started.then(
@@ -54,7 +54,7 @@ export function startWithin<T>(
         `Docker was slow: after ${limitMs / 1_000} s it was still ${container.step}. ` +
         "Run the tests again when the machine has less to do.",
     ),
-    cleanUp: (cleanUpLimitMs = CLEAN_UP_LIMIT_MS) =>
+    cleanUp: (cleanUpLimitMs = LIMIT_MS) =>
       withLimit(
         removeUntilSettled(),
         cleanUpLimitMs,

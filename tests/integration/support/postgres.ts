@@ -5,7 +5,7 @@ import { afterAll, beforeAll } from "vitest";
 import { openDatabase, type Database } from "@/platform/db";
 import { applyMigrations } from "@/platform/db/migrator";
 import { certificatePath, PostgresContainer, removeForgotten, SUPERUSER } from "./container";
-import { startWithin, type ContainerStart } from "./start";
+import { CONTAINER_HOOK_MS, startWithin, type ContainerStart } from "./start";
 
 /** Runs the migrations. */
 export const OWNER_ROLE = "devboard_owner";
@@ -47,13 +47,13 @@ export function setupPostgres(): TestPostgres {
     const password = randomBytes(16).toString("hex");
     start = startWithin(new PostgresContainer(password));
     server = await setUpServer(await start.ready, password);
-  });
+  }, CONTAINER_HOOK_MS);
   // Vitest calls this also when the hook above has failed or taken too long.
   afterAll(async () => {
     await server?.closePools();
     await start?.cleanUp();
     await removeForgotten();
-  });
+  }, CONTAINER_HOOK_MS);
 
   const running = () => {
     if (!server) throw new Error("PostgreSQL runs only inside tests and hooks of this file.");

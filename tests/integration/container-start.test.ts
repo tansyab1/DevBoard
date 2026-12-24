@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { PostgresContainer, removeForgotten } from "./support/container";
-import { startWithin } from "./support/start";
+import { CONTAINER_HOOK_MS, startWithin } from "./support/start";
+
+vi.setConfig({ testTimeout: CONTAINER_HOOK_MS, hookTimeout: CONTAINER_HOOK_MS });
 
 const containers: PostgresContainer[] = [];
 afterEach(async () => {

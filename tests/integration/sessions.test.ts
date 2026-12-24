@@ -15,10 +15,23 @@ import {
 } from "@/features/auth/infrastructure/sessions";
 import type * as DatabaseModule from "@/platform/db";
 import { openDatabase, type Database } from "@/platform/db";
+import {
+  deleteWithLock,
+  signInWithLock,
+  type LockedTransaction,
+} from "@/platform/db/instance-lock";
 import { ownerProfile, sessions } from "@/platform/db/schema";
 import { noContent } from "@/platform/http/respond";
 import { expectContractResponse } from "@/tests/helpers/contract";
-import { setupPostgres } from "./support/postgres";
+import {
+  backendOf,
+  deleteEverything,
+  deletionFirst,
+  track,
+  waitBehind,
+  writerFirst,
+} from "../support/deletion-race";
+import { setupPostgres, type TestDatabase } from "./support/postgres";
 import { APP_URL, captureLog, newClient, OWNER_ID, stubWebSettings } from "./support/web";
 
 const { getWebDatabase, pageHeaders } = vi.hoisted(() => ({
@@ -38,6 +51,7 @@ const handler = vi.fn(() => noContent());
 const route = defineRoute({ route: PATH, handler });
 
 const postgres = setupPostgres();
+let database: TestDatabase;
 let db: Database;
 let lines: Record<string, unknown>[];
 
@@ -45,12 +59,14 @@ beforeEach(async () => {
   stubWebSettings();
   lines = captureLog();
   handler.mockReset().mockImplementation(() => noContent());
-  ({ app: db } = await postgres.createDatabase());
+  database = await postgres.createDatabase();
+  db = database.app;
   getWebDatabase.mockReturnValue(db);
   await db.insert(ownerProfile).values({ githubUserId: OWNER_ID, login: "some-owner" });
 });
 
-const signIn = (previousToken?: string) => db.transaction((tx) => createSession(tx, previousToken));
+const signIn = (previousToken?: string) =>
+  signInWithLock(db, (tx) => createSession(tx, previousToken));
 const cookieOf = (token: string) => sessionCookie(token, APP_URL).split(";")[0] ?? "";
 const get = (cookie?: string) =>
   route(
@@ -341,7 +357,7 @@ describe("A new token at each sign-in", () => {
     const first = await signIn();
 
     await expect(
-      db.transaction(async (tx) => {
+      signInWithLock(db, async (tx) => {
         await createSession(tx, first);
         throw new Error("a later step failed");
       }),
@@ -351,7 +367,12 @@ describe("A new token at each sign-in", () => {
     expect(await db.$count(sessions)).toBe(1);
   });
 
-  test("creating and ending all need a transaction, so that the lock of T-031 fits in", () => {
+  test("creating needs the lock, and ending all needs the one that waits for every sign-in", () => {
+    type PlainTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+    expectTypeOf<PlainTransaction>().not.toExtend<Parameters<typeof createSession>[0]>();
+    expectTypeOf<LockedTransaction<"key share">>().not.toExtend<
+      Parameters<typeof endAllSessions>[0]
+    >();
     expectTypeOf<Database>().not.toExtend<Parameters<typeof createSession>[0]>();
     expectTypeOf<Database>().not.toExtend<Parameters<typeof endAllSessions>[0]>();
   });
@@ -379,9 +400,60 @@ describe("ending sessions", () => {
   test("all: every cookie gets 401, also the one in use", async () => {
     const tokens = [await signIn(), await signIn(), await signIn()];
 
-    await db.transaction((tx) => endAllSessions(tx));
+    await deleteWithLock(db, (tx) => endAllSessions(tx));
 
     expect(await Promise.all(tokens.map(statusOf))).toEqual([401, 401, 401]);
+  });
+});
+
+describe("at the same time as the deletion of all data", () => {
+  test("a sign-in that has the lock first leaves no session", async () => {
+    const { writer, tablesWithRows } = await writerFirst(database, sessions, () => signIn());
+
+    expect(writer.status).toBe("fulfilled");
+    expect(tablesWithRows).toEqual([]);
+  });
+
+  test("a sign-in that waits is a new one: only its session is left", async () => {
+    const before = await signIn();
+
+    const { writer } = await deletionFirst(database, () => signIn(before));
+
+    if (writer.status === "rejected") throw writer.reason;
+    const left = await db.select({ hash: sessions.tokenHash }).from(sessions);
+    expect(left).toEqual([{ hash: hashSessionToken(writer.value) }]);
+  });
+
+  test("a last use that waits for the deletion brings no session back", async () => {
+    const token = await signIn();
+    await age(token, { seen: "2 days" });
+
+    const { use } = await deleteWithLock(db, async (tx) => {
+      await deleteEverything(tx);
+      const started = track(isActive(token));
+      await waitBehind(database.owner, await backendOf(tx), started, "wait for the deletion");
+      return { use: started };
+    });
+
+    expect((await use.settled).status).toBe("fulfilled");
+    expect(await db.$count(sessions)).toBe(0);
+    expect(await isActive(token)).toBe(false);
+  });
+
+  test("a last use that is written first is deleted too", async () => {
+    const token = await signIn();
+    await age(token, { seen: "2 days" });
+
+    // In a transaction, so that its write can stay open until the deletion waits for it.
+    const { deletion } = await db.transaction(async (tx) => {
+      expect(await isSessionActive(tx as unknown as Database, token, OWNER_ID)).toBe(true);
+      const started = track(deleteWithLock(db, deleteEverything));
+      await waitBehind(database.owner, await backendOf(tx), started, "wait for the last use");
+      return { deletion: started };
+    });
+
+    expect((await deletion.settled).status).toBe("fulfilled");
+    expect(await db.$count(sessions)).toBe(0);
   });
 });
 

@@ -15,10 +15,16 @@ import { instanceState } from "./schema";
  */
 
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+type LockMode = "key share" | "no key update" | "update";
 declare const instanceLock: unique symbol;
 
-/** A transaction that holds the lock. Code that writes asks for this type, so that it cannot run without. */
-export type LockedTransaction = Transaction & { readonly [instanceLock]: true };
+/**
+ * A transaction that holds the lock. Code that writes asks for this type, so that it cannot run without,
+ * and names the mode if not every one will do.
+ */
+export type LockedTransaction<M extends LockMode = LockMode> = Transaction & {
+  readonly [instanceLock]: M;
+};
 
 /** What a write is checked against. `dataGeneration` goes up with every "Delete all data". */
 export type InstanceState = Pick<typeof instanceState.$inferSelect, "status" | "dataGeneration">;
@@ -28,8 +34,10 @@ export type WriteResult<T> =
   | { readonly outcome: "written"; readonly value: T }
   | { readonly outcome: "refused"; readonly reason: "unconfigured" | "old_generation" };
 
-type Write<T> = (transaction: LockedTransaction, state: InstanceState) => Promise<T>;
-type LockMode = "key share" | "no key update" | "update";
+type Write<T, M extends LockMode> = (
+  transaction: LockedTransaction<M>,
+  state: InstanceState,
+) => Promise<T>;
 
 /**
  * How the wait for the lock ends without it: the statement limit of the pool, which is 5 seconds, or the
@@ -75,13 +83,10 @@ function onlyRow([state]: readonly InstanceState[]): InstanceState {
  * time. `no key update` is for a purge, an import, a reconcile, and a change of `instance_state` itself:
  * they run one after the other.
  */
-export async function writeWithLock<T>(
+export async function writeWithLock<T, M extends "key share" | "no key update">(
   db: Database,
-  {
-    lock,
-    generation,
-  }: { readonly lock: "key share" | "no key update"; readonly generation: number },
-  write: Write<T>,
+  { lock, generation }: { readonly lock: M; readonly generation: number },
+  write: Write<T, M>,
 ): Promise<WriteResult<T>> {
   return transactionWithLock(db, lock, async (transaction, state) => {
     if (state.status === "unconfigured") return { outcome: "refused", reason: "unconfigured" };
@@ -95,7 +100,7 @@ export async function writeWithLock<T>(
  * Only for the owner's sign-in. It skips the check: a session is either deleted with everything else or
  * belongs to a new sign-in (ADR-0007).
  */
-export function signInWithLock<T>(db: Database, write: Write<T>): Promise<T> {
+export function signInWithLock<T>(db: Database, write: Write<T, "key share">): Promise<T> {
   return transactionWithLock(db, "key share", write);
 }
 
@@ -105,7 +110,7 @@ export function signInWithLock<T>(db: Database, write: Write<T>): Promise<T> {
  */
 export function deleteWithLock<T>(
   db: Database,
-  write: Write<T>,
+  write: Write<T, "update">,
   { timeLeftMs }: { readonly timeLeftMs?: number } = {},
 ): Promise<T> {
   return transactionWithLock(db, "update", write, timeLeftMs);
@@ -118,10 +123,10 @@ export function assertInstanceLock(transaction: object): asserts transaction is 
   if (!holders.has(transaction)) throw new TypeError("This transaction holds no instance lock.");
 }
 
-async function transactionWithLock<T>(
+async function transactionWithLock<T, M extends LockMode>(
   db: Database,
-  mode: LockMode,
-  write: Write<T>,
+  mode: M,
+  write: Write<T, M>,
   timeLeftMs?: number,
 ): Promise<T> {
   const failures: unknown[] = [];
@@ -130,7 +135,7 @@ async function transactionWithLock<T>(
       if (timeLeftMs !== undefined) await setDeadline(transaction, timeLeftMs);
       const state = await lockState(transaction, mode);
       holders.add(transaction);
-      return await write(transaction as LockedTransaction, state);
+      return await write(transaction as LockedTransaction<M>, state);
     } catch (error) {
       failures.push(error);
       throw error;

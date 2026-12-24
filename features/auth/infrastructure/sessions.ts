@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, gt, lte, sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/platform/db";
+import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { ownerProfile, sessions } from "@/platform/db/schema";
 import {
   ABSOLUTE_LIMIT_HOURS,
@@ -9,8 +10,6 @@ import {
   IDLE_LIMIT_HOURS,
   LAST_USE_STEP_HOURS,
 } from "../domain/session";
-
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 const hours = (count: number): SQL => sql`make_interval(hours => ${count})`;
 /** The database looks for the hash in its index. The time this takes tells nothing about a token. */
@@ -54,10 +53,13 @@ export async function isSessionActive(
  * Stores a new session and returns its token, which exists only in the cookie from then on. Ends the
  * previous session of the same browser, if its cookie holds one.
  *
- * It needs a transaction: the sign-in also takes the lock on `instance_state` and writes the owner's
- * profile, and all of it counts or nothing (ADR-0007).
+ * The transaction holds the lock on `instance_state`, so "Delete all data" cannot miss the session. The
+ * sign-in also writes the owner's profile in it, and all of it counts or nothing (ADR-0007).
  */
-export async function createSession(tx: Transaction, previousToken?: string): Promise<string> {
+export async function createSession(
+  tx: LockedTransaction,
+  previousToken?: string,
+): Promise<string> {
   if (previousToken !== undefined) await tx.delete(sessions).where(isSessionOf(previousToken));
   const token = createSessionToken();
   await tx.insert(sessions).values({
@@ -72,7 +74,7 @@ export async function endSession(db: Pick<Database, "delete">, token: string): P
   await db.delete(sessions).where(isSessionOf(token));
 }
 
-/** Ends every session, also the one in use. The caller takes the lock on `instance_state` first (R-046). */
-export async function endAllSessions(tx: Transaction): Promise<void> {
+/** Ends every session, also the one in use. Its lock waits for every sign-in that has begun (R-046). */
+export async function endAllSessions(tx: LockedTransaction<"update">): Promise<void> {
   await tx.delete(sessions);
 }

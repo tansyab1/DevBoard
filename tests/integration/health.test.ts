@@ -4,7 +4,7 @@ import { connect, createServer, type AddressInfo, type Server, type Socket } fro
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type * as DatabaseModule from "@/platform/db";
 import { openDatabase, type Database } from "@/platform/db";
-import { readMigrations } from "@/platform/db/migration-files";
+import { MIGRATION_NAMES } from "@/platform/db/migration-names";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import { setupPostgres } from "./support/postgres";
 
@@ -235,11 +235,17 @@ test("answers hold no names", async () => {
     }
   }
 
-  const migrations = (await readMigrations()).map(({ name }) => name);
   const { username, password, hostname, port } = new URL(migrated.appUrl);
   const names = [migrated.name, behind.name, "missing-database", "probe-", username, password];
   const output = [...texts, ...lines].join("\n");
-  for (const name of [...names, ...migrations, hostname, "127.0.0.1", `:${port}`, "PostgreSQL"]) {
+  for (const name of [
+    ...names,
+    ...MIGRATION_NAMES,
+    hostname,
+    "127.0.0.1",
+    `:${port}`,
+    "PostgreSQL",
+  ]) {
     expect(output).not.toContain(name);
   }
   // Two lines for a failed check, one for every other request: 4 + 1 + 2 + 2 + 2.

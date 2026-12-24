@@ -5,7 +5,7 @@ import { getConfig, type Config } from "@/platform/config";
 import { connectionOptions, type DatabaseProcess } from "./address";
 import { applied } from "./applied";
 import { errorCode } from "./migration-error";
-import { readMigrations } from "./migration-files";
+import { MIGRATION_NAMES } from "./migration-names";
 
 /** Typed access with the runtime role. `$client` is the pool; end it when the process stops. */
 export type Database = NodePgDatabase & { readonly $client: Pool };
@@ -52,12 +52,14 @@ const NOT_MIGRATED = ["42P01", "42501"];
  * Whether every migration of this version has run. Newer ones do not matter, because an older image may
  * run on a newer schema. Throws when the database does not answer.
  */
-export async function isSchemaCurrent(db: Database, directory?: string): Promise<boolean> {
-  const migrations = await readMigrations(directory);
+export async function isSchemaCurrent(
+  db: Database,
+  expected: readonly string[] = MIGRATION_NAMES,
+): Promise<boolean> {
   try {
     const rows = await db.select({ name: applied.name }).from(applied);
     const names = new Set(rows.map(({ name }) => name));
-    return migrations.every(({ name }) => names.has(name));
+    return expected.every((name) => names.has(name));
   } catch (error) {
     if (NOT_MIGRATED.includes(errorCode(error) ?? "")) return false;
     throw error;

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runCommand } from "@/db/migrate";
 import { isSchemaCurrent, openDatabase, type Database } from "@/platform/db";
+import { MIGRATION_NAMES } from "@/platform/db/migration-names";
 import { applyMigrations, rollbackLastMigration } from "@/platform/db/migrator";
 import { OWNER_ROLE, RUNTIME_ROLE, setupPostgres, type TestDatabase } from "./support/postgres";
 
@@ -291,8 +292,7 @@ describe("isSchemaCurrent", () => {
     expect(await isSchemaCurrent(app)).toBe(false);
 
     const { app: migrated } = await postgres.createDatabase();
-    migration("0001_other", "SELECT 1;");
-    expect(await isSchemaCurrent(migrated, folder)).toBe(false);
+    expect(await isSchemaCurrent(migrated, [...MIGRATION_NAMES, "9999_other"])).toBe(false);
   });
 
   test("fails when the database is down", async () => {

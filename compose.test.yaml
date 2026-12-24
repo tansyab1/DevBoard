@@ -1,0 +1,84 @@
+# Laid over compose.yaml for the system and browser tests, with the fake GitHub:
+#   docker compose --project-name <name> --env-file /dev/null -f compose.yaml -f compose.test.yaml up
+# The caller sets DATABASE_URL, DATABASE_MIGRATION_URL, APP_ENCRYPTION_KEY and GITHUB_APP_KEY_SEALED_FILE
+# to made-up values, and the two ports. tests/system/support/stack.ts does this.
+#
+# In the environment `test`, `web` listens on the loopback address only (architecture §8). So `proxy` and
+# the fake GitHub share the network of `web`, and `web` holds their ports, published on 127.0.0.1.
+
+x-github: &github # The same address for the browser and for `web`.
+  GITHUB_WEB_URL: http://localhost:${TEST_GITHUB_PORT:-4011}
+
+x-settings: &settings
+  <<: *github
+  DEVBOARD_ENV: test
+  APP_URL: https://localhost:${TEST_PROXY_PORT:-43443}
+  OWNER_GITHUB_ID: "1001"
+  GITHUB_APP_ID: "3001"
+  GITHUB_APP_SLUG: fake-devboard
+  GITHUB_CLIENT_ID: Iv1.fake-client-id
+
+services:
+  proxy:
+    profiles: !reset []
+    network_mode: service:web
+    networks: !reset []
+    ports: !reset []
+    environment:
+      APP_URL: https://localhost:${TEST_PROXY_PORT:-43443}
+      WEB_UPSTREAM: 127.0.0.1:3000
+
+  web:
+    environment:
+      <<: *settings
+      GITHUB_API_URL: http://localhost:4010
+      NPM_REGISTRY_URL: http://localhost:4013
+      PYPI_URL: http://localhost:4014
+      GITHUB_CLIENT_SECRET: fake-client-secret
+      GITHUB_WEBHOOK_SECRET: fake-webhook-secret
+      TRUSTED_PROXY_HOPS: "1"
+    ports:
+      - "127.0.0.1:${TEST_PROXY_PORT:-43443}:${TEST_PROXY_PORT:-43443}"
+      - "127.0.0.1:${TEST_GITHUB_PORT:-4011}:${TEST_GITHUB_PORT:-4011}"
+      # The control port of the fake GitHub. `docker compose port web 4012` gives its address.
+      - "127.0.0.1::4012"
+    networks:
+      data:
+        aliases: [github.test]
+
+  worker:
+    restart: on-failure
+    environment:
+      <<: *settings
+      GITHUB_API_URL: http://github.test:4010
+      NPM_REGISTRY_URL: http://github.test:4013
+      PYPI_URL: http://github.test:4014
+
+  migrate:
+    environment:
+      DEVBOARD_ENV: test
+
+  # Runs from the source, with the packages of the image. The image itself does not hold it.
+  fake-github:
+    image: ${COMPOSE_PROJECT_NAME:-devboard}-app
+    command: [node, --import, tsx, tools/fake-github/server.ts]
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: 0
+    tmpfs: ["/tmp:mode=1777"]
+    network_mode: service:web
+    depends_on: [web]
+    volumes:
+      - ./tools/fake-github:/app/tools/fake-github:ro
+    secrets: [github_app_key]
+    environment:
+      DEVBOARD_ENV: test
+      FAKE_GITHUB_HOST: 0.0.0.0
+      FAKE_GITHUB_CONTROL_HOSTS: github.test
+      FAKE_GITHUB_WEB_PORT: ${TEST_GITHUB_PORT:-4011}
+      FAKE_GITHUB_WEB_URL: http://localhost:${TEST_GITHUB_PORT:-4011}
+      FAKE_GITHUB_APP_URL: https://localhost:${TEST_PROXY_PORT:-43443}
+      FAKE_GITHUB_APP_KEY_FILE: /run/secrets/github_app_key

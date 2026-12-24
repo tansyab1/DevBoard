@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
-import type { Page } from "@playwright/test";
+import type { Cookie, Page } from "@playwright/test";
 import { docker } from "@/tests/system/support/stack";
-import { authorizeRequests, ownerSignIns, ownerStateFile } from "./sign-in";
+import { ownerSignIns, ownerState, ownerStateFile, sessionOf } from "./sign-in";
 import { expect, test } from "./test";
 import { outsideRequestsIn } from "./services";
 
@@ -60,7 +60,12 @@ test("the stack starts web, worker, database and fake GitHub, and loads a scenar
   expect(repositories).toHaveLength(50);
 });
 
-test("the owner is signed in through GitHub, once for all tests", async ({ page, stack }) => {
+// Counts only the sign-ins behind the stored session. Tests that sign in themselves can run before and after.
+test("the owner is signed in through GitHub, once for all tests", async ({
+  browser,
+  page,
+  stack,
+}) => {
   await page.goto("/");
   expect(await askOwnerRoute(page)).toBe(204);
   const signIns = ownerSignIns(stack);
@@ -69,10 +74,16 @@ test("the owner is signed in through GitHub, once for all tests", async ({ page,
   // One request, or one more for each time that the network cut the connection of this sign-in.
   expect(seenAfter - seenBefore).toBeGreaterThanOrEqual(1);
   expect(seenAfter - seenBefore).toBeLessThanOrEqual(sent);
-  // No test has signed in since then.
-  expect(await authorizeRequests(stack)).toBe(seenAfter);
 
+  // This test has the stored session, and so does the next one that asks for it.
   const file = ownerStateFile(stack);
+  const stored = sessionOf(JSON.parse(readFileSync(file, "utf8")) as { cookies: Cookie[] });
+  const own = sessionOf(await page.context().storageState());
+  // Not compared by `expect`, which would write the sessions into the report.
+  expect(own !== undefined && own === stored).toBe(true);
+  expect(await ownerState(browser, stack)).toBe(file);
+  expect(ownerSignIns(stack)).toHaveLength(1);
+
   expect(file.startsWith(process.cwd())).toBe(false);
   expect(statSync(stack.folder).mode & 0o077).toBe(0);
 });

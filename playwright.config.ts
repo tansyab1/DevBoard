@@ -18,8 +18,9 @@ export default defineConfig<object, HarnessOptions>({
   workers: 1,
   forbidOnly: true,
   retries: 0,
-  // Only ends a test that hangs. A busy machine needs over ten times as long as a quiet one.
-  timeout: 60 * SECOND,
+  // Only ends a test that hangs. A test with the first page of a new Firefox took 23 s on this machine at
+  // a load of 100, and above 170 one took 44 s and another more than 60 s.
+  timeout: 180 * SECOND,
   expect: { timeout: 15 * SECOND },
   outputDir: `${runFolder()}/files`,
   reporter: [["list"], ["html", { open: "never", outputFolder: `${runFolder()}/report` }]],

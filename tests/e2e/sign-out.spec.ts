@@ -1,5 +1,4 @@
 import type { BrowserContext, Page } from "@playwright/test";
-import type { RunningStack } from "./support/services";
 import { signIn } from "./support/sign-in";
 import { expect, test } from "./support/test";
 
@@ -18,7 +17,6 @@ test.use({
 test.describe.configure({ timeout: 240_000 });
 
 const ENDPOINT = "**/api/v1/session";
-const LIMIT_WINDOW_MS = 61_000;
 const SESSION_COOKIE = "__Host-devboard_session";
 
 const menuButton = (page: Page) => page.getByRole("button", { name: /^Account menu for @/ });
@@ -26,21 +24,6 @@ const overview = (page: Page) => page.getByRole("heading", { level: 1, name: "Ov
 const signInHeading = (page: Page) =>
   page.getByRole("heading", { level: 1, name: "Your whole portfolio, synced from git." });
 
-/**
- * `signIn()` waits until one request is allowed again, but a sign-in is two. Firefox even shows an error of
- * its own for an answer 429 without a text, and in Chromium a change of any network of this machine can
- * interrupt it. After a whole minute both requests are allowed for certain.
- */
-async function signInWhenAllowed(page: Page, stack: RunningStack) {
-  try {
-    await signIn(page, stack);
-  } catch (error) {
-    if (!/with 429|NS_ERROR_NET_ERROR_RESPONSE|interrupted by another/.test(String(error)))
-      throw error;
-    await page.waitForTimeout(LIMIT_WINDOW_MS);
-    await signIn(page, stack);
-  }
-}
 /**
  * Opens the menu, which also proves that the scripts of the page run. Chromium drops requests when any
  * network of this machine changes, those for scripts too, so a page without them loads again.
@@ -92,7 +75,7 @@ async function watchRestored(context: BrowserContext): Promise<string[]> {
 }
 
 test("ends the session on the server and leaves by a full page load", async ({ page, stack }) => {
-  await signInWhenAllowed(page, stack);
+  await signIn(page, stack);
   await page.goto("/");
   await expect(overview(page)).toBeVisible();
   const old = await sessionOf(page.context());
@@ -120,7 +103,7 @@ test("ends the session on the server and leaves by a full page load", async ({ p
 
 test("Back shows nothing of the owner", async ({ page, stack }) => {
   const restored = await watchRestored(page.context());
-  await signInWhenAllowed(page, stack);
+  await signIn(page, stack);
   await page.goto("/");
   await expect(overview(page)).toBeVisible();
   await page.goto("/?second");
@@ -156,7 +139,7 @@ test("a page that an engine brings back from its cache asks the server again", a
   page,
   stack,
 }) => {
-  await signInWhenAllowed(page, stack);
+  await signIn(page, stack);
   await page.goto("/");
   // The watch begins with the scripts of the page, and an open menu proves that they run.
   await openMenu(page);
@@ -172,7 +155,7 @@ test("a page that an engine brings back from its cache asks the server again", a
 });
 
 test("another tab loses access at its next request", async ({ page, stack }) => {
-  await signInWhenAllowed(page, stack);
+  await signIn(page, stack);
   await page.goto("/");
   const [second, third] = [await page.context().newPage(), await page.context().newPage()];
   for (const tab of [second, third]) {
@@ -194,7 +177,7 @@ test("another tab loses access at its next request", async ({ page, stack }) => 
 });
 
 test("when the request fails, the owner stays signed in and can retry", async ({ page, stack }) => {
-  await signInWhenAllowed(page, stack);
+  await signIn(page, stack);
   await page.goto("/");
   await page.route(ENDPOINT, (route) => route.abort(), { times: 1 });
 
@@ -211,7 +194,7 @@ test("when the request fails, the owner stays signed in and can retry", async ({
 });
 
 test("when only the answer is lost, Retry leads to the sign-in page", async ({ page, stack }) => {
-  await signInWhenAllowed(page, stack);
+  await signIn(page, stack);
   await page.goto("/");
   await page.route(
     ENDPOINT,

@@ -26,7 +26,7 @@ async function environmentOf(service: Service) {
 
 /** Asks through the published port of the proxy, and trusts only Caddy's own authority. */
 async function askProxy(path: string): Promise<{ status: number | undefined; body: string }> {
-  const ca = await stack.exec("proxy", ["cat", "/data/caddy/pki/authorities/local/root.crt"]);
+  const ca = await stack.proxyAuthority();
   return new Promise((resolve, reject) => {
     const outgoing = get(new URL(path, stack.appUrl), { ca, agent: false }, (response) => {
       let body = "";
@@ -256,7 +256,7 @@ describe("secrets", () => {
 });
 
 describe("db", () => {
-  /** Runs SQL as `web` would. PostgreSQL asks for no password at 127.0.0.1, but it does at the name `db`. */
+  /** Runs SQL as `web` would. PostgreSQL asks for no password at its socket, but it does at the name `db`. */
   const query = (role: string, password: string, sql: string) =>
     stack.exec(
       "db",
@@ -353,7 +353,7 @@ describe("proxy", () => {
     // A second Caddy with the same file. A recorder stands in the place of `web`.
     const caddy = "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1";
     const second = stack.exec("proxy", ["sh", "-c", `${caddy} & echo $! > /tmp/pid; wait; true`], {
-      env: { APP_URL: "http://localhost:8088", WEB_UPSTREAM: "127.0.0.1:3999" },
+      env: { APP_URL: "https://localhost:8088", WEB_UPSTREAM: "127.0.0.1:3999" },
     });
     // Awaited below. If something fails before that, the first error is the one to show.
     second.catch(() => {});
@@ -368,7 +368,12 @@ describe("proxy", () => {
     );
     const script = readFileSync("tests/system/support/proxy-probe.mjs", "utf8");
     const run = ["node", "--input-type=module", "-", "8088", "3999"];
-    probe = JSON.parse(await stack.exec("fake-github", run, { input: script })) as Probe;
+    probe = JSON.parse(
+      await stack.exec("fake-github", run, {
+        input: script,
+        env: { PROXY_AUTHORITY: await stack.proxyAuthority() },
+      }),
+    ) as Probe;
     await stack.exec("proxy", ["sh", "-c", "kill $(cat /tmp/pid)"]);
     log = await second;
   });

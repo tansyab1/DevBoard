@@ -1,5 +1,5 @@
 # Reference proxy of DevBoard. APP_URL is the only address that it serves. For `localhost` Caddy signs the
-# certificate itself; for a public name it gets one. T-152 sets and tests the TLS versions.
+# certificate itself; for a public name it gets one.
 {
 	admin off
 	persist_config off
@@ -30,6 +30,10 @@
 }
 
 {$APP_URL} {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+
 	# `web` has the exact limits: 64 KB, and 5 MB for webhooks. This one only stops what is far too large.
 	request_body {
 		max_size 5400KB

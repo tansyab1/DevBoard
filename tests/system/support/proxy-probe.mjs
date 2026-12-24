@@ -1,13 +1,19 @@
 /**
  * Runs inside the network of the stack, between a second Caddy and a server that notes what reaches it
- * in the place of `web`. Prints its notes as JSON.
+ * in the place of `web`. Prints its notes as JSON. PROXY_AUTHORITY holds the certificate to trust.
  */
 import { once } from "node:events";
-import { createServer, request } from "node:http";
-import { connect } from "node:net";
+import { createServer } from "node:http";
+import { request } from "node:https";
+import { connect } from "node:tls";
 
 const MB = 1024 * 1024;
-const PROXY = { host: "127.0.0.1", port: Number(process.argv[2]) };
+const PROXY = {
+  host: "127.0.0.1",
+  port: Number(process.argv[2]),
+  servername: "localhost",
+  ca: process.env.PROXY_AUTHORITY,
+};
 /** The name that this Caddy serves. */
 const HOST = `localhost:${PROXY.port}`;
 const LONG_ANSWER_MS = 36_000;
@@ -60,7 +66,7 @@ const drained = (socket) =>
 const inTinyChunks = (bytes) => async (outgoing) => {
   const chunk = `${PIECE_BYTES.toString(16)}\r\n${"x".repeat(PIECE_BYTES)}\r\n`;
   const socket = outgoing.socket ?? (await once(outgoing, "socket"))[0];
-  if (socket.connecting) await once(socket, "connect");
+  if (socket.connecting) await once(socket, "secureConnect");
   outgoing.flushHeaders();
   const chunks = bytes / PIECE_BYTES;
   for (let sent = 0; sent < chunks && socket.writable; sent += PIECES_PER_WRITE) {
@@ -73,7 +79,7 @@ const inTinyChunks = (bytes) => async (outgoing) => {
 function trickle(start) {
   return new Promise((resolve) => {
     const began = performance.now();
-    const socket = connect(PROXY.port, PROXY.host, () => socket.write(start));
+    const socket = connect(PROXY, () => socket.write(start));
     const timer = setInterval(() => socket.write("x"), 1_000);
     const patience = setTimeout(() => socket.destroy(), PATIENCE_MS);
     socket.on("error", () => {});

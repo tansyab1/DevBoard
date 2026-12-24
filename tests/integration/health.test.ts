@@ -124,7 +124,8 @@ describe("readiness", () => {
 
     await vi.advanceTimersByTimeAsync(CONNECT_LIMIT_MS - LIMIT_MS);
     vi.useRealTimers();
-    await vi.waitFor(() => expect(sockets[0]?.closed).toBe(true));
+    const [socket] = sockets;
+    if (socket && !socket.closed) await once(socket, "close");
   });
 
   test("a database that falls silent costs no connection, and readyz recovers", async () => {

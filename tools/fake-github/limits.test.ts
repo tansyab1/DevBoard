@@ -5,6 +5,8 @@ import { startFakeGithub, type FakeGithub } from "./server";
 
 const LIST = "/installation/repositories";
 const HOUR = 3_600_000;
+/** For a loaded machine, instead of the one second of `expect.poll`. */
+const POLL_LIMIT_MS = 15_000;
 
 let fake: FakeGithub;
 let token: string;
@@ -328,9 +330,9 @@ describe("faults", () => {
     other.control.addFault({ match: {}, effect: { type: "hang" } });
     const hanging = fetch(other.urls.api);
     const failure = expect(hanging).rejects.toThrow("fetch failed");
-    await expect.poll(() => other.control.requests({})).toHaveLength(1);
+    await expect.poll(() => other.control.requests({}), { timeout: POLL_LIMIT_MS }).toHaveLength(1);
     await other.close();
 
     await failure;
-  });
+  }, 20_000);
 });

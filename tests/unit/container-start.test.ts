@@ -4,12 +4,16 @@ import { startWithin } from "../integration/support/start";
 /** Docker as the tests see it: creating takes until `finish`, and one container exists from then on. */
 function fakeContainer() {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
+  const removed = Promise.withResolvers<void>();
   let exists = false;
   return {
     label: "devboard.test-container=fake",
     step: "creating the container",
     start: () => promise,
+    /** Ends when the container is removed after it appeared. */
+    removed: removed.promise,
     remove: vi.fn(() => {
+      if (exists) removed.resolve();
       exists = false;
       return Promise.resolve();
     }),
@@ -52,7 +56,7 @@ test.each([undefined, new Error("failed late")])(
     setTimeout(() => container.finish(error), 50);
 
     await cleanUp();
-    await vi.waitFor(() => expect(container.exists()).toBe(false));
+    expect(container.exists()).toBe(false);
     expect(container.remove).toHaveBeenCalled();
   },
 );
@@ -79,5 +83,6 @@ test("a container that appears after the clean-up gave up is still removed", asy
   await new Promise((resolve) => setTimeout(resolve, 700));
   container.finish();
   expect(container.exists()).toBe(true);
-  await vi.waitFor(() => expect(container.exists()).toBe(false));
+  await container.removed;
+  expect(container.exists()).toBe(false);
 });

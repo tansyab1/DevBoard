@@ -240,6 +240,28 @@ describe.each(["test", "development"])("DEVBOARD_ENV=%s", (DEVBOARD_ENV) => {
   });
 });
 
+describe("NODE_TLS_REJECT_UNAUTHORIZED", () => {
+  const cases = PROCESSES.flatMap((name) => [
+    [name, "production", productionEnv] as const,
+    [name, "test", testEnv] as const,
+    [
+      name,
+      "development",
+      (changes: Env) => testEnv({ DEVBOARD_ENV: "development", ...changes }),
+    ] as const,
+  ]);
+
+  test.each(cases)("0 stops %s in %s", (name, _environment, env) => {
+    const changes = { GITHUB_APP_KEY_SEALED_FILE: sealedFile, NODE_TLS_REJECT_UNAUTHORIZED: "0" };
+    expectRefused(name, env(changes), "NODE_TLS_REJECT_UNAUTHORIZED");
+  });
+
+  test.each([undefined, "", "1"])("%o, which leaves the checks on, is accepted", (value) => {
+    const env = productionEnv({ NODE_TLS_REJECT_UNAUTHORIZED: value });
+    expect(readConfig("migrate", env).environment).toBe("production");
+  });
+});
+
 describe("reads the _FILE form", () => {
   const readSecret = (content: string) => {
     const path = file("secret", content);

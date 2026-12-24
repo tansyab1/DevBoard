@@ -1,0 +1,60 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { Browser, Page } from "@playwright/test";
+import { withSteadyNavigation } from "./navigation";
+import type { RunningStack } from "./services";
+
+const SESSION_COOKIE = "__Host-devboard_session";
+/** After the last redirect. S0 and S0b are where a refused sign-in ends. */
+const REFUSED = ["/sign-in", "/access-denied"];
+const TOO_MANY = 429;
+
+/**
+ * Signs this browser in as the owner, through DevBoard and the authorisation page of the fake GitHub.
+ *
+ * One sign-in is two of the ten requests a minute that an address has for the group `auth`, and all tests
+ * share one address. If the limit is reached, this waits as long as the answer says, once.
+ */
+export async function signIn(page: Page, { appUrl }: Pick<RunningStack, "appUrl">): Promise<void> {
+  const begin = () => page.goto(`${appUrl}/auth/github/start`);
+  let answer = await begin();
+  if (answer?.status() === TOO_MANY) {
+    await page.waitForTimeout(Number(answer.headers()["retry-after"] ?? "60") * 1_000);
+    answer = await begin();
+  }
+  const { pathname } = new URL(page.url());
+  const cookies = await page.context().cookies(appUrl);
+  const hasSession = cookies.some(({ name }) => name === SESSION_COOKIE);
+  if (!hasSession || REFUSED.includes(pathname)) {
+    throw new Error(`The sign-in ended at ${pathname} with ${answer?.status() ?? "no answer"}.`);
+  }
+}
+
+/** Holds a session, so it lies in the private folder of the stack and never in the repository. */
+export const ownerStateFile = ({ folder }: RunningStack): string =>
+  join(folder, "owner-state.json");
+
+/** The stored session of the owner. The first call signs in, and all later ones reuse the result. */
+export async function ownerState(browser: Browser, stack: RunningStack): Promise<string> {
+  const file = ownerStateFile(stack);
+  if (existsSync(file)) return file;
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    await signIn(withSteadyNavigation(await context.newPage()), stack);
+    // Another process may read the file at the same time, so it appears complete.
+    const unfinished = `${file}.${randomBytes(4).toString("hex")}`;
+    await context.storageState({ path: unfinished });
+    renameSync(unfinished, file);
+  } finally {
+    await context.close();
+  }
+  return file;
+}
+
+/** For a test that ends all sessions of the owner: the next test then signs in again. */
+export const forgetOwnerState = (stack: RunningStack): void =>
+  rmSync(ownerStateFile(stack), { force: true });

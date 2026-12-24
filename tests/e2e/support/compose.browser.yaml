@@ -1,0 +1,11 @@
+# Laid over compose.yaml and compose.test.yaml by services.ts, for the browser tests only.
+# Paths count from the folder of compose.yaml.
+x-guard: &guard
+  environment:
+    NODE_OPTIONS: --import=/harness/outbound-guard.mjs
+  volumes:
+    - ./tests/e2e/support/outbound-guard.mjs:/harness/outbound-guard.mjs:ro
+
+services:
+  web: *guard
+  worker: *guard

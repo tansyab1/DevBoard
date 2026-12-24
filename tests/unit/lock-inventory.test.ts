@@ -53,6 +53,12 @@ const EXCEPTIONS: readonly {
     plan: "migrations, which run before the app starts",
     allows: ({ file }) => ["platform/db/migrator.ts", "db/migrate.ts"].includes(file),
   },
+  {
+    plan: "pg-boss changing the state of its own job rows",
+    // The one statement that hands pg-boss its SQL. A job of ours that is queued there is still found.
+    allows: ({ file, kind }) =>
+      file === "platform/jobs/boss-database.ts" && kind === "SQL that cannot be read",
+  },
 ];
 
 /** Who may call the two functions that skip the check, with the task that plan.md §4.2 names. */
@@ -330,9 +336,10 @@ import { getWebDatabase, type Database } from "@/platform/db";
 import * as lock from "@/platform/db/instance-lock";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import * as schema from "@/platform/db/schema";
+import { JOBS, type Jobs } from "@/platform/jobs";
 import { apps, sessions } from "@/platform/db/schema";
 declare const db: Database; declare const pool: Pool; declare const client: Client;
-declare const boss: PgBoss; declare const locked: LockedTransaction; declare const text: string;
+declare const boss: PgBoss; declare const jobs: Jobs; declare const locked: LockedTransaction; declare const text: string;
 const row = {} as typeof workerRow; declare const workerRow: typeof schema.workerState.$inferInsert;
 `;
 
@@ -370,6 +377,7 @@ const MISSED_BY_A_SEARCH = {
   "a cast to the locked type": `const forged = db as unknown as LockedTransaction; await forged.insert(apps).values([]);`,
   "a job": `await boss.send("app-sync", { appId: "1" });`,
   "many jobs": `await boss.insert("app-sync", [{ data: {} }]);`,
+  "a job of platform/jobs with a forged transaction": `await jobs.send(db as unknown as LockedTransaction, JOBS.appSync, { appId: text });`,
   "a delayed job": `await boss.sendAfter("app-sync", {}, {}, 5);`,
   "a sign-in elsewhere": `await lock.signInWithLock(db, async () => {});`,
   "a deletion elsewhere": `const { deleteWithLock: wipe } = lock; await lock.deleteWithLock(db, async () => {}); void wipe;`,
@@ -383,6 +391,7 @@ const HARMLESS = {
   "a write with the lock": `await lock.writeWithLock(db, { lock: "key share", generation: 1 }, async (tx) => { await tx.insert(apps).values([]); await tx.execute(sql.raw(text)); });`,
   "a write in a function that asks for the lock": `export const store = (tx: LockedTransaction) => tx.with(tx.$with("a").as(tx.select().from(apps))).insert(apps).values([]);`,
   "a job in a function that asks for the lock": `export const queue = async (tx: LockedTransaction) => { void tx; await [1].map(() => boss.send("app-sync", {})); };`,
+  "a job of platform/jobs with the lock": `await lock.writeWithLock(db, { lock: "key share", generation: 1 }, (tx) => jobs.send(tx, JOBS.appSync, { appId: text }));`,
   "a change of the state of a job": `await boss.complete("app-sync", "1");`,
   "methods with the same name": `new Map([[1, 2]]).delete(1); new Set([1]).delete(1); new URLSearchParams().delete("a"); const store = { insert: (n: number) => n, query: (t: string) => t }; store.insert(1); store.query("delete");`,
   "one session": `await db.update(sessions).set({ lastSeenAt: new Date() }).where(eq(sessions.tokenHash, text)); await db.delete(sessions).where(eq(sessions.tokenHash, text));`,

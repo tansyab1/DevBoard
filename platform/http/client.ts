@@ -4,6 +4,8 @@ import { isProblemCode, type FieldProblem, type ProblemCode } from "./problem";
 export type { FieldProblem, ProblemCode };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const SECONDS = /^\d{1,9}$/;
 
 type Method = "get" | "put" | "post" | "patch" | "delete";
 type ApiPath = Extract<keyof paths, `/api/v1/${string}`>;
@@ -119,14 +121,15 @@ function readAnswer(answer: Response, text: string): unknown {
     if (isEnvelope(body)) return body;
     throw new NoAnswerError("not an answer of the API");
   }
-  if (!isProblem(body)) throw new NoAnswerError("not a problem of the API");
-  const wait = answer.headers.get("retry-after");
+  if (!isProblem(body) || body.status !== answer.status)
+    throw new NoAnswerError("not a problem of the API");
+  const wait = answer.headers.get("retry-after") ?? "";
   throw new ApiError(
     body.code,
     answer.status,
     body.requestId,
     body.errors ?? [],
-    wait === null ? undefined : Number(wait),
+    SECONDS.test(wait) ? Number(wait) : undefined,
   );
 }
 
@@ -145,9 +148,23 @@ const isEnvelope = (body: unknown) =>
   isRecord(body) &&
   "data" in body &&
   isRecord(body.meta) &&
-  typeof body.meta.serverTime === "string";
+  typeof body.meta.serverTime === "string" &&
+  !Number.isNaN(Date.parse(body.meta.serverTime));
 
-const isProblem = (
-  body: unknown,
-): body is { code: ProblemCode; requestId: string; errors?: FieldProblem[] } =>
-  isRecord(body) && isProblemCode(body.code) && typeof body.requestId === "string";
+const isFieldProblem = (value: unknown): value is FieldProblem =>
+  isRecord(value) && typeof value.field === "string" && typeof value.code === "string";
+
+interface ReadProblem {
+  code: ProblemCode;
+  status: number;
+  requestId: string;
+  errors?: FieldProblem[];
+}
+
+const isProblem = (body: unknown): body is ReadProblem =>
+  isRecord(body) &&
+  isProblemCode(body.code) &&
+  typeof body.status === "number" &&
+  typeof body.requestId === "string" &&
+  UUID.test(body.requestId) &&
+  (body.errors === undefined || (Array.isArray(body.errors) && body.errors.every(isFieldProblem)));

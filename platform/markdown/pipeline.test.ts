@@ -400,6 +400,15 @@ describe("limits", () => {
     expect(render(markdown, FILE)).toEqual({ ok: false, code: "too_large" });
   });
 
+  test("the limit of the HTML counts bytes, not characters", () => {
+    const markdown = "é".repeat(MAX_HTML_BYTES / 2);
+    expect(render(markdown, FILE)).toEqual({ ok: false, code: "too_large" });
+    // The limit itself is allowed: the tags take 7 bytes, and one "a" makes the number even.
+    const fits = `a${markdown.slice(4)}`;
+    expect(render(fits, FILE)).toEqual({ ok: true, html: `<p>${fits}</p>` });
+    expect(render(`a${fits}`, FILE)).toEqual({ ok: false, code: "too_large" });
+  });
+
   /** The limit is 5 seconds. The rest is for a busy machine, which takes longer to stop a thread. */
   const IN_TIME = 10 * SECOND;
   const near = (part: string) => part.repeat(Math.floor(MAX_SOURCE_BYTES / part.length));

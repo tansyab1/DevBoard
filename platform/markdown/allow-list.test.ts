@@ -5,6 +5,7 @@ import rehypeStringify from "rehype-stringify";
 import { unified } from "unified";
 import { describe, expect, test } from "vitest";
 import { ALLOWED } from "./allow-list";
+import { pipeline } from "./pipeline";
 import { findings } from "./dom-check";
 import { rewrite } from "./rewrite";
 
@@ -62,14 +63,49 @@ describe("the allow-list alone", () => {
     },
   );
 
+  const LOST_ELSEWHERE: [string, Properties][] = [
+    ["li", { id: "location" }],
+    ["li", { className: ["fixed"] }],
+    ["span", { className: ["fixed"] }],
+    ["span", { ariaHidden: "false" }],
+    ["span", { dir: "rtl" }],
+    ["span", { id: "user-content-x" }],
+    ["p", { id: "user-content-x" }],
+  ];
+  test.each(LOST_ELSEWHERE)("<%s> loses %j", (name, properties) => {
+    const list = { ...element("ul"), children: [element(name, properties)] };
+    const output = sanitised(name === "li" ? list : element(name, properties));
+    expect(output).toMatch(/^(<ul>)?<(li|span|p)( class="")?>text<\/\2>(<\/ul>)?$/);
+    // `class=""` may stay, as it means nothing.
+    expect(findings(output.replace(' class=""', ""))).toEqual([]);
+  });
+
+  test("the schemes are checked twice, so neither check alone keeps out javascript:", () => {
+    const anyHref = { ...ALLOWED, attributes: { a: ["href"] } };
+    const steps = unified().use(rehypeSanitize, anyHref).freeze();
+    const hrefs = ["javascript:x", "data:x", "https://a.example/", "mailto:a"].map((href) => {
+      const tree = steps.runSync({ type: "root", children: [element("a", { href })] });
+      return (tree.children[0] as Element).properties.href;
+    });
+    expect(hrefs).toEqual([undefined, undefined, "https://a.example/", "mailto:a"]);
+  });
+
+  test("the last step writes a raw node as text, if one ever came through", () => {
+    const raw = { type: "raw", value: "<script>" } as unknown as Element;
+    expect(pipeline(FILE).stringify({ type: "root", children: [raw] })).toBe("&#x3C;script>");
+  });
+
   test("comments, doctypes and raw nodes go", () => {
     const raw = { type: "raw", value: "<script>" } as unknown as Element;
     expect(sanitised({ type: "comment", value: "c" }, { type: "doctype" }, raw)).toBe("");
   });
 
-  test("a part of a table outside a table leaves its text", () => {
-    expect(sanitised(element("td"))).toBe("text");
-  });
+  test.each(["li", "thead", "tbody", "tr", "th", "td"])(
+    "<%s> outside its list or table leaves its text",
+    (name) => {
+      expect(sanitised(element(name))).toBe("text");
+    },
+  );
 });
 
 test("the rewrite leaves nodes that it does not know to the allow-list", () => {

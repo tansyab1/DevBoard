@@ -20,7 +20,7 @@ export const MAX_HTML_BYTES = 5 * MB;
 const SCOPE_LENGTH = 12;
 
 /** The steps of ADR-0006, in its order. Sanitising stays the last one that touches the tree. */
-function pipeline(file: RepositoryFile) {
+export function pipeline(file: RepositoryFile) {
   return unified()
     .use(remarkParse)
     .use(remarkGfm)

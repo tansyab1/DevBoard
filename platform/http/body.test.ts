@@ -1,5 +1,5 @@
 import { gzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { chunkedRequest, jsonRequest } from "@/tests/fixtures/http/requests";
 import { BODY_LIMIT, parseJson, readBody, requireJsonType, WEBHOOK_BODY_LIMIT } from "./body";
 
@@ -59,6 +59,63 @@ describe("readBody", () => {
       code: "payload_too_large",
     });
     expect(chunked.sent()).toBe(0);
+  });
+
+  it("keeps few buffers of its own, and no part of the sender, for 65,536 parts of one byte", async () => {
+    const part = new Uint8Array(1);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent === BODY_LIMIT) return controller.close();
+          // The same object each time: a reader that keeps the parts would see only the last value.
+          part[0] = sent % 251;
+          sent += 1;
+          controller.enqueue(part);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const request = post({ body, duplex: "half" } as RequestInit);
+    const sizes: number[] = [];
+    const Original = Uint8Array;
+    vi.stubGlobal(
+      "Uint8Array",
+      class extends Original {
+        constructor(size: number) {
+          super(size);
+          // A view of an existing buffer comes through here too, and allocates nothing.
+          if (typeof size === "number") sizes.push(size);
+        }
+      },
+    );
+
+    const read = await readBody(request, BODY_LIMIT);
+    vi.unstubAllGlobals();
+
+    expect(read).toHaveLength(BODY_LIMIT);
+    expect(read.every((value, index) => value === index % 251)).toBe(true);
+    expect(sizes.length).toBeLessThanOrEqual(10);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(BODY_LIMIT);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(2 * BODY_LIMIT);
+  });
+
+  it("allocates nothing for the length that a sender promises", async () => {
+    const chunked = chunkedRequest(PATH, new Uint8Array(1), {
+      parts: 1,
+      headers: { "Content-Length": String(WEBHOOK_BODY_LIMIT) },
+    });
+
+    const read = await readBody(chunked.request, WEBHOOK_BODY_LIMIT);
+
+    expect(read).toHaveLength(1);
+    expect(read.buffer.byteLength).toBeLessThanOrEqual(16 * KB);
+  });
+
+  it("reads nothing for a limit that is no number", async () => {
+    await expect(readBody(post({ body: "x" }), Number.NaN)).rejects.toMatchObject({
+      code: "payload_too_large",
+    });
   });
 
   it("does not wait for a sender that never ends its stream after the limit", async () => {

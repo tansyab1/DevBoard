@@ -538,7 +538,8 @@ export type Messages = {
     "loadFailed": "Couldn't load the response time."
   },
   "contributor": {
-    "firstTime": "First-time contributor"
+    "firstTime": "First-time contributor",
+    "ghost": "ghost"
   },
   "prose": {
     "image": "Image: {alt}",
@@ -575,6 +576,7 @@ export type Messages = {
     "dismissed": "Dismissed",
     "restore": "Restore",
     "restoreNamed": "Restore {item}",
+    "since": "since <date></date>",
     "loadMore": "Load more",
     "empty": {
       "heading": "All caught up",

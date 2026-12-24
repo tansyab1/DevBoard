@@ -3,8 +3,9 @@
  * holds no real credential and never calls GitHub. Nothing of `app/`, `platform/` or `worker/` may
  * import it (`tools/eslint-rules/boundaries.mjs`), so it is not part of a production build.
  *
- * It listens on three addresses: the API, the web pages for sign-in and installation, and the
- * control interface. The last one has its own port, so no path of GitHub can reach it.
+ * It listens on five addresses: the API, the web pages for sign-in and installation, two package
+ * registries, and the control interface. The last one has its own port, so no path of GitHub can
+ * reach it, and it answers only to the names of this machine and to those that are set.
  *
  * - In a test: `const fake = await startFakeGithub()`, then `fake.control.load({ … })`.
  * - From another process: `POST <control>/<command>` with the same argument as JSON.
@@ -51,6 +52,9 @@ import {
   type AppRegistration,
   type Caller,
 } from "./auth";
+import { contentControl, Contents } from "./contents";
+import { byId, command, failureControl, Failures, simple, type Service } from "./failures";
+import { describeQuery, graphqlRoute, limitAnswer } from "./graphql";
 import {
   ACCOUNT_LIMIT,
   ANONYMOUS_LIMIT,
@@ -68,17 +72,22 @@ import {
   send,
   withValidators,
   type Answer,
+  type FaultEffect,
   type Resource,
 } from "./limits";
+import { Packages, registryControl, registryRoutes } from "./registries";
+import { contentRoutes } from "./repos";
+import { scenarioControl } from "./scenarios";
+import { controlNames, hostName, LOOPBACK, readSettings, type FakeGithubOptions } from "./settings";
+import { starControl, starRoutes, Stars } from "./stars";
 
-const LOOPBACK = "127.0.0.1";
-const PORTS = { api: 4010, web: 4011, control: 4012 };
 const API_VERSIONS = ["2022-11-28", "2026-03-10"];
 const DOCUMENTATION = "https://docs.github.com/rest";
 /** Old entries go first, so a server that runs for days does not grow without end. */
 const LARGEST_LOG = 100_000;
 
-type Service = "api" | "web";
+export { readSettings };
+
 export interface Origins {
   readonly api: string;
   readonly web: string;
@@ -98,7 +107,7 @@ export interface Call {
   readonly repository: Repository | undefined;
 }
 
-/** One endpoint. T-021 and T-134 add theirs to `routesOf()`. */
+/** One endpoint. T-134 adds its own to `routesOf()`. */
 export interface Route {
   readonly service: Service;
   readonly method: string;
@@ -111,6 +120,8 @@ export interface Route {
   readonly permission?: string;
   readonly resource?: Resource;
   readonly isFree?: boolean;
+  /** Whether it only reads. Without it, a GET does. */
+  readonly isRead?: boolean;
   handle(call: Call): Answer | Promise<Answer>;
 }
 
@@ -118,7 +129,7 @@ export interface RequestRecord {
   readonly service: Service;
   readonly method: string;
   readonly path: string;
-  /** Empty for web pages, whose parameters are secrets of the sign-in. */
+  /** Empty for web pages, whose parameters are secrets. For GraphQL, the name of the operation. */
   readonly query: Readonly<Record<string, string>>;
   readonly kind: string | null;
   readonly repository: string | null;
@@ -130,17 +141,6 @@ export interface RequestRecord {
   readonly at: number;
   /** `null` while the request is open, and for good if it never got an answer. */
   readonly status: number | null;
-}
-
-export interface FakeGithubOptions {
-  readonly host?: string;
-  /** 0, the default, takes a free port. */
-  readonly ports?: Partial<Record<Service | "control", number>>;
-  /** The address of the web pages as a browser sees it, for example behind a container. */
-  readonly webUrl?: string;
-  /** Keeps the App key between starts. The file is made if it is missing. */
-  readonly appKeyFile?: string;
-  readonly app?: Partial<Pick<AppRegistration, "callbackUrls" | "setupUrl">>;
 }
 
 /** Fixed, so that `.env` can name them. They open nothing outside this file. */
@@ -159,19 +159,6 @@ const APP: AppRegistration = {
 
 // --- Control -------------------------------------------------------------------------------------
 
-const nothing = z.strictObject({});
-const byId = z.strictObject({ id: z.int() });
-
-/** A command checks its argument, in the process and over HTTP alike. */
-const command =
-  <S extends z.ZodType, R>(schema: S, run: (input: z.output<S>) => R) =>
-  (input: z.input<S>): R =>
-    run(schema.parse(input));
-const simple = <R>(run: () => R) => {
-  const checked = command(nothing, run);
-  return (input: z.input<typeof nothing> = {}): R => checked(input);
-};
-
 class Instance {
   #offset = 0;
   #lastRecord = 0;
@@ -180,6 +167,10 @@ class Instance {
   readonly faults = new FaultPlan();
   readonly limits = new RateLimits(this.now);
   readonly world = new World(this.now);
+  readonly contents = new Contents(this.now, this.world);
+  readonly stars = new Stars(this.now, this.world, this.contents);
+  readonly packages = new Packages();
+  readonly failures = new Failures(this.now);
   readonly auth: Auth;
   areTagsPerToken = false;
 
@@ -189,6 +180,10 @@ class Instance {
 
   advance(ms: number): void {
     this.#offset += ms;
+  }
+
+  setClock(at: number): void {
+    this.#offset = at - Date.now();
   }
 
   get records(): readonly RequestRecord[] {
@@ -210,12 +205,12 @@ class Instance {
     };
   }
 
-  hourlyLimit(caller: Caller): number {
+  readonly hourlyLimit = (caller: Caller): number => {
     if (caller.type === "anonymous") return ANONYMOUS_LIMIT;
     if (caller.type !== "installation") return ACCOUNT_LIMIT;
     const installation = this.world.installation(caller.installationId);
     return installationLimit(installation ? this.world.granted(installation).length : 0);
-  }
+  };
 }
 
 const createControl = (current: () => Instance, reset: () => void) => ({
@@ -261,11 +256,20 @@ const createControl = (current: () => Instance, reset: () => void) => ({
   advanceClock: command(z.strictObject({ ms: z.int().positive() }), ({ ms }) =>
     current().advance(ms),
   ),
+  /** Sets the clock. It goes on from there, and the JWT of the App must fit to it. */
+  setClock: command(z.strictObject({ at: z.iso.datetime() }), ({ at }) =>
+    current().setClock(Date.parse(at)),
+  ),
   /** Every request since the start, oldest first, without tokens. */
   requests: command(z.strictObject({ kind: z.string().optional() }), ({ kind }) =>
     current().records.filter((record) => kind === undefined || record.kind === kind),
   ),
   clearRequests: simple(() => current().clearRecords()),
+  ...contentControl(() => current().contents),
+  ...starControl(() => current().stars),
+  ...registryControl(() => current().packages),
+  ...failureControl(() => current().failures),
+  ...scenarioControl(current),
 });
 export type Control = ReturnType<typeof createControl>;
 
@@ -416,10 +420,12 @@ async function answerApi(
     caller: callerKey(caller),
     resource: found.route?.resource ?? "core",
     limit: instance.hourlyLimit(caller),
-    isRead: method === "GET",
+    isRead: found.route?.isRead ?? method === "GET",
     isFree: found.route?.isFree ?? false,
   });
-  if (!admission.isAdmitted) return admission.answer;
+  if (!admission.isAdmitted) {
+    return found.route?.resource === "graphql" ? limitAnswer(admission.answer) : admission.answer;
+  }
   try {
     await delay();
     const salt = instance.areTagsPerToken ? (headers.authorization ?? "") : "";
@@ -459,7 +465,27 @@ const routesOf = (instance: Instance): readonly Route[] => [
   ...authRoutes(instance.auth, instance.world.consent),
   ...appRoutes(instance.world, instance.auth),
   rateLimitRoute(instance),
+  ...contentRoutes(instance.contents, instance.world),
+  ...starRoutes(instance.stars),
+  graphqlRoute(instance),
+  ...registryRoutes(instance.packages),
 ];
+
+/** What the test asked for: first the faults that count requests, then the failures by a plan. */
+function plannedEffect(
+  { faults, failures, world }: Instance,
+  { service, method, query }: Exchange,
+  kind: string | null,
+  operation: string | undefined,
+  repositories: readonly Repository[],
+): FaultEffect | undefined {
+  const named = repositories.map((item) => ({ id: item.id, fullName: world.fullName(item) }));
+  const target = { method, kind, query, repository: named.length === 1 ? named[0] : undefined };
+  const fault =
+    service === "api" || service === "web" ? faults.next({ ...target, service }) : undefined;
+  const ids = world.state().repositories.map(({ id }) => id);
+  return fault ?? failures.next({ service, method, kind, operation, repositories: named }, ids);
+}
 
 /** Waits, but not longer than the client does. */
 async function waitFor(ms: number, response: ServerResponse): Promise<void> {
@@ -480,15 +506,22 @@ async function answerGithub(
   response: ServerResponse,
   note: (change: Partial<RequestRecord>) => void,
 ): Promise<Answer | null> {
-  const { service, method, url, query } = exchange;
+  const { service, method, url } = exchange;
   const found = findRoute(routes, instance.world, service, method, url.pathname);
   const { route, repository } = found;
-  const fullName = repository ? instance.world.fullName(repository) : null;
   const kind = route?.kind ?? null;
-  note({ kind, repository: fullName });
+  const asked =
+    kind === "graphql" ? describeQuery(parseBody(exchange.text), instance.world) : undefined;
+  const operation = asked?.operation;
+  const repositories = asked?.repositories ?? (repository ? [repository] : []);
+  const [only, ...others] = repositories;
+  note({
+    kind,
+    repository: only && others.length === 0 ? instance.world.fullName(only) : null,
+    ...(operation !== undefined && { query: { operationName: operation } }),
+  });
 
-  const target = repository && { id: repository.id, fullName: fullName ?? "" };
-  const effect = instance.faults.next({ service, method, kind, query, repository: target });
+  const effect = plannedEffect(instance, exchange, kind, operation, repositories);
   if (effect?.type === "disconnect") response.destroy();
   if (effect?.type === "disconnect" || effect?.type === "hang") return null;
   if (effect?.type === "answer") {
@@ -525,7 +558,7 @@ function githubHandler(
       service,
       method,
       path: url.pathname,
-      query: service === "api" ? query : {},
+      query: service === "web" ? {} : query,
       kind: null,
       repository: null,
       caller: "anonymous",
@@ -550,10 +583,18 @@ function githubHandler(
   };
 }
 
-function controlHandler(control: Control) {
+/**
+ * `hosts` are the names that this port answers to. A web page whose own name was pointed to this
+ * machine (DNS rebinding) sends that name, and is refused.
+ */
+function controlHandler(control: Control, hosts: ReadonlySet<string>) {
   const commands = new Map<string, (input: never) => unknown>(Object.entries(control));
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const { method, url = "/", headers } = request;
+    if (!hosts.has(hostName(headers.host) ?? "")) {
+      const error = "Unknown host. FAKE_GITHUB_CONTROL_HOSTS names the hosts that may be used.";
+      return send(response, { status: 403, body: { error } });
+    }
     if (method === "GET" && url === "/health") {
       return send(response, { status: 200, body: { status: "ok" } });
     }
@@ -602,7 +643,7 @@ const portOf = (server: Server) => (server.address() as AddressInfo).port;
 // --- Start ---------------------------------------------------------------------------------------
 
 export interface FakeGithub {
-  /** `api` and `web` are the values of `GITHUB_API_URL` and `GITHUB_WEB_URL`. */
+  /** `GITHUB_API_URL`, `GITHUB_WEB_URL`, `NPM_REGISTRY_URL`, `PYPI_URL`, and the control port. */
   readonly urls: Readonly<Record<Service | "control", string>>;
   readonly credentials: {
     readonly appId: string;
@@ -621,7 +662,7 @@ export interface FakeGithub {
 }
 
 export async function startFakeGithub(options: FakeGithubOptions = {}): Promise<FakeGithub> {
-  const { host = LOOPBACK, ports = {}, webUrl, appKeyFile } = options;
+  const { host = LOOPBACK, controlHosts = [], ports = {}, webUrl, appKeyFile } = options;
   const privateKey = appKey(appKeyFile);
   const app = { ...APP, ...options.app };
   let instance = new Instance(app, privateKey);
@@ -645,13 +686,21 @@ export async function startFakeGithub(options: FakeGithubOptions = {}): Promise<
     const webOrigin = (hostname: string) => webUrl ?? `http://${hostname}:${webPort}`;
     const web = githubHandler(current, "web", webOrigin);
     const api = githubHandler(current, "api", webOrigin);
-    const commands = controlHandler(control);
+    const commands = controlHandler(control, controlNames(host, controlHosts));
     webPort = await open(ports.web, web);
     const apiPort = await open(ports.api, api);
+    const npmPort = await open(ports.npm, githubHandler(current, "npm", webOrigin));
+    const pypiPort = await open(ports.pypi, githubHandler(current, "pypi", webOrigin));
     const controlPort = await open(ports.control, commands);
     const address = (port: number) => `http://${host}:${port}`;
     return {
-      urls: { api: address(apiPort), web: address(webPort), control: address(controlPort) },
+      urls: {
+        api: address(apiPort),
+        web: address(webPort),
+        npm: address(npmPort),
+        pypi: address(pypiPort),
+        control: address(controlPort),
+      },
       credentials: {
         appId: String(app.id),
         slug: app.slug,
@@ -679,51 +728,10 @@ export async function startFakeGithub(options: FakeGithubOptions = {}): Promise<
   }
 }
 
-const portSetting = (standard: number) =>
-  z.coerce.number().int().min(0).max(65_535).default(standard);
-const settingsSchema = z.object({
-  DEVBOARD_ENV: z
-    .string()
-    .refine((value) => value !== "production", "The fake GitHub does not run in production")
-    .optional(),
-  FAKE_GITHUB_HOST: z.string().min(1).default(LOOPBACK),
-  FAKE_GITHUB_API_PORT: portSetting(PORTS.api),
-  FAKE_GITHUB_WEB_PORT: portSetting(PORTS.web),
-  FAKE_GITHUB_CONTROL_PORT: portSetting(PORTS.control),
-  FAKE_GITHUB_WEB_URL: z.url().optional(),
-  /** `APP_URL` of the DevBoard that signs in here. */
-  FAKE_GITHUB_APP_URL: z.url().optional(),
-  FAKE_GITHUB_APP_KEY_FILE: z.string().min(1).optional(),
-});
-
-/** The options of a start from the command line, from the environment. */
-export function readSettings(environment: Readonly<Record<string, string | undefined>>) {
-  const settings = settingsSchema.safeParse(environment);
-  if (!settings.success) throw new Error(z.prettifyError(settings.error));
-  const { FAKE_GITHUB_WEB_URL, FAKE_GITHUB_APP_URL, FAKE_GITHUB_APP_KEY_FILE, ...rest } =
-    settings.data;
-  return {
-    host: rest.FAKE_GITHUB_HOST,
-    ports: {
-      api: rest.FAKE_GITHUB_API_PORT,
-      web: rest.FAKE_GITHUB_WEB_PORT,
-      control: rest.FAKE_GITHUB_CONTROL_PORT,
-    },
-    ...(FAKE_GITHUB_WEB_URL !== undefined && { webUrl: new URL(FAKE_GITHUB_WEB_URL).origin }),
-    ...(FAKE_GITHUB_APP_KEY_FILE !== undefined && { appKeyFile: FAKE_GITHUB_APP_KEY_FILE }),
-    ...(FAKE_GITHUB_APP_URL !== undefined && {
-      app: {
-        callbackUrls: [new URL("/auth/github/callback", FAKE_GITHUB_APP_URL).href],
-        setupUrl: new URL("/github/setup", FAKE_GITHUB_APP_URL).href,
-      },
-    }),
-  } satisfies FakeGithubOptions;
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = await startFakeGithub(readSettings(process.env));
-  const { api, web, control } = fake.urls;
-  process.stdout.write(`Fake GitHub: api ${api}, web ${web}, control ${control}\n`);
+  const addresses = Object.entries(fake.urls).map(([name, url]) => `${name} ${url}`);
+  process.stdout.write(`Fake GitHub: ${addresses.join(", ")}\n`);
   const stop = () => void fake.close();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);

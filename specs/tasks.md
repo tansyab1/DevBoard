@@ -32,17 +32,17 @@ Sizes: **S** is up to half a day, **M** up to one day. They are estimates for on
 | ID | Task | Req | Depends on | Files / area | Size | Parallel | Status |
 |---|---|---|---|---|---|---|---|
 | T-001 | Scaffold: Next.js, TypeScript strict, Vitest projects, every pinned package, every script of the constitution | NR-021 | — | `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `vitest.config.ts`, `next.config.ts`, `app/layout.tsx`, `.nvmrc`, `.prettierrc`, `pnpm-workspace.yaml`, `eslint.config.mjs`, `playwright.config.ts`, `app/(owner)/page.tsx`, `app/theme.css`, `worker/main.ts`, `tests/unit/`, `tests/helpers/axe.ts` | M | M0.1 | done |
-| T-002 | Lint rules: module boundaries, no raw visual values, no literal UI text, no raw SQL, limited `process.env` and `fetch` | NR-018, NR-021, NR-024, NR-025 | T-001 | `eslint.config.mjs`, `tools/eslint-rules/` | M | [P] M0.2 | todo |
+| T-002 | Lint rules: module boundaries, no raw visual values, no literal UI text, no raw SQL, limited `process.env` and `fetch` | NR-018, NR-021, NR-024, NR-025 | T-001 | `eslint.config.mjs`, `tools/eslint-rules/` | M | [P] M0.2 | done |
 | T-003 | CI pipeline part 1 from the template: quality and security jobs | NR-021 | T-002 | `.github/workflows/{ci,weekly-audit}.yml`, `tools/requirements-ci.txt`, `.github/dependabot.yml`, `tests/unit/ci-workflow.test.ts` | M | [P] M0.3 | todo |
-| T-004 | Token build: tests, dark and light roles, base styles | NR-025, R-041 | T-001 | `app/theme.css`, `app/globals.css`, `tools/tokens/` | S | [P] M0.2 | todo |
+| T-004 | Token build: tests, dark and light roles, base styles | NR-025, R-041 | T-001 | `app/theme.css`, `app/globals.css`, `tools/tokens/` | S | [P] M0.2 | done |
 | T-005 | shadcn init, Inter and JetBrains Mono, base typography | NR-025 | T-004 | `components.json`, `app/fonts.css`, `lib/utils.ts`, `app/layout.tsx`, `tests/component/typography.test.tsx` | S | [P] M0.3 | todo |
 | T-006 | DS primitives 1: Button, Badge, Input, Label | NR-001, NR-025 | T-005 | `components/ui/{button,badge,input,label}.tsx` | M | [P] M0.4 | todo |
 | T-007 | DS primitives 3: Select, RadioGroup, Switch, ToggleGroup | NR-001, NR-025 | T-006 | `components/ui/{select,radio-group,switch,toggle,toggle-group}.tsx` | M | [P] M0.5 | todo |
 | T-008 | DS primitives 5: Dialog, AlertDialog, Sheet, Popover | NR-001, NR-025 | T-006 | `components/ui/{dialog,alert-dialog,sheet,popover}.tsx` | M | [P] M0.5 | todo |
 | T-009 | DS primitives 7: Table with `container` prop, Card, Alert, Breadcrumb | NR-001, NR-025 | T-005 | `components/ui/{table,card,alert,breadcrumb}.tsx` | M | [P] M0.4 | todo |
-| T-010 | Environment validation and `.env.example` | NR-020, NR-007 | T-001 | `platform/config/`, `.env.example` | M | [P] M0.2 | todo |
+| T-010 | Environment validation and `.env.example` | NR-020, NR-007 | T-001 | `platform/config/`, `.env.example` | M | [P] M0.2 | done |
 | T-012 | Logging: pino, safe error serialiser, console guard, request IDs | NR-014, NR-023 | T-010 | `platform/logging/`, `instrumentation.ts`, `tests/integration/console-guard.test.ts` | M | [P] M0.3 | todo |
-| T-013 | API types from the contract and a contract test helper | NR-021 | T-001 | `platform/http/api-types.gen.ts`, `tests/helpers/contract.ts`, `redocly.yaml`, `tests/unit/contract.test.ts` | S | [P] M0.2 | todo |
+| T-013 | API types from the contract and a contract test helper | NR-021 | T-001 | `platform/http/api-types.gen.ts`, `tests/helpers/contract.ts`, `redocly.yaml`, `tests/unit/contract.test.ts` | S | [P] M0.2 | done |
 | T-014 | HTTP kit and `defineRoute()`: envelope, problem details, body limits, input validation, request log, typed client | NR-009, NR-023 | T-012, T-013 | `platform/http/{respond,problem,body,validate,client}.ts`, `app/api/_route/`, `tests/fixtures/http/`, `platform/http/{respond,problem,body,validate,client}.test.ts` | M | [P] M0.4 | todo |
 | T-016 | Complete English message catalogue | NR-018 | T-001, T-005 | `messages/en.json`, `i18n/`, `app/layout.tsx`, `next.config.ts` | M | [P] M0.4 | todo |
 | T-017 | Dates and numbers: relative and absolute, `DateTimeText`, serverTime clock | R-036, NR-018 | T-014, T-016 | `lib/datetime/`, `components/devboard/date-time-text.tsx` | S | [P] M0.5 | todo |

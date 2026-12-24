@@ -93,6 +93,9 @@ describe("links", () => {
     ["an address in capitals", "HTTPS://GitHub.com/"],
     ["an address with a missing slash", "https:/github.com/login"],
     ["an address with hidden characters", "https://git\u200bhub.com/login"],
+    ["an address with a hidden character in its scheme", "ht\u200btps://github.com/login"],
+    ["an address with a dot at the end of its host", "github.com./login"],
+    ["an address in another script", "пример.рф/login"],
     ["an address with a dot of another script", "github\u3002com/login"],
     ["an address in parts", "https://**github**.com/`login`"],
     ["an address that only starts like the real one", "https://evil.example.github.com/"],
@@ -123,6 +126,8 @@ describe("links", () => {
     "[the plan (v1.2.3)](https://example.com/)",
     "[1.2.3](https://example.com/compare/1.2.2...1.2.3)",
     "[and/or, 3.14 / 4: 50%](https://example.com/)",
+    "[Site:https://example.com/a](https://example.com/b)",
+    "[e.g. this](https://example.com/)",
     "[README.md](README.md)",
     "[docs/setup.md](docs/setup.md)",
     "[Node.js](https://github.com/nodejs/node)",
@@ -144,6 +149,7 @@ describe("links", () => {
     ["spaces of other kinds", "&nbsp;\u2003"],
     ["a filler that is a letter", "\u3164"],
     ["an empty Braille cell", "\u2800"],
+    ["a control character", "\u0001"],
     ["marks of direction", "\u202e\u2069"],
   ])("a link with nothing to see is dropped: %s", (_name, text) => {
     expect(html(`a[${text}](https://evil.example/)b`)).not.toContain("<a");

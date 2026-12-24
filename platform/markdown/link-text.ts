@@ -1,9 +1,9 @@
 import { GITHUB_HOST } from "./links";
 
 /** Characters that a browser draws as nothing. The last one is an empty Braille cell. */
-const NOT_DRAWN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const NOT_DRAWN = /[\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** A word without the punctuation around it. The slash belongs to an address. */
-const CORE = /[\p{L}\p{N}].*[\p{L}\p{N}/]/su;
+const CORE = /[\p{L}\p{N}].*[\p{L}\p{N}/]/u;
 /** The end of a host that somebody would read as one, unlike "3.14", "v1.2" or "e.g". */
 const TOP_LEVEL = /\.(?:[a-z]{2,}|xn--[a-z\d-]+)\.?$/;
 

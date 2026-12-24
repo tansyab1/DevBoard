@@ -1,8 +1,21 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type * as Threads from "node:worker_threads";
 import { describe, expect, test, vi } from "vitest";
 import { LIMITS, renderInThread, threadFile } from "./thread";
+
+const started = vi.hoisted((): Threads.WorkerOptions[] => []);
+vi.mock("node:worker_threads", async (importOriginal) => {
+  const original = await importOriginal<typeof Threads>();
+  class Worker extends original.Worker {
+    constructor(file: string | URL, options: Threads.WorkerOptions = {}) {
+      super(file, options);
+      started.push(options);
+    }
+  }
+  return { ...original, Worker };
+});
 
 const FILE = { owner: "octo", repo: "app", ref: "main", path: "README.md" };
 
@@ -36,12 +49,10 @@ describe("the parse thread", () => {
     });
   });
 
+  // Not read from inside the thread: 4096 MB is also the default on a computer with much memory.
   test("has a limit of Node's own far above the watched one", async () => {
-    const thread = running(
-      `import { resourceLimits } from "node:worker_threads";
-       ${PORT} ${ANSWER} answer(String(resourceLimits.maxOldGenerationSizeMb));`,
-    );
-    expect(await renderInThread("", FILE, LIMITS, thread)).toEqual({ ok: true, html: "4096" });
+    await renderInThread("", FILE, LIMITS, running(""));
+    expect(started.at(-1)?.resourceLimits).toEqual({ maxOldGenerationSizeMb: 4_096 });
   });
 
   test.each([
@@ -52,6 +63,7 @@ describe("the parse thread", () => {
     ["no HTML", '{ ok: true, code: "failed" }'],
     ["an unknown code", '{ ok: false, code: "marker" }'],
     ["no code", '{ ok: false, html: "<p>a</p>" }'],
+    ["another kind of failure", '{ ok: 0, code: "too_large" }'],
     ["another kind of success", '{ ok: 1, html: "<p>a</p>" }'],
   ])("an answer of another shape is no result: %s", async (_name, message) => {
     const thread = running(`${PORT} parentPort.postMessage(${message});`);
@@ -111,8 +123,8 @@ describe("the parse thread", () => {
 
   test("is watched all the time, not only at the end of a long parse", async () => {
     const thread = running(
-      `${PORT} ${ANSWER} globalThis.all = Array.from({ length: 1e7 }, (_, i) => i + 0.5);
-       setTimeout(() => answer(""), 700);`,
+      `${PORT} ${ANSWER} globalThis.all = new Array(1e7).fill(0.5);
+       setTimeout(() => answer(""), 500);`,
     );
     expect(await renderInThread("", FILE, { ...LIMITS, memoryMb: 32 }, thread)).toEqual({
       ok: false,

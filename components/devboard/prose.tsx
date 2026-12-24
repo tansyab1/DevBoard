@@ -31,8 +31,8 @@ const CONTENT = [
 
 /**
  * The `external-link` icon of 12 px after each link that leaves DevBoard (ux-spec "External links").
- * Its words are in the HTML already, so a screen reader gets an empty text here. It is a clipped box in the colour of the link:
- * the content security policy blocks an image from a `data:` address.
+ * Its words are in the HTML already, so a screen reader gets an empty text here. It is a clipped box
+ * in the colour of the link: the content security policy blocks an image from a `data:` address.
  *
  * The box is inline and holds a word joiner, because a line can break before an `inline-block` or
  * before padding, which would leave the icon alone on the next line. The height of such a box comes

@@ -45,9 +45,8 @@ function numberFootnotes(tree: MarkdownRoot): void {
   const numbers = new Map<string, string>();
   visit(tree, (node) => {
     if (node.type !== "footnoteReference" && node.type !== "footnoteDefinition") return;
-    const name = node.identifier.toUpperCase();
-    const number = numbers.get(name) ?? String(numbers.size + 1);
-    numbers.set(name, number);
+    const number = numbers.get(node.identifier) ?? String(numbers.size + 1);
+    numbers.set(node.identifier, number);
     node.identifier = number;
   });
 }

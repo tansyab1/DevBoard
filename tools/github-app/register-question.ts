@@ -33,7 +33,8 @@ Attention: .env names another GitHub account than this one as the owner of DevBo
 only if both are the same. If you did not expect this, type no.
 `;
 
-const WRONG = `This is not "save" and the login of the owner above. Nothing is saved yet. Try again, or type no.${PROMPT}`;
+const WRONG = `This is not "save" and the login of the owner above. Nothing is saved yet.
+If you typed your own login correctly, the App is not yours: type no. Otherwise try again.${PROMPT}`;
 
 const normalize = (line: string) => line.trim().replaceAll(/\s+/g, " ").toLowerCase();
 

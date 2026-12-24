@@ -603,6 +603,17 @@ describe("the question before anything is saved", () => {
     expectNothingSaved();
   });
 
+  test("an owner whose own login is refused hears that the App is not theirs", async () => {
+    answers = [`save ${OWNER.login}`, "no"];
+    answerWith(ANSWER);
+    const { output } = await (await ask()).ended;
+    const [, afterAnswer = ""] = output.split("\n> ");
+    expect(afterAnswer).toContain(
+      "If you typed your own login correctly, the App is not yours: type no.",
+    );
+    expectNothingSaved();
+  });
+
   test("a typing mistake can be corrected, and capital letters do not count", async () => {
     answers = ["save marker", "  Save  Marker-LOGIN "];
     answerWith(ANSWER);

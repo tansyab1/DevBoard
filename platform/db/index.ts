@@ -1,6 +1,6 @@
 import "server-only";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { getConfig, type Config } from "@/platform/config";
 import { connectionOptions, type DatabaseProcess } from "./address";
 import { applied } from "./applied";
@@ -15,6 +15,8 @@ const MAX_CONNECTIONS = 10;
 const STATEMENT_TIMEOUT_MS = 5_000;
 const TRANSACTION_TIMEOUT_MS = 10_000;
 const CONNECT_TIMEOUT_MS = 5_000;
+/** Above the longest approved transaction: "Delete all data" may take 30 seconds (ADR-0007). */
+const CHECKOUT_TIMEOUT_MS = 35_000;
 
 /**
  * Opens a pool. The first query connects, so this fails only for a wrong address: in production that is
@@ -34,7 +36,23 @@ export function openDatabase(
   // An idle connection was lost, for example because the database restarted. The pool has already
   // dropped it. Without a listener the process would end; the next query reports a real outage.
   pool.on("error", () => {});
+  // The same for a connection in use. Its query or transaction fails, and that reports the outage.
+  pool.on("connect", (client) => client.on("error", () => {}));
+  limitCheckouts(pool);
   return drizzle(pool);
+}
+
+/**
+ * PostgreSQL itself keeps the other limits, so they do not help when it is silent, for example after a
+ * network failure. This one ends a connection that a query or transaction has held for too long. Then
+ * the work fails, also a waiting `ROLLBACK`, and the pool can open a new connection.
+ */
+function limitCheckouts(pool: Pool): void {
+  const timers = new WeakMap<PoolClient, NodeJS.Timeout>();
+  pool.on("acquire", (client) => {
+    timers.set(client, setTimeout(() => void client.end(), CHECKOUT_TIMEOUT_MS).unref());
+  });
+  pool.on("release", (_error, client) => clearTimeout(timers.get(client)));
 }
 
 let webDatabase: Database | undefined;

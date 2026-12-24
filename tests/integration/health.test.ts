@@ -1,12 +1,13 @@
 import { sql } from "drizzle-orm";
 import { once } from "node:events";
-import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type * as DatabaseModule from "@/platform/db";
 import { openDatabase, type Database } from "@/platform/db";
 import { MIGRATION_NAMES } from "@/platform/db/migration-names";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import { setupPostgres } from "./support/postgres";
+import { listen, proxyTo, type CleanUps } from "./support/proxy";
 
 const { getWebDatabase } = vi.hoisted(() => ({ getWebDatabase: vi.fn<() => Database>() }));
 vi.mock("@/platform/db", async (importOriginal) => ({
@@ -37,7 +38,7 @@ const postgres = setupPostgres();
 
 let lines: string[];
 let get: (path: Path, headers?: Record<string, string>) => Promise<Response>;
-const cleanUps: (() => unknown)[] = [];
+const cleanUps: CleanUps = [];
 
 beforeEach(async () => {
   for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
@@ -73,55 +74,12 @@ function connectWebTo(databaseUrl: string): Database {
 /** Only timers are faked, so sockets go on and no assertion depends on the speed of the machine. */
 const holdTime = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-async function listen(server: Server): Promise<number> {
-  const sockets = new Set<Socket>();
-  server.on("connection", (socket: Socket) => {
-    sockets.add(socket);
-    socket.on("error", () => {}).on("close", () => sockets.delete(socket));
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  cleanUps.push(() => {
-    for (const socket of sockets) socket.destroy();
-    server.close();
-  });
-  return (server.address() as AddressInfo).port;
-}
-
 /** A server that accepts connections and never answers. */
 async function silentServer() {
   const sockets: Socket[] = [];
   const server = createServer((socket) => sockets.push(socket.resume()));
-  const port = await listen(server);
+  const port = await listen(server, cleanUps);
   return { url: `postgres://probe-user@127.0.0.1:${port}/probe-database`, server, sockets };
-}
-
-/** Stands between `web` and PostgreSQL. While `isSilent`, it swallows what `web` sends, with an event. */
-async function proxyTo(databaseUrl: string) {
-  const url = new URL(databaseUrl);
-  const { hostname, port } = url;
-  const state = { isSilent: false, connections: 0 };
-  const sockets = new Set<Socket>();
-  const server = createServer((socket) => {
-    state.connections += 1;
-    sockets.add(socket);
-    const upstream = connect(Number(port), hostname);
-    upstream.on("error", () => socket.destroy()).pipe(socket);
-    socket.on("close", () => {
-      state.connections -= 1;
-      upstream.destroy();
-    });
-    socket.on("data", (data) => {
-      if (state.isSilent) server.emit("swallowed");
-      else upstream.write(data);
-    });
-  });
-  url.hostname = "127.0.0.1";
-  url.port = String(await listen(server));
-  const disconnect = () => {
-    for (const socket of sockets) socket.destroy();
-  };
-  return { url: url.href, server, state, disconnect };
 }
 
 async function expectStatus(answer: Response, path: Path, status: 200 | 503): Promise<void> {
@@ -170,7 +128,10 @@ describe("readiness", () => {
   });
 
   test("a database that falls silent costs no connection, and readyz recovers", async () => {
-    const { url, server, state } = await proxyTo((await postgres.createDatabase()).appUrl);
+    const { url, server, state } = await proxyTo(
+      (await postgres.createDatabase()).appUrl,
+      cleanUps,
+    );
     const { $client: pool } = connectWebTo(url);
     await expectStatus(await get("/readyz"), "/readyz", 200);
 
@@ -193,6 +154,7 @@ describe("readiness", () => {
   test("a connection that is lost during the check gives 503 and does not end the process", async () => {
     const { url, server, state, disconnect } = await proxyTo(
       (await postgres.createDatabase()).appUrl,
+      cleanUps,
     );
     const { $client: pool } = connectWebTo(url);
     await expectStatus(await get("/readyz"), "/readyz", 200);

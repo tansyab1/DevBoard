@@ -39,19 +39,15 @@ function sharedCheck(): Promise<boolean> {
 }
 
 /**
- * The server enforces `statement_timeout`, so it does not help when the server is silent: the query would
- * hold its connection for ever. This check therefore has its own connection and closes it after the limit.
+ * The pool gives a silent connection up only after the longest transaction. This check has its own limit,
+ * so it takes a connection itself and closes it when the limit is over.
  */
 async function checkSchema(): Promise<boolean> {
   const { $client: pool } = getWebDatabase();
   const client = await pool.connect();
-  // A lost connection also rejects the query. Without a listener the event would end the process.
-  const ignore = () => {};
-  client.on("error", ignore);
   try {
     const database = Object.assign(drizzle(client), { $client: pool });
     const isCurrent = await withTimeout(isSchemaCurrent(database));
-    client.off("error", ignore);
     client.release();
     return isCurrent;
   } catch (error) {

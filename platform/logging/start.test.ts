@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ConfigError, getConfig } from "@/platform/config";
 import { register } from "@/instrumentation";
-import { getWebDatabase } from "@/platform/db";
+import { checkDatabaseAddress } from "@/platform/db/address";
 import { guardOutput } from "./console-guard";
 import { logger, setLogLevel } from "./logger";
 import { startLogging, startStep } from "./start";
 
 vi.mock("./console-guard", () => ({ guardOutput: vi.fn() }));
 vi.mock("./logger", () => ({ logger: { fatal: vi.fn() }, setLogLevel: vi.fn() }));
-vi.mock("@/platform/db", () => ({ getWebDatabase: vi.fn() }));
+vi.mock("@/platform/db/address", () => ({ checkDatabaseAddress: vi.fn() }));
 vi.mock("@/platform/config", async (original) => ({
   ...(await original<object>()),
   getConfig: vi.fn(() => ({ logLevel: "warn" })),
@@ -92,14 +92,14 @@ describe("register", () => {
       vi.stubEnv("NEXT_RUNTIME", runtime);
       await register();
       expect(getConfig).toHaveBeenCalledTimes(times);
-      expect(getWebDatabase).toHaveBeenCalledTimes(times);
+      expect(checkDatabaseAddress).toHaveBeenCalledTimes(times);
     },
   );
 
   test("ends the process with 1 when the database address is refused", async () => {
     const ended = exit();
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
-    vi.mocked(getWebDatabase).mockImplementationOnce(() => {
+    vi.mocked(checkDatabaseAddress).mockImplementationOnce(() => {
       throw new ConfigError("web", [{ variable: "DATABASE_URL", reason: "is wrong" }]);
     });
     await register();

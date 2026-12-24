@@ -5,7 +5,8 @@ export async function register(): Promise<void> {
     const { startLogging, startStep } = await import("@/platform/logging");
     startLogging("web");
     // Refuses an address without checked TLS in production (NR-024). It opens no connection yet.
-    const { getWebDatabase } = await import("@/platform/db");
-    startStep(getWebDatabase);
+    // Only the check: `platform/db` also reads migrations, and Next.js would then pack the whole project.
+    const { checkDatabaseAddress } = await import("@/platform/db/address");
+    startStep(() => checkDatabaseAddress("web"));
   }
 }

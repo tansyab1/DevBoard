@@ -5,8 +5,13 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { ConfigError } from "@/platform/config";
-import { connectionOptions } from "./address";
+import { ConfigError, getConfig, type Environment } from "@/platform/config";
+import { checkDatabaseAddress, connectionOptions } from "./address";
+
+vi.mock("@/platform/config", async (original) => ({
+  ...(await original<object>()),
+  getConfig: vi.fn(),
+}));
 
 const MARKER = "marker-value";
 const ADDRESS = `postgres://user:${MARKER}@${MARKER}.test:5433/devboard`;
@@ -154,5 +159,21 @@ describe("sslrootcert", () => {
     writeFileSync(file, content);
     const error = refusal(() => connectionOptions("web", "production", withAuthority(file)));
     expect(error.problems[0]?.reason).toBe("names an sslrootcert file without a certificate");
+  });
+});
+
+describe("checkDatabaseAddress", () => {
+  const check = (environment: Environment, databaseUrl: string) => () => {
+    vi.mocked(getConfig).mockReturnValueOnce({ environment, databaseUrl });
+    checkDatabaseAddress("web");
+  };
+
+  test("refuses the configured address in production without checked TLS", () => {
+    expect(check("production", ADDRESS)).toThrow("DATABASE_URL must use sslmode=verify-full");
+  });
+
+  test("accepts it with checked TLS, and in other environments without", () => {
+    expect(check("production", VERIFIED)).not.toThrow();
+    expect(check("test", ADDRESS)).not.toThrow();
   });
 });

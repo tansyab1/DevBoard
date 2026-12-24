@@ -220,7 +220,10 @@ beforeAll(async () => {
     ...Object.fromEntries([...ALLOWED, ...REFUSED].map(([, from, to]) => [from, importing(to)])),
     ...Object.fromEntries(FORMS.map(([, path, code]) => [path, code])),
     "messages/en.json": "{}\n",
-    "i18n/messages.ts": `export const load = () => import("../messages/en.json");\n`,
+    "i18n/catalogue.ts": `import messages from "@/messages/en.json";\n\nexport const value = messages;\n`,
+    "i18n/second.ts": `export const load = () => import("../messages/en.json");\n`,
+    "i18n/second.test.ts": `import messages from "@/messages/en.json";\n\nexport const used = messages;\n`,
+    "i18n/reader.ts": importing("i18n/catalogue"),
     "app/x.tsx": `import messages from "@/messages/en.json";\n\nexport const used = messages;\n`,
     "app/y.tsx": importing("i18n/request"),
     "features/inbox/domain/catalogue.ts": `export const load = () => import("@/messages/en.json");\n`,
@@ -241,8 +244,15 @@ describe("module boundaries of architecture §5", () => {
     expect(findings.get(path)).toEqual([BOUNDARY]);
   });
 
-  test("only i18n/ reads the message catalogue, and app/ gets it from there", () => {
-    expect(findings.get("i18n/messages.ts")).toEqual([]);
+  // i18n/catalogue.ts has `server-only`. A second loader without it would send every text to the browser.
+  test("only i18n/catalogue.ts and tests load the messages, and i18n/ gets them from there", () => {
+    expect(findings.get("i18n/catalogue.ts")).toEqual([]);
+    expect(findings.get("i18n/second.test.ts")).toEqual([]);
+    expect(findings.get("i18n/reader.ts")).toEqual([]);
+    expect(findings.get("i18n/second.ts")).toEqual([BOUNDARY]);
+  });
+
+  test("other folders do not load the messages, and app/ gets them from i18n/", () => {
     expect(findings.get("app/y.tsx")).toEqual([]);
     expect(findings.get("app/x.tsx")).toEqual([BOUNDARY]);
     expect(findings.get("features/inbox/domain/catalogue.ts")).toEqual([BOUNDARY]);

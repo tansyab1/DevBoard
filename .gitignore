@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+# The private key of the GitHub App, plain and sealed
+*.pem
+*.key.sealed
 .venv/
 node_modules/
 dist/

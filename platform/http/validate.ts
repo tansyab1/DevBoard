@@ -3,6 +3,8 @@ import { z } from "zod";
 import { ProblemError, type FieldProblem } from "./problem";
 
 const MAX_LISTED_ERRORS = 20;
+/** The client chooses the names of unknown fields, so they are not repeated in full. */
+const MAX_NAME_LENGTH = 100;
 
 type Path = readonly PropertyKey[];
 
@@ -16,8 +18,9 @@ export const validateBody = <S extends z.ZodType>(schema: S, body: unknown): z.o
 
 /** Checks a query. A repeated parameter is refused, because its readers could choose different values. */
 export function validateQuery<S extends z.ZodType>(schema: S, query: URLSearchParams): z.output<S> {
-  const names = [...query.keys()];
-  const repeated = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const name of query.keys()) (seen.has(name) ? repeated : seen).add(name);
   if (repeated.size > 0) refuse([...repeated].map((field) => ({ field, code: "repeated" })));
   return validate(schema, Object.fromEntries(query));
 }
@@ -73,7 +76,20 @@ function check<S extends z.ZodType>(
 }
 
 function refuse(errors: readonly FieldProblem[]): never {
-  throw new ProblemError("validation_failed", { errors: errors.slice(0, MAX_LISTED_ERRORS) });
+  throw new ProblemError("validation_failed", {
+    errors: errors
+      .slice(0, MAX_LISTED_ERRORS)
+      .map(({ field, code }) => ({ field: shortened(field), code })),
+  });
+}
+
+/** Cuts between characters and not inside one. */
+function shortened(name: string): string {
+  if (name.length <= MAX_NAME_LENGTH) return name;
+  const characters = Array.from(name.slice(0, 2 * MAX_NAME_LENGTH + 1));
+  return characters.length <= MAX_NAME_LENGTH
+    ? name
+    : `${characters.slice(0, MAX_NAME_LENGTH).join("")}…`;
 }
 
 /** RFC 6901 §3. */

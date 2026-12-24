@@ -87,6 +87,22 @@ describe("validateBody", () => {
     expect(errorsOf(() => validateBody(strict, body))).toHaveLength(20);
   });
 
+  it("cuts a long name of an unknown field", () => {
+    const [error] = errorsOf(() =>
+      validateBody(strict, { scope: "all", ["😀".repeat(30_000)]: 1 }),
+    ) as [{ field: string }];
+
+    expect(error.field).toBe(`/${"😀".repeat(99)}…`);
+  });
+
+  it("counts characters, so 60 emoji are not cut", () => {
+    const name = "😀".repeat(60);
+
+    expect(errorsOf(() => validateBody(strict, { scope: "all", [name]: 1 }))).toEqual([
+      { field: `/${name}`, code: "unknown_field" },
+    ]);
+  });
+
   it("does not repeat a refused value", () => {
     const errors = errorsOf(() => validateBody(strict, { scope: "marker-value" }));
 
@@ -112,6 +128,14 @@ describe("validateQuery", () => {
     ["__proto__=1&__proto__=2", [{ field: "__proto__", code: "repeated" }]],
   ])("refuses %s", (text, errors) => {
     expect(errorsOf(() => read(text))).toEqual(errors);
+  });
+
+  it("cuts the name of a repeated parameter", () => {
+    const name = "x".repeat(5_000);
+
+    expect(errorsOf(() => read(`${name}=1&${name}=2`))).toEqual([
+      { field: `${"x".repeat(100)}…`, code: "repeated" },
+    ]);
   });
 
   it.each(["", "abc", "1.0", "1e1", "0x10", "+5", "-5", "%205", "9".repeat(400), "٣"])(

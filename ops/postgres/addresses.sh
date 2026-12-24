@@ -17,16 +17,17 @@ read_secret() {
   fi
 }
 
-# Sets role, password and database from the address in the variable $1.
+# Sets role, password, host and database from the address in the variable $1.
 read_address() {
   local address
   address="$(read_secret "$1")"
   [ -n "$address" ] || fail "$1 is missing"
-  [[ "$address" =~ ^postgres(ql)?://([a-z_][a-z0-9_]*):([^:@/?#[:space:]]+)@[^/@]+/([a-z_][a-z0-9_]*)(\?[^#]*)?$ ]] ||
+  [[ "$address" =~ ^postgres(ql)?://([a-z_][a-z0-9_]*):([^:@/?#[:space:]]+)@([A-Za-z0-9.-]+)(:[0-9]+)?/([a-z_][a-z0-9_]*)(\?[^#]*)?$ ]] ||
     fail "$1 must be postgres://<role>:<password>@db:5432/<database>, with role and database in small letters, digits and _"
   role="${BASH_REMATCH[2]}"
   password="${BASH_REMATCH[3]//\\/\\\\}"
-  database="${BASH_REMATCH[4]}"
+  host="${BASH_REMATCH[4],,}"
+  database="${BASH_REMATCH[6]}"
   printf -v password '%b' "${password//%/\\x}"
 }
 

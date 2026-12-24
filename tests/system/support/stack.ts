@@ -32,7 +32,7 @@ export interface Container {
     readonly PortBindings: Readonly<Record<string, readonly { HostIp: string }[]>> | null;
     readonly Ulimits: readonly { Name: string; Hard: number; Soft: number }[] | null;
   };
-  readonly Mounts: readonly { Source: string; Destination: string }[];
+  readonly Mounts: readonly { Source: string; Destination: string; RW: boolean }[];
   readonly State: { readonly Status: string; readonly ExitCode: number };
 }
 
@@ -107,7 +107,7 @@ export class Stack {
     writeFileSync(keyFile, key.privateKey);
     const [proxyPort, githubPort] = await freePorts(2);
     const address = (role: string, password: string) =>
-      `postgres://${role}:${password}@db:5432/devboard?sslmode=disable`;
+      `postgres://${role}:${password}@db:5432/devboard?sslmode=verify-full&sslrootcert=/run/db-authority/ca.crt`;
     this.appUrl = `https://localhost:${proxyPort}`;
     this.#env = {
       ...hostEnvironment(),
@@ -148,6 +148,11 @@ export class Stack {
     const [container] = JSON.parse(await docker("inspect", id)) as Container[];
     if (!container) throw new Error(`${service} has no container`);
     return container;
+  }
+
+  /** The root certificate that Caddy made for `localhost`. */
+  proxyAuthority(): Promise<string> {
+    return this.exec("proxy", ["cat", "/data/caddy/pki/authorities/local/root.crt"]);
   }
 
   /** Both output streams of a service. */

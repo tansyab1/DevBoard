@@ -5,9 +5,14 @@ set -euo pipefail
 source /etc/devboard/addresses.sh
 
 owner_address
-owner_database="$database"
+owner_place="$host/$database"
 runtime_address
-[ "$database" = "$owner_database" ] || fail "DATABASE_URL and DATABASE_MIGRATION_URL must name the same database"
+[ "$host/$database" = "$owner_place" ] ||
+  fail "DATABASE_URL and DATABASE_MIGRATION_URL must name the same host and the same database"
+
+/etc/devboard/certificates.sh start
+# health.sh compares its time with that of the certificate.
+touch /tmp/certificate-loaded
 
 # The superuser is used only through the socket inside the container. Nobody knows this password.
 POSTGRES_PASSWORD="$(head -c 32 /dev/urandom | base64)"

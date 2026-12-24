@@ -493,7 +493,7 @@ describe(".env.example", () => {
     readFileSync(join(import.meta.dirname, "..", "..", ".env.example"), "utf8"),
   ) as Env;
   /** Read by Docker Compose, not by `platform/config` (architecture §9). */
-  const COMPOSE_ONLY = ["COMPOSE_PROFILES"];
+  const COMPOSE_ONLY = ["COMPOSE_FILE", "COMPOSE_PROFILES"];
 
   function variablesRead(): string[] {
     const read = new Set<string>();
@@ -521,6 +521,8 @@ describe(".env.example", () => {
 
   test("starts in production once the empty names have values", () => {
     expect(example).toMatchObject({
+      // Compose does not start with an empty one.
+      COMPOSE_FILE: "compose.yaml",
       DEVBOARD_ENV: "production",
       APP_URL: "https://localhost",
       COMPOSE_PROFILES: "proxy",

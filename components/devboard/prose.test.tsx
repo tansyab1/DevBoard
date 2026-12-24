@@ -54,6 +54,33 @@ describe.each(THEMES)("Prose in the %s theme", (theme) => {
   });
 });
 
+// How they look is checked in a browser. Here: nobody takes them away unseen.
+describe("what sets the content apart", () => {
+  const content = () =>
+    renderInTheme("light", page).container.querySelector("[data-slot=prose-content]");
+
+  it("marks each link that leaves DevBoard, but no footnote and no e-mail address", () => {
+    expect(content()).toHaveClass(
+      "[&_a[href^=http]]:after:pe-3",
+      "[&_a[href^=http]]:after:bg-current",
+      "forced-colors:[&_a[href^=http]]:after:bg-[LinkText]",
+      "forced-colors:[&_a[href^=http]]:after:forced-color-adjust-none",
+    );
+  });
+
+  it("keeps the mark on the line of the last word, and silent for a screen reader", () => {
+    expect(content()).toHaveClass(String.raw`[&_a[href^=http]]:after:content-['\2060'_/_'']`);
+  });
+
+  it("draws the mark without an image, which the content security policy would block", () => {
+    expect(content()?.className).not.toContain("url(");
+  });
+
+  it("has a line along its whole length, which ends where the content ends", () => {
+    expect(content()).toHaveClass("border-l", "pl-4");
+  });
+});
+
 it("inserts the stored HTML as it is", () => {
   const { container } = renderInTheme("light", page);
 

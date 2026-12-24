@@ -15,7 +15,7 @@ export interface ProseProps {
 
 /** Tables and code wrap, so there is no scrolling box that a keyboard could not reach. */
 const CONTENT = [
-  "max-w-[72ch] text-base wrap-anywhere *:first:mt-0 *:last:mb-0",
+  "max-w-[72ch] border-l pl-4 text-base wrap-anywhere *:first:mt-0 *:last:mb-0",
   "[&_:is(h3,h4,h5,h6)]:mt-6 [&_:is(h3,h4,h5,h6)]:mb-2 [&_:is(h3,h4,h5,h6)]:font-semibold",
   "[&_h3]:text-xl [&_h4]:text-lg [&_:is(h5,h6)]:text-base",
   "[&_:is(p,ul,ol,pre,blockquote,table)]:my-4",
@@ -30,7 +30,27 @@ const CONTENT = [
 ];
 
 /**
- * Markdown from a repository, set apart from DevBoard's own text by a line and its source. The only
+ * The `external-link` icon of 12 px after each link that leaves DevBoard (ux-spec "External links").
+ * Its words are in the HTML already, so a screen reader gets an empty text here. It is a clipped box in the colour of the link:
+ * the content security policy blocks an image from a `data:` address.
+ *
+ * The box is inline and holds a word joiner, because a line can break before an `inline-block` or
+ * before padding, which would leave the icon alone on the next line. The height of such a box comes
+ * from its font: 1.21 times the size in Inter.
+ */
+const LEAVES_DEVBOARD = [
+  "[&_a[href^=http]]:after:ms-0.5 [&_a[href^=http]]:after:bg-current [&_a[href^=http]]:after:pe-3",
+  "[&_a[href^=http]]:after:text-[length:calc(var(--space-3)/1.21)]",
+  String.raw`[&_a[href^=http]]:after:content-['\2060'_/_'']`,
+  // The box with its gap, then the arrow.
+  "[&_a[href^=http]]:after:[clip-path:polygon(45.8%_20.8%,14.6%_20.8%,8.3%_27.1%,8.3%_85.4%,14.6%_91.7%,72.9%_91.7%,79.2%_85.4%,79.2%_54.2%,70.8%_54.2%,70.8%_83.3%,16.7%_83.3%,16.7%_29.2%,45.8%_29.2%,45.8%_20.8%,58.3%_8.3%,91.7%_8.3%,91.7%_41.7%,83.3%_41.7%,83.3%_22.5%,44.6%_61.2%,38.8%_55.4%,77.5%_16.7%,58.3%_16.7%,58.3%_8.3%)]",
+  // Forced colours would paint the box like the page.
+  "forced-colors:[&_a[href^=http]]:after:bg-[LinkText] forced-colors:[&_a[href^=http]]:after:forced-color-adjust-none",
+];
+
+/**
+ * Markdown from a repository, set apart from DevBoard's own text by its source above it and by a line
+ * along its whole length (T28). Content can draw a line across, but not end the one beside it. The only
  * component that inserts stored HTML (ADR-0006).
  */
 export function Prose({ html, sourcePath, sourceHref, className }: ProseProps) {
@@ -52,7 +72,7 @@ export function Prose({ html, sourcePath, sourceHref, className }: ProseProps) {
       </a>
       <div
         data-slot="prose-content"
-        className={cn(CONTENT)}
+        className={cn(CONTENT, LEAVES_DEVBOARD)}
         dangerouslySetInnerHTML={{ __html: html }}
       />
     </div>

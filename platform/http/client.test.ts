@@ -82,6 +82,13 @@ describe("callApi", () => {
     },
   );
 
+  it("refuses a missing parameter that got past the types", async () => {
+    const input = { path: {} } as { path: { deletionId: string } };
+
+    await expect(callApi("get", DELETION, input)).rejects.toThrow("deletionId");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("only accepts operations, parameters and bodies of the contract", () => {
     const wrongCalls = () => [
       // @ts-expect-error The path has no such method.

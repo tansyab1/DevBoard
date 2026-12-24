@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ConfigError, getConfig } from "@/platform/config";
 import { register } from "@/instrumentation";
+import { getWebDatabase } from "@/platform/db";
 import { guardOutput } from "./console-guard";
 import { logger, setLogLevel } from "./logger";
-import { startLogging } from "./start";
+import { startLogging, startStep } from "./start";
 
 vi.mock("./console-guard", () => ({ guardOutput: vi.fn() }));
 vi.mock("./logger", () => ({ logger: { fatal: vi.fn() }, setLogLevel: vi.fn() }));
+vi.mock("@/platform/db", () => ({ getWebDatabase: vi.fn() }));
 vi.mock("@/platform/config", async (original) => ({
   ...(await original<object>()),
   getConfig: vi.fn(() => ({ logLevel: "warn" })),
@@ -59,13 +61,48 @@ describe("startLogging", () => {
   });
 });
 
+describe("startStep", () => {
+  test("runs a step and lets the process go on", () => {
+    const ended = exit();
+    const step = vi.fn();
+    startStep(step);
+    expect(step).toHaveBeenCalledOnce();
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  test("prints the ConfigError of a step and ends the process with 1", () => {
+    const ended = exit();
+    startStep(() => {
+      throw new ConfigError("web", [{ variable: "DATABASE_URL", reason: "is wrong" }]);
+    });
+    expect(logger.fatal).toHaveBeenCalledExactlyOnceWith("the process did not start", {
+      reason: "Wrong configuration of web:\n- DATABASE_URL is wrong",
+    });
+    expect(ended).toHaveBeenCalledExactlyOnceWith(1);
+  });
+});
+
 describe("register", () => {
   test.each([
     ["nodejs", 1],
     ["edge", 0],
-  ])("in the runtime %s starts the logging %i times", async (runtime, times) => {
-    vi.stubEnv("NEXT_RUNTIME", runtime);
+  ])(
+    "in the runtime %s starts the logging and checks the database address %i times",
+    async (runtime, times) => {
+      vi.stubEnv("NEXT_RUNTIME", runtime);
+      await register();
+      expect(getConfig).toHaveBeenCalledTimes(times);
+      expect(getWebDatabase).toHaveBeenCalledTimes(times);
+    },
+  );
+
+  test("ends the process with 1 when the database address is refused", async () => {
+    const ended = exit();
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    vi.mocked(getWebDatabase).mockImplementationOnce(() => {
+      throw new ConfigError("web", [{ variable: "DATABASE_URL", reason: "is wrong" }]);
+    });
     await register();
-    expect(getConfig).toHaveBeenCalledTimes(times);
+    expect(ended).toHaveBeenCalledExactlyOnceWith(1);
   });
 });

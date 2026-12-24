@@ -1,12 +1,7 @@
 import { ExternalLinkIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
+import type { SanitisedHtml } from "@/lib/sanitised-html";
 import { cn } from "@/lib/utils";
-
-/**
- * HTML that went through the pipeline of ADR-0006, whose last step sanitises it. A plain string does
- * not fit. Only the code that runs the pipeline, or reads its stored result, may use `as SanitisedHtml`.
- */
-export type SanitisedHtml = string & { readonly __brand: "SanitisedHtml" };
 
 export interface ProseProps {
   /** Its headings already start at `h3`, and its images are already links. */

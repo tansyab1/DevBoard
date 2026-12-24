@@ -2,9 +2,10 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { IntlProvider } from "@/i18n/intl-provider";
+import type { SanitisedHtml } from "@/lib/sanitised-html";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
 import { renderInTheme, THEMES } from "@/tests/helpers/theme";
-import { Prose, type SanitisedHtml } from "./prose";
+import { Prose } from "./prose";
 
 /** What the pipeline of ADR-0006 stores for a file that starts with `# Roadmap`. */
 const HTML = `

@@ -312,6 +312,10 @@ GitHub does not show the key and the secrets again. If you lose the files, make 
 ${webUrl}/settings/apps/${slug} and seal the new key with pnpm github:seal-key.
 `;
 
+/**
+ * With both addresses in the `-L`, ssh listens on 127.0.0.1 only and ends when another program has that
+ * port. With the port alone it also listens on ::1, and goes on if only one of the two is taken.
+ */
 const invitation = (address: string) => {
   const { port } = new URL(address);
   return `Open this address in a browser on this computer:
@@ -322,9 +326,12 @@ Sign in to GitHub with the account that will own DevBoard, and choose Create Git
 here: one question is left. The address works for one browser and for ${TIME_LIMIT_MINUTES} minutes. Ctrl+C stops.
 Show the address to nobody.
 
-If this computer is a server, first run this on your own computer, and open the address there. If ssh
-says that it cannot forward the port, do not open the address, but stop here and start again.
-  ssh -o ExitOnForwardFailure=yes -L ${port}:127.0.0.1:${port} <your server>
+If this computer is a server, first run this on your own computer:
+
+  ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:127.0.0.1:${port} <your server>
+
+Open the address there only when ssh shows the prompt of your server, and keep ssh open until the end.
+If ssh says that it cannot forward the port, do not open the address, but stop here and start again.
 
 `;
 };

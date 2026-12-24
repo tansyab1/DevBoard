@@ -492,6 +492,19 @@ describe("the page on this computer", () => {
 });
 
 describe("another program on this computer", () => {
+  test("cannot take the port of the owner's own computer behind the back of ssh", async () => {
+    const command = start(target);
+    const { port } = new URL(await command.address());
+    // Without the first address ssh also listens on ::1, and goes on when only 127.0.0.1 is taken. Then
+    // the browser gives the key to the other program.
+    expect(command.output()).toContain(
+      `\n  ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:127.0.0.1:${port} <your server>\n`,
+    );
+    expect(command.output()).toContain("only when ssh shows the prompt of your server");
+    process.emit("SIGINT");
+    expect((await command.ended).exitCode).toBe(1);
+  });
+
   test("cannot put its own App in place with what every account can see", async () => {
     const code = await attackerCode(fake);
     const command = start(target);

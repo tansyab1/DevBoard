@@ -397,6 +397,30 @@ describe("a session that ends while its request waits for the lock", () => {
     expect(signOutEvents()).toEqual([]);
   });
 
+  test("a new sign-in of the same browser replaced it: 401, and nothing claims that all have ended", async () => {
+    const [mine, other] = [await signedIn(), await signedIn()];
+    const again = new Browser();
+    for (const [name, value] of mine.cookies) again.cookies.set(name, value);
+    const back = await again.begin();
+
+    const { waiting, signIn } = await database.owner.transaction(async (barrier) => {
+      await barrier.execute(sql`lock table sessions in share mode`);
+      const started = track(again.finish(back));
+      const holder = await backendOf(barrier);
+      const pid = await waitBehind(database.owner, holder, started, "write to sessions");
+      const call = track(signOutEverywhere(mine));
+      await waitBehind(database.owner, pid, call, "wait for the sign-in");
+      return { waiting: call, signIn: started };
+    });
+
+    await valueOf(signIn);
+    const answer = await valueOf(waiting);
+    await expectAnswer(answer, 401);
+    expectBrowserKeepsAll(answer);
+    expect(await statuses(mine, other, again)).toEqual([401, 204, 204]);
+    expect(signOutEvents()).toEqual([]);
+  });
+
   test("as many calls as the pool has connections: one ends the sessions, the others get 401", async () => {
     const mine = await signedIn();
 

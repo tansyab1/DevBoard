@@ -1,7 +1,9 @@
 import "server-only";
 import { endedAttemptCookie, refusedCookie } from "@/features/auth/domain/attempt";
+import { setCookie } from "@/features/auth/domain/cookie";
 import { sessionCookie } from "@/features/auth/domain/session";
 import type { SignInResult } from "@/features/auth/application/sign-in";
+import { SIGNED_OUT_NOTICE } from "@/features/auth/ui/sign-in/notice";
 
 /** Every place in DevBoard where a sign-in can end. Nothing in a request chooses another one. */
 type Target = "/" | "/onboarding" | "/access-denied" | typeof FAILED;
@@ -27,6 +29,10 @@ export const toGithub = (address: string, cookie: string): Response => redirect(
 const end = (target: Target, appUrl: string, ...cookies: string[]): Response =>
   redirect(target, [endedAttemptCookie(appUrl), ...cookies]);
 
+/** Ends the notice of "Sign out everywhere": from here on it is no longer true that every session has ended. */
+const endedNoticeCookie = (appUrl: string): string =>
+  setCookie(SIGNED_OUT_NOTICE.cookie, "", 0, appUrl);
+
 /** The same page for every reason. The reason is only in the log. */
 export const signInFailed = (appUrl: string): Response => end(FAILED, appUrl);
 
@@ -37,6 +43,7 @@ export function answerTo(result: SignInResult, appUrl: string): Response {
         result.isImported ? "/" : "/onboarding",
         appUrl,
         sessionCookie(result.token, appUrl),
+        endedNoticeCookie(appUrl),
       );
     case "other_account":
       return end("/access-denied", appUrl, refusedCookie(result.account, appUrl));

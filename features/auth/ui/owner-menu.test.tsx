@@ -73,6 +73,15 @@ describe("OwnerMenu", () => {
     expect(account.querySelector("img")).toBeNull();
   });
 
+  it("keeps the direction of a name to itself, so that it cannot turn the login around", async () => {
+    const displayName = "\u202Eecalevol";
+    render(menu({ displayName }));
+    await userEvent.click(trigger());
+
+    const account = await screen.findByRole("group", { name: /@ada-l$/ });
+    expect(account.querySelector("bdi")?.textContent).toBe(displayName);
+  });
+
   it("without a name it shows the login once", async () => {
     render(menu({ displayName: null }));
     await userEvent.click(trigger());

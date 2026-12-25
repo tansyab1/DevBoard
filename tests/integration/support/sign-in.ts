@@ -64,6 +64,7 @@ export class Browser {
     return [
       `${ATTEMPT}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure`,
       `__Host-devboard_session=${this.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000; Secure`,
+      "__Host-devboard_signed_out=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
     ];
   }
   /** What a route for the owner answers this browser. */

@@ -303,6 +303,7 @@ describe("the owner", () => {
       expect.stringMatching(
         /^devboard_session=[\w-]{43}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=2592000$/,
       ),
+      "devboard_signed_out=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
     ]);
   });
 

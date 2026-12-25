@@ -27,6 +27,11 @@ describe("avatars", () => {
     expect(sharpAvatar(address, 20)).toBeNull();
   });
 
+  // The browser would look for the text itself on DevBoard: an address without "//" is relative there.
+  it("are given as a full address", () => {
+    expect(allowedAvatar("https:avatars.githubusercontent.com/u/7?v=4")).toBe(AVATAR);
+  });
+
   it("are asked for in twice their size on the screen", () => {
     expect(sharpAvatar(AVATAR, 20)).toBe(`${AVATAR}&s=40`);
     expect(sharpAvatar(`${AVATAR}&s=460`, 32)).toBe(`${AVATAR}&s=64`);
@@ -39,6 +44,10 @@ describe("pages of GitHub", () => {
   it("are on exactly its host", () => {
     expect(githubPage(ISSUE)).toBe(ISSUE);
     expect(githubPage(`${ISSUE}?a=1#issuecomment-1`)).toBe(`${ISSUE}?a=1#issuecomment-1`);
+  });
+
+  it("are given as a full address, never as one that leads to a page of DevBoard", () => {
+    expect(githubPage("https:github.com/octo/app/issues/7")).toBe(ISSUE);
   });
 
   it.each([

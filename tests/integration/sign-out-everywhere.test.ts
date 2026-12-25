@@ -4,7 +4,7 @@ import * as sessionsRoute from "@/app/api/v1/sessions/route";
 import { createSessionToken, hashSessionToken } from "@/features/auth/domain/session";
 import { requireOwnerPage } from "@/features/auth/infrastructure/owner-page";
 import { createSession, endAllSessions } from "@/features/auth/infrastructure/sessions";
-import { noticeFor } from "@/features/auth/ui/sign-in/notice";
+import { noticeFor, SIGNED_OUT_NOTICE } from "@/features/auth/ui/sign-in/notice";
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
 import { deleteWithLock, signInWithLock } from "@/platform/db/instance-lock";
@@ -155,6 +155,18 @@ describe("ending every session", () => {
 
     expect(mine.token).not.toBe(old);
     expect(await statuses(mine, other)).toEqual([204, 401]);
+  });
+
+  test("a new sign-in ends the notice, because a session exists again", async () => {
+    const mine = await signedIn();
+    await signOutEverywhere(mine);
+    mine.cookies.set(NOTICE, SIGNED_OUT_NOTICE.value);
+    const notice = () => noticeFor({ signedOut: "all" }, cookieHeader(mine), APP_URL);
+    expect(notice()).toBe("signedOutEverywhere");
+
+    await mine.signIn();
+
+    expect(notice()).toBeUndefined();
   });
 
   test("a sign-in that is still at GitHub goes on: no session ends it, and it is a new one", async () => {

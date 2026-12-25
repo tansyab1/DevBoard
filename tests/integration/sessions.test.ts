@@ -180,7 +180,7 @@ describe("the exact limits", () => {
         .update(sessions)
         .set(column === sessions.lastSeenAt ? { lastSeenAt: at } : { absoluteExpiresAt: at })
         .where(eq(sessions.tokenHash, hashSessionToken(token)));
-      return isSessionActive(tx as unknown as Database, token, OWNER_ID);
+      return isSessionActive(tx, token, OWNER_ID);
     });
 
     expect(result).toBe(isStillActive);
@@ -603,7 +603,7 @@ describe("at the same time as the deletion of all data", () => {
 
     // In a transaction, so that its write can stay open until the deletion waits for it.
     const { deletion } = await db.transaction(async (tx) => {
-      expect(await isSessionActive(tx as unknown as Database, token, OWNER_ID)).toBe(true);
+      expect(await isSessionActive(tx, token, OWNER_ID)).toBe(true);
       const started = track(deleteWithLock(db, deleteEverything));
       await waitBehind(database.owner, await backendOf(tx), started, "wait for the last use");
       return { deletion: started };

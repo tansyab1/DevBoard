@@ -23,16 +23,20 @@ const JOB_VARIABLES: readonly Values[] = [
 
 const checkout = { "persist-credentials": false };
 const setupNode = { "node-version-file": ".nvmrc" };
-/** The inputs of each action. Other tests hold the commit behind the `@`. */
+/** The inputs of each action, at the one commit that was reviewed. An update changes it here as well. */
 const ACTIONS: Readonly<Record<string, readonly (Values | undefined)[]>> = {
-  "actions/checkout": [checkout, { ...checkout, "fetch-depth": 0 }],
-  "pnpm/action-setup": [undefined],
-  "actions/setup-node": [
+  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": [
+    checkout,
+    { ...checkout, "fetch-depth": 0 },
+  ],
+  "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115": [undefined],
+  "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce": [
     { ...setupNode, cache: "pnpm" },
     { ...setupNode, "package-manager-cache": false },
   ],
-  "actions/setup-python": [{ "python-version": "3.12" }],
+  "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0": [{ "python-version": "3.12" }],
 };
+const UPLOAD_ACTION = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
 const UPLOAD = {
   if: "${{ failure() }}",
   with: {
@@ -73,9 +77,8 @@ function isKnownStep(named: Values, commands: readonly string[]): boolean {
   const step = Object.fromEntries(Object.entries(named).filter(([key]) => key !== "name"));
   if (typeof step.uses === "string") {
     const { uses, ...rest } = step;
-    const action = uses.replace(/@.*$/, "");
-    if (action === "actions/upload-artifact") return isDeepStrictEqual(rest, UPLOAD);
-    const inputs = Object.hasOwn(ACTIONS, action) ? (ACTIONS[action] ?? []) : [];
+    if (uses === UPLOAD_ACTION) return isDeepStrictEqual(rest, UPLOAD);
+    const inputs = Object.hasOwn(ACTIONS, uses) ? (ACTIONS[uses] ?? []) : [];
     return isOneOf(
       rest,
       inputs.map((one) => (one ? { with: one } : {})),

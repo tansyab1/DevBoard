@@ -287,6 +287,27 @@ describe("only known forms", () => {
   });
 });
 
+describe("another commit of a known action", () => {
+  const text = read(`${WORKFLOW_DIR}/ci.yml`);
+  const commands = checks.flatMap(({ command }) => command.split(" && "));
+  const used = [...new Set(text.match(/(?<=uses: )[\w/-]+@[0-9a-f]{40}/g))];
+
+  test("is looked for in every action", () => {
+    expect(used.map((action) => action.replace(/@.*/, "")).toSorted()).toEqual([
+      "actions/checkout",
+      "actions/setup-node",
+      "actions/setup-python",
+      "actions/upload-artifact",
+      "pnpm/action-setup",
+    ]);
+  });
+
+  test.each(used)("found: in place of %s", (action) => {
+    const swapped = text.replace(action, action.replace(/@.*/, `@${"a".repeat(40)}`));
+    expect(unknownForms(swapped, commands)).toHaveLength(1);
+  });
+});
+
 describe("Pull request checks", () => {
   const ci = () => readWorkflow("ci.yml");
 

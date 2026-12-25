@@ -12,6 +12,8 @@ Checked against `build/devboard` at `5cc8864`. Line numbers refer to that commit
 > **[Added 2026-12-24, second addition]** §9 is new. It adds three decisions: rows B (7 details as they are built), rows E (6 technical rules for later tasks) and DG-5 (wide tables on a phone). It also solves C-1. Group A and DG-1 to DG-4 are unchanged, so an answer to them stays valid.
 >
 > **[Added 2026-12-24, third addition]** §10 is new. It adds one decision: rows F (26 technical corrections found by trying things out). All other rows are unchanged, so an answer to them stays valid.
+>
+> **[Added 2026-12-25, fourth addition]** §11 is new. It adds one decision, DG-6 ("Sign out everywhere" and "Delete all data" must not wait without end behind other writes), so §8 now lists 10 open decisions. All other rows are unchanged, so an answer to them stays valid.
 
 ## Summary for the user
 While M0 was built, the approved documents were silent, unclear or contradictory in 19 places (`docs/reports/implementation-report.md` §7). The tasks T-025 (database tables) and T-145 (menus and toasts) found some more. **You need to make five decisions: one for the whole of group A, and four small choices.**
@@ -263,6 +265,7 @@ After the decision, for the accepted items only:
 | User | **Rows E:** E-1 to E-6, technical rules for later tasks, with C-1 [Added 2026-12-24, second addition] | Accept all | Pending | Pending |
 | User | **DG-5:** wide tables scroll inside their own box [Added 2026-12-24, second addition] | Accept | Pending | Pending |
 | User | **Rows F:** F-1 to F-26, technical corrections found by trying it out [Added 2026-12-24, third addition] | Accept all | Pending | Pending |
+| User | **DG-6:** new writes queue behind a waiting deletion [Added 2026-12-25, fourth addition] | Accept, with way 1 | Pending | Pending |
 | None | **C-1 to C-4:** nothing to decide now. C-1 comes back with a solution | None | None | None |
 | Orchestrator | **No approval recorded.** No approval command was run | None | None | None |
 
@@ -701,3 +704,164 @@ After the decision, for the accepted rows only:
 - No test or build of the product was run for this addition, because only this document changed.
 
 **Sources:** `docs/spikes/pg-boss.md`; hand-backs of T-022, T-026, T-031, T-050 and T-146; security review of `dc18b14`; source of pg-boss 12.43.0.
+
+## 11. Fourth addition
+[Added 2026-12-25, fourth addition]
+
+Checked against `build/devboard` at `b1ccff5`. Groups A to C, DG-1 to DG-5 and rows B, E and F are unchanged.
+
+| Decision | Question | We recommend |
+|---|---|---|
+| **DG-6** | Should new writes queue behind a waiting "Sign out everywhere" or "Delete all data", as the approved text already promises? | Yes. A small change of code, before the first writers of the sync |
+
+### DG-6 — A stream of writes can keep a deletion waiting
+**Question: should new writes queue behind a deletion that waits?** Here, "deletion" means "Sign out everywhere" and "Delete all data".
+
+| | |
+|---|---|
+| Approved text | ADR-0007, line 42: `FOR UPDATE`, "so it waits for the writes above and blocks new ones". `plan.md` §4.2, line 153: "so no other writer is active when they start to delete" |
+| Built today | Exactly that lock (`platform/db/instance-lock.ts`, `deleteWithLock()`). A deletion that **has** the lock blocks new writes. One that still **waits** for it does not |
+| The weak point | Writes that overlap can pass a waiting deletion again and again. "Sign out everywhere" then ends after 5 seconds with `500`, and all sessions stay. "Delete all data" would give up at its deadline of 30 seconds. Nothing is half deleted |
+| How likely | Hardly today: only sign-ins, usage events and the heartbeat write, each for a moment. The sync (M2) and webhooks write more often and for longer |
+| Proposed | The deletion first locks the **table** `instance_state`, then the row as today. PostgreSQL puts new writes in a queue behind it |
+| What changes for you | Normally nothing. While a deletion waits, other changes and a sign-in wait too, instead of only while it runs |
+| Cost | One statement in one function, plus tests. No migration, no new setting, no change in any writer |
+| If rejected | See below |
+
+**Recommendation: accept, with way 1.**
+
+#### What PostgreSQL does
+- **The documentation** lists which row locks exclude each other: `FOR KEY SHARE` waits only for a `FOR UPDATE` that is **held** ([13.3.2, table 13.3](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS)). It promises no queue, so "blocks new ones" has no basis there.
+- **The source says why:** a new shared row lock joins the queue only if it conflicts with a lock that is held ([README.tuplock](https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/access/heap/README.tuplock)). Shared locks do not conflict with each other.
+- **Table locks and advisory locks do queue:** a request that conflicts with one that already waits goes behind it ([lock.c](https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/storage/lmgr/lock.c), `LockAcquireExtended`). This is in the source and not in the manual, so a test must hold it.
+- **The table lock:** every `SELECT … FOR KEY SHARE` also takes `ROW SHARE` on the table until the transaction ends, and `EXCLUSIVE` conflicts with that. Plain reads go on ([13.3.1](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-TABLES)). The right to `UPDATE` is enough for it ([LOCK](https://www.postgresql.org/docs/18/sql-lock.html)), and `devboard_app` has it.
+
+**Tried on 2026-12-25** with the image of `compose.yaml` (PostgreSQL 18.7) and a role with the same rights. Three writers overlapped without a gap and held the lock for 1.5 seconds each. The deletion had the usual limit of 5 seconds.
+
+| Locks | Deletion | Writers that passed it while it waited |
+|---|---|---|
+| As built | **Failed after 5.0 s** | 10 |
+| Way 1: table lock | Got the lock after 1.0 s | 0 |
+| Way 2: advisory lock | Got the lock after 1.0 s | 0 |
+| Way 5a: writers with `FOR SHARE` | **Failed after 5.0 s** | 10 |
+| Way 5b: writers with `FOR NO KEY UPDATE` | Got the lock after 3.1 s | 2 |
+
+#### The ways compared
+
+| Way | Does it hold? | Good | Bad |
+|---|---|---|---|
+| **1. The deletion locks the table first** (recommended) | Yes | Only `deleteWithLock()` changes. No writer can forget it. No key that could collide. A writer still waits in one statement, so its 5 seconds stay 5 | A manual `VACUUM` of this table of one row has to wait |
+| 2. Advisory lock as a gate: writers shared, deletions exclusive | Yes | Usual pattern, works too | Every writer needs one more statement. The limit of 5 seconds counts for each statement, so a wait could take twice as long. Two checks in the tests recognise the worker by "holds an advisory lock" and would have to change (`tests/system/support/connections.ts`, `worker-lock.test.ts`) |
+| 3. A flag "a deletion waits" | Only partly | None over way 1 | Writers see it only after its own commit. After a crash it stays and blocks all writes. ADR-0007 rules out a stored "deleting" state for this reason |
+| 4. Wait longer, or try again | No | No new lock | Only makes it rarer. You wait longer, and each try can meet the same stream |
+| 5. Another row lock for the writers | 5a no, 5b yes | None over way 1 | 5b lets only one writer work at a time in the whole app: syncs, webhooks and clicks would wait for each other |
+
+#### Way 1 in detail
+
+| Point | Effect |
+|---|---|
+| **Order of locks** | Table `instance_state`, its row, app rows, and so on as in `plan.md` §4.2. Only the deletions name the table, always first. A transaction that already holds the row never calls `deleteWithLock()`, which is a rule today |
+| **Deadlocks** | A writer that is ahead and then changes the row (import, interval, first sign-in) needs a stronger table lock while the deletion waits. PostgreSQL lets it pass, because it already holds one. Tried for both row locks. 20 seconds of mixed load with two deletions side by side, 2,342 writes, 390 deletions and a `VACUUM` twice a second gave no error and no deadlock |
+| **How long a deletion waits** | Only for writers that are ahead. Each ends within 10 seconds of its start (`transaction_timeout`). "Delete all data" has 30 seconds, so a stream can no longer use them up |
+| **What remains** | **One** writer that takes longer than 5 seconds can still make "Sign out everywhere" fail with `500`. Tried with 7 seconds. Pressing the button again helps |
+| **Writers and sign-in meanwhile** | They wait at most 5 seconds, then fail without a change, as they do today behind a deletion that runs. If the deletion gives up, they go on at once. Tried |
+| **Connections** | Each waiting write holds one of the 10, as today behind a running deletion. This can now begin up to 10 seconds earlier. Nothing changes while no deletion waits |
+| **pg-boss** | Its own transactions never touch `instance_state`, also with the 60 seconds of F-7. Jobs that our writers queue are inside the writer's transaction and wait with it |
+| **The lock of the one worker, and of the migrations** | Both are advisory locks and a different kind. They cannot collide with a table lock |
+| **`pnpm db:after-restore`** | Runs while `web` and `worker` are stopped, and takes the row lock like any purge. No change |
+| **Backup** | `pg_dump` only needs `ACCESS SHARE`, which does not conflict |
+| **Autovacuum** | It gives way to such a lock, except to prevent wraparound ([24.1.6](https://www.postgresql.org/docs/18/routine-vacuuming.html#AUTOVACUUM)). On one row that takes a moment |
+| **`not_completed`** | Stays final. The deletion checks its deadline after **both** locks. The read of T-110 takes `FOR KEY SHARE` as approved. It now also queues behind a deletion that waits, answers `running` after 1 second, and gets the lock when the deletion ends |
+| **An older version of DevBoard running at the same time** | Its writers queue as well, because the row lock always brings the table lock |
+
+#### Proposed texts
+
+| Place | Old | New |
+|---|---|---|
+| ADR-0007, line 42 | "\| "Delete all data" \| `FOR UPDATE`, so it waits for the writes above and blocks new ones \| — \|" | "\| "Delete all data" and "Sign out everywhere" \| First `LOCK TABLE instance_state IN EXCLUSIVE MODE`, then `FOR UPDATE` on the row. The table lock waits for the writes above, and new ones queue behind it, also while it still waits. The row lock alone would not do that \| — \|" |
+| ADR-0007, line 44 | "Every transaction takes this lock before any app row, so they cannot deadlock on the two." | The same, and: "The two deletions lock the table before its row. No other transaction locks the table by name, and none that holds the row starts a deletion." |
+| ADR-0007, line 49 | "One transaction takes the `FOR UPDATE` lock." | "One transaction takes the table lock and the `FOR UPDATE` lock." |
+| ADR-0007, line 52 | "checks the deadline **once more right after it has the lock**" | "checks the deadline **once more right after it has both locks**" |
+| ADR-0007, line 71 | "so a deletion rarely waits long" | "so a deletion waits at most about 10 seconds: writers that come later queue behind it" |
+| `plan.md` §4.2, lines 114 and 124 | "`FOR UPDATE`" | "table lock, then `FOR UPDATE`" |
+| `plan.md` §4.2, line 147, rule 1 | "First the row of `instance_state`, with the strongest mode the transaction needs." | The same, and: "The two deletions lock the table before it." |
+| `plan.md` §4.2, line 153 | ""Delete all data" and "Sign out everywhere" take `FOR UPDATE`, so no other writer is active when they start to delete." | ""Delete all data" and "Sign out everywhere" lock the table `instance_state` and then its row with `FOR UPDATE`. So no other writer is active when they start to delete, and new writers queue behind them, also while they wait." |
+| R-046, rule 4 (`requirements.md`, line 2280) | "Both take the lock on the row of `instance_state`: the sign-in `FOR KEY SHARE` (ADR-0007), "Sign out everywhere" `FOR UPDATE`." | The same, and: "It locks the table first, so later sign-ins queue behind it." The 5 seconds and the `500` stay |
+
+- **No change needed:** `architecture.md` §6, line 204 ("Also the lock that orders deletes and inserts"), and the threat model.
+- **Other proposal:** `outage-and-lifecycle-rules`, line 91, adds "Sign out everywhere" to the same table of ADR-0007 with `FOR UPDATE`. The new row above covers it, so only one row is written.
+
+#### If DG-6 is rejected
+The code stays as it is, and the documents must stop promising more:
+- ADR-0007, line 42: "`FOR UPDATE`, so it waits for the writes above. It blocks new ones only once it has the lock, so overlapping writes can make it give up".
+- "Known limits": "While many syncs or webhooks write, "Sign out everywhere" or "Delete all data" can fail. Nothing is changed then, and you can try again." After losing a laptop, that is the wrong moment for it.
+
+#### Tasks
+
+| Task | Effect |
+|---|---|
+| **New small task** (next free number, T-159 today) | Owns the change: `platform/db/instance-lock.ts` and its tests. T-031, which made the file, is done. It is critical code, so 100% of its lines and branches need tests |
+| T-155 (done) | Uses `deleteWithLock()`, so its code does not change. It gets one more test |
+| T-037, T-158 (done) | No change. Their writers queue by themselves |
+| T-045, T-047, T-052 and all later writers of `plan.md` §4.2 | No change in their work. They should start after the new task |
+| T-109 | Gets the table lock from `deleteWithLock()`. Its check of the deadline comes after both locks. It also waits for RF-4 |
+| T-110 | One more test: `running` while a deletion waits |
+
+T-019 (`/healthz` and `/readyz`) does not own the lock and is not touched.
+
+**When?** The new task **waits** for your decision, because the approved text names only the row lock. It should be done **before T-045**, the first new writer of the sync, and at the latest before T-052 is merged. T-102 (webhooks) must not come before it. Nothing else has to stop today.
+
+### Impact of DG-6
+- **Documents:** ADR-0007, `plan.md` §4.2, R-046 rule 4, one new task in `specs/tasks.md`. The PRD, the design and the API contract do not change.
+- **Migrations:** none.
+- **Security:** better. "Sign out everywhere" is the answer to a lost laptop and can no longer be held up by a stream of writes. Only a signed-in owner can start a deletion, so nobody else can use the queue to stop writes.
+- **Route:** architecture, then specification.
+
+### Acceptance criteria of DG-6
+```gherkin
+# DG-6, R-046, R-039
+Scenario: Writers overlap without a gap
+  Given three writers that take turns, so that at least one always holds the lock
+  When "Sign out everywhere" starts
+  Then it gets the lock as soon as the writers before it have ended, and no session is left
+  And no writer that came later got the lock before it
+
+Scenario: A writer comes while a deletion waits
+  Given a writer holds the lock and "Delete all data" waits for it
+  When another writer comes
+  Then it waits, sees the new generation afterwards and writes nothing
+
+Scenario: The writer that is ahead changes the row itself
+  Given an import or a first sign-in holds the lock and a deletion waits
+  When it changes `instance_state`
+  Then it does not wait for the deletion, and both end without a deadlock
+
+Scenario: The deletion gives up
+  When its time is over while it waits
+  Then nothing is deleted, and the waiting writers go on at once
+
+# R-040
+Scenario: The result is asked for while the deletion waits
+  Then the answer is `running` after 1 second, and after the deadline `not_completed`
+```
+
+### Tasks of DG-6 (draft)
+After the decision, if it is accepted:
+- [ ] Edit the approved texts, through the stages above
+- [ ] Add the new task to `specs/tasks.md`, before T-045
+- [ ] First the tests: the first four scenarios in `tests/integration/instance-lock.test.ts`, the first one also through `DELETE /api/v1/sessions`. The first must fail with today's code
+- [ ] `LOCK TABLE` in `deleteWithLock()`. A wait that ends there gives `InstanceLockTimeoutError`, like the wait for the row. Correct the comment of the function
+- [ ] The last scenario in the tests of T-110
+
+### Risks and what was not verified
+- **The queue is behaviour of PostgreSQL that its manual does not describe.** The first scenario has to run again with each new main version.
+- **The trial** used a small table of its own and none of DevBoard's code, on a busy computer. The times show only the order of events.
+- **Ways 3 and 4** were not tried. Their rows are reasoned.
+- **Not tried:** the read of T-110, `pg_dump`, pg-boss and a real autovacuum beside a waiting deletion. The statements on them come from the documentation and the code.
+- **How long the largest sync transaction takes** is not known yet. If T-052 measures more than about 4 seconds, "Sign out everywhere" needs a limit of its own above 5 seconds.
+- **Rollback:** remove the one statement. No data is changed.
+- No test or build of the product was run for this addition, because only this document changed.
+
+**Assumption:** 5 seconds stay the limit of "Sign out everywhere", because R-046 approves them.
+
+**Sources:** security review of T-155 on 2026-12-25; PostgreSQL 18 documentation and source, branch `REL_18_STABLE`, read on 2026-12-25; the trial above.

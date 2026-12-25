@@ -31,7 +31,7 @@ const isAlive = () =>
  * in the meantime, and only one of several requests at the same time writes.
  */
 export async function isSessionActive(
-  db: Database,
+  db: Pick<Database, "select" | "update">,
   token: string,
   ownerGithubId: number,
 ): Promise<boolean> {

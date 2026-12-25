@@ -13,7 +13,7 @@ import {
   createServer as createHttp2Server,
   type IncomingHttpHeaders as Http2Headers,
 } from "node:http2";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { afterEach, describe, expect, test } from "vitest";
@@ -121,6 +121,15 @@ describe("who may ask with the session of the owner", () => {
   ])("421 for the host: %s", async (_name, host) => {
     const { front, seen } = await open((_request, response) => response.end());
     expect(await ask(front, { host: host(new URL(front).port) })).toBe(421);
+    expect(seen.request).toBeUndefined();
+  });
+
+  // `request` always names a host, and Node refuses HTTP/1.1 without one by itself.
+  test("421 without a host, which HTTP/1.0 allows", async () => {
+    const { front, seen } = await open((_request, response) => response.end());
+    const socket = connect(Number(new URL(front).port), "127.0.0.1");
+    socket.write("GET / HTTP/1.0\r\n\r\n");
+    expect(await text(socket)).toMatch(/^HTTP\/1\.1 421 /);
     expect(seen.request).toBeUndefined();
   });
 

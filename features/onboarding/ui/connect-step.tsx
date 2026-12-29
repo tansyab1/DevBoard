@@ -49,6 +49,10 @@ const LONGEST_CHECK_MS = 30_000;
 /** Every other status stays the same during a check, and nothing tells its end (openapi.yaml). */
 const LONGEST_RECHECK_MS = 15_000;
 
+/** For a large button whose text needs more than one line on a phone with large text. */
+export const WRAPPING_BUTTON =
+  "h-auto min-h-(--density-control-lg) px-2 py-2 text-center whitespace-normal md:px-6";
+
 export const hasNoSession = (error: Error | null) =>
   error instanceof ApiError && error.code === "unauthenticated";
 
@@ -246,11 +250,7 @@ export function ConnectStep({ initial, ...props }: ConnectStepProps) {
             <Skeleton variant="block" className="h-(--density-control-lg) md:max-w-72" />
           )}
           {data?.status === "not_installed" && (
-            <Button
-              asChild
-              size="lg"
-              className="h-auto min-h-(--density-control-lg) px-4 py-2 text-center whitespace-normal md:px-6"
-            >
+            <Button asChild size="lg" className={WRAPPING_BUTTON}>
               <GithubLink href={data.installUrl}>{t("onboarding.connect.install")}</GithubLink>
             </Button>
           )}
@@ -258,6 +258,7 @@ export function ConnectStep({ initial, ...props }: ConnectStepProps) {
             <Button
               size="lg"
               variant={status === "not_installed" ? "outline" : "default"}
+              className={WRAPPING_BUTTON}
               loading={isUnknown ? query.isFetching : isChecking}
               onClick={isUnknown ? () => void query.refetch() : checkAgain}
             >
@@ -346,13 +347,16 @@ function Permissions() {
   const t = useTranslations("onboarding.connect");
 
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <ul aria-labelledby={STEP_HEADING} className="divide-y rounded-md border">
         {PERMISSIONS.map((name) => (
           <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-            <span className="flex min-w-0 grow items-center gap-3">
+            {/* With large text the name gets a line of its own below the sign. */}
+            <span className="flex min-w-0 grow flex-wrap items-center gap-x-3">
               <LockIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 wrap-anywhere">{t(`permissions.${name}`)}</span>
+              <span className="min-w-0 flex-1 basis-24 wrap-anywhere">
+                {t(`permissions.${name}`)}
+              </span>
             </span>
             <Badge variant="outline">{t("permissionRead")}</Badge>
           </li>

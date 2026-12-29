@@ -640,6 +640,7 @@ describe("actions", () => {
     expect(callApi).toHaveBeenCalledWith("patch", "/api/v1/apps/{appId}", {
       path: { appId: "id-1" },
       body: { visibility: "hidden" },
+      keepalive: true,
     });
     // The focus does not go back to the button of the palette later.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));

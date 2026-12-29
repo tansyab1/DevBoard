@@ -91,7 +91,7 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-172 | R-010, R-011, R-018 | done, **against the fake GitHub only** | open | The commits give no RED run | Part of the full run on 83538c0 (section 2). Commit fc89db4, merged in ab77689 |
 | T-168 | NR-021 | done | open | `1 failed \| 17 passed (18)`: exactly the eight stubs were missing in the table | `18 passed`; `pnpm check` (4991 passed). It changes only `specs/tasks.md` and a unit test, so `pnpm check` covers it and it did not wait for a full run. Commit fac9ea8, merged in 21cb11d |
 
-**Merged, but open until the next full run:** T-164 (2f14466, c1a9da4), T-173 (b7744e4), T-114 (eae1549, 6422f7c, b06ac05) and T-167 (51f2181). As the coordinator reports, each passes `pnpm check`. Merged too: T-052 (61e9550, in b466843), T-153 (ba96547, a0a7a48, e21c2f6, in bb024bf; d2bddda, in 060e28d) and T-051 (4b406a3, 466d3d3, in 060e28d). For T-051 a follow-up is in work, for symbolic links, binary files and `package.json`. The full run on 83538c0 is older than all seven.
+**Merged, but open until the next full run:** T-164 (2f14466, c1a9da4), T-173 (b7744e4), T-114 (eae1549, 6422f7c, b06ac05) and T-167 (51f2181). As the coordinator reports, each passes `pnpm check`. Merged too: T-052 (61e9550, in b466843), T-153 (ba96547, a0a7a48, e21c2f6, in bb024bf; d2bddda, in 060e28d) and T-051 (4b406a3, 466d3d3, in 060e28d). For T-051 a follow-up is in work, for symbolic links, binary files and `package.json`. T-071 (f74f859, in 33ffe3f) passes its checks, as the coordinator reports. It was not quite test first: the implementation was drafted before the tests, and RED was run against stubs, as its builder reports. The full run on 83538c0 is older than all eight. T-072 and T-149 have been started.
 
 **After the merge of the four branches (6b017b8), `pnpm check` was red:** the package list of T-002 lacked `@tailwindcss/postcss`, which a test of T-004 imports. The list missed ten development packages, because its test looked in one direction only. Commit 857a447 fixes the list and compares it with `devDependencies` in both directions.
 
@@ -299,7 +299,8 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 | T-114 | 2 medium, 4 low | Fixed in b06ac05, merged in 8223ec0 |
 | T-114, recheck of b06ac05 | Approved. None of critical, high or medium. 1 low: a race between adding up a day and deleting its events | Being fixed |
 | T-052 (61e9550) | None of critical or high. 2 medium: results are discarded after the clock was set back, and tests are missing for some updated columns. 4 low | Both medium and one low are being fixed. Notes for later tasks are in `specs/tasks.md` (T-053, T-058) |
-| T-153 | Running, no result yet | — |
+| T-153 with decision H, and 39f95ff, up to e21c2f6 | 1 high: with one app that fails already and two healthy ones, a pause stays open although `GET /rate_limit` answers. This contradicts R-032 rules 3 and 4. 1 medium, 2 low. All earlier findings of T-045 are closed | The code is being fixed, the texts stay. T-153 stays open until the fix is merged and checked |
+| T-071 | Running, no result yet | — |
 
 **No independent review** has covered T-162 and T-170. No review of T-051, T-164, T-167, T-168 and T-173 is known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
 
@@ -429,7 +430,7 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 | R-036 | partly | The freshness indicator is tested as a component. The screens are open |
 | R-001, R-002 | partly | The sign-in, S0 and S0b are tested against the fake GitHub, also as a round trip in Chromium. So is the request for GitHub's account picker (T-171). Open: the real GitHub |
 | R-003 | partly | `github:register` works against the stand-in. Open: the real GitHub (T-136), and the check of the installation at run time (T-058). Tokens with other permissions than the four are discarded (T-042) |
-| R-011, R-013, R-015 | partly | The rules are tested as functions. The query and the screens (T-071 to T-073) are open |
+| R-011, R-013, R-015 | partly | The rules are tested as functions. The query (T-071) is merged, but not in a full run yet. The screens (T-072, T-073) are open |
 | R-028 | partly | `InboxItem` meets the 16 px with new skeleton heights, which the approved text does not have yet (section 7). The page (T-095) is open |
 | R-033 | partly | One worker at a time, take-over, shutdown, heartbeat, registered queues and the record of stops of over 10 seconds (T-039) are tested. The work of the jobs is open |
 | R-038 | partly | The sign-out from the owner menu is tested in three engines. Open: below 768 px (T-154) |

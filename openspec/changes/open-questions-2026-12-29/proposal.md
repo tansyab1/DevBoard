@@ -15,7 +15,7 @@ The build of T-044 to T-048 and T-165 showed cases that no approved text settled
 
 | # | Before | After |
 |---|---|---|
-| H | The text contradicted itself for the first test with only one other healthy app | Only two working apps, one fails, the other gives no answer, but `GET /rate_limit` does: never a pause, also if both were healthy until then. Each app counts its own failures. **Not as built,** see §7 |
+| H | The text contradicted itself for the first test with only one other healthy app | Only two working apps, one fails, the other gives no answer, but `GET /rate_limit` does: never a pause, also if both were healthy until then. Each app counts its own failures. The code did otherwise when the question was asked (§7); T-153 brings it in line |
 | I | Nothing said whether `GET /rate_limit` may end a pause that a request without a repository opened | Only an answer to the same request ends it. As built |
 | J | Nothing said whether failures at the same moment may share a test | Failures of the same kind of request share one test. As built |
 | K | Nothing said what follows if the test cannot be sent | No pause, and the sync ends without a failure. As built |
@@ -81,7 +81,7 @@ L is checked by the tests of T-173. M and X have no criterion.
 - [x] Guard of the clean-up: T-114 (6422f7c, b06ac05)
 
 ## 7. Risks & rollback
-- **H was asked twice.** The first question wrongly called "no pause" the state "as built". The code records no pause only if one of the two apps already has a failure in a row; if both were healthy, it opens the breaker (`breaker.test.ts`, "with 2 healthy apps, the failed one among them, rate_limit cannot keep it closed"). The second question named this, and the user chose "never a pause". T-153 changes the code and this test.
+- **H was asked twice.** The first question wrongly called "no pause" the state "as built". At that time the code recorded no pause only if one of the two apps already had a failure in a row; if both were healthy, it opened the breaker (`breaker.test.ts`, "with 2 healthy apps, the failed one among them, rate_limit cannot keep it closed"). The second question named this, and the user chose "never a pause". T-153 changes the code and this test.
 - **H, reading of this stage:** "never a pause" also covers the repeated test, so with only two healthy apps left an answer of `GET /rate_limit` ends a pause that is open. It also covers two healthy apps beside others that are failing already.
 - **H, price:** with two healthy apps a real partial outage counts as failures of the apps, and no pause is recorded.
 - **P** covers a pause that DevBoard opened itself. A pause that GitHub asked for still stops every request (ADR-0005).

@@ -107,10 +107,24 @@ describe("GET /api/v1/apps/{appId}/attention", () => {
     });
   });
 
+  test("the time of the answer is the one that the facts were read at", async () => {
+    store({});
+
+    expect(await (await ask()).json()).toMatchObject({ meta: { serverTime: NOW.toISOString() } });
+  });
+
   test("an archived app has no lines", async () => {
     store({ isArchived: true });
 
     expect(await breakdown()).toEqual({ score: 0, isArchived: true, lines: [] });
+  });
+
+  test("the status of .devboard.yml goes before the derived one", async () => {
+    store({ consecutiveFailures: 3, lastErrorCode: "timeout" });
+    configure({ status: "archived" });
+
+    expect(await breakdown()).toEqual({ score: 0, isArchived: true, lines: [] });
+    expect(readAppSettings).toHaveBeenLastCalledWith(["app-1"]);
   });
 
   test("a long partial outage counts as a sync error", async () => {

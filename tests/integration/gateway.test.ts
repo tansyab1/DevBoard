@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
+import type { Database } from "@/platform/db";
 import { deleteWithLock } from "@/platform/db/instance-lock";
 import { apps, instanceState, syncPauses, usageEvents } from "@/platform/db/schema";
 import { signAppJwt } from "@/platform/github/app-jwt";
@@ -217,16 +218,79 @@ describe("the test before a pause", () => {
     // The last token of the scheduled sync pays for the sync, and none is left for the test.
     await world.setLimits({ used: CAP - 1, scheduledTokens: 1 });
     world.fail({ repository: world.nameOf(0) });
-    expect(await world.sync()).toBe("not_tested");
-    expect(await world.pauses()).toEqual([]);
+    expect(await errorOf(world.read())).toMatchObject({ code: "not_tested", isAppFailure: false });
 
-    await world.setLimits({ used: 0 });
+    // Both happen while the sync has failed and its test still waits for the list of the apps.
+    const testWhile = async (
+      work: (transaction: Pick<Database, "execute">) => Promise<unknown>,
+    ) => {
+      await world.setLimits({ used: 0 });
+      const failing = await world.database.owner.transaction(async (transaction) => {
+        await transaction.execute(sql`lock table apps in access exclusive mode`);
+        const running = errorOf(world.read());
+        await vi.waitFor(() => expect(world.waits()).toHaveLength(1), 10 * SECOND);
+        await work(transaction);
+        return { end: running };
+      });
+      return failing.end;
+    };
+    const notTested = { code: "not_tested", isAppFailure: false };
+    const whileOut = testWhile((transaction) =>
+      transaction.execute(sql`alter table rate_limit_state rename to elsewhere`),
+    );
+    expect(await whileOut).toMatchObject(notTested);
+    await world.database.owner.execute(sql`alter table elsewhere rename to rate_limit_state`);
+
+    const limitOf = (name: string) =>
+      world.control.addFault({
+        match: { repository: name },
+        effect: { type: "answer", status: 429, headers: { "retry-after": "600" } },
+      });
+    limitOf(world.nameOf(1));
+    const whilePaused = testWhile(async () => {
+      expect(await world.sync(1, { purpose: "enrich" })).toBe("rate_limited");
+    });
+    expect(await whilePaused).toMatchObject(notTested);
+    await vi.waitFor(async () =>
+      expect((await world.pauses()).map(({ kind }) => kind)).toEqual(["rate_limit"]),
+    );
+  });
+
+  test("an answer to a test request that asks for a pause is an answer all the same", async () => {
+    world.fail({ repository: world.nameOf(0) });
     const hit = { status: 429, headers: { "retry-after": "600" } };
     const match = { repository: [world.nameOf(1), world.nameOf(2)] };
     world.control.addFault({ match, effect: { type: "answer", ...hit } });
     // The refusal itself is an answer. What GitHub has asked for stops the next test.
     expect(await world.sync()).toBe("server_error");
     expect(await world.sync(1)).toBe("rate_limited");
+  });
+
+  describe("two healthy apps beside one that is failing already, and only GET /rate_limit answers", () => {
+    beforeEach(async () => {
+      await world.database.owner
+        .update(apps)
+        .set({ consecutiveFailures: 1 })
+        .where(eq(apps.id, present(world.apps[0]).id));
+    });
+
+    test("no pause begins, and each failure counts for its app", async () => {
+      world.fail({ kind: "repository" });
+      for (const app of [0, 1, 2]) {
+        const error = await errorOf(world.read(app));
+        expect(error).toMatchObject({ code: "server_error", isAppFailure: true });
+      }
+      expect(await world.pauses()).toEqual([]);
+    });
+
+    test("a pause that an outage has opened ends", async () => {
+      await world.open();
+      world.control.clearFaults();
+      world.fail({ kind: "repository" });
+      await world.lastTest();
+      expect(world.sent().map(({ kind }) => kind)).toContain("rate_limit");
+      await vi.waitFor(() => expect(world.jobs.send).toHaveBeenCalledTimes(1));
+    });
   });
 
   test("one app whose request cannot be sent does not keep the others from showing an outage", async () => {
@@ -420,7 +484,7 @@ describe("while the breaker is open", () => {
     expect(await world.sync()).toBe("done");
   });
 
-  test("an open breaker does not hold up the stop of the worker", async () => {
+  test("an open breaker does not hold up the stop of the connection", async () => {
     await world.open();
     const startedAt = performance.now();
     await world.connection.stop();
@@ -576,6 +640,13 @@ describe("the rows of the pauses", () => {
       ["outage_partial", at(0), at(MINUTE)],
       ["rate_limit", at(0), at(2 * MINUTE)],
     ]);
+  });
+
+  test("a pause whose end comes before its start, because the clock was set back, ends at its start", async () => {
+    const pauses = recorder();
+    await pauses.started("outage", at(MINUTE));
+    await pauses.ended("outage", at(0));
+    expect(await rows()).toEqual([["outage", at(MINUTE), at(MINUTE)]]);
   });
 
   test("a pause that waits for a deletion is not recorded", async () => {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { GithubGateway } from "../gateway";
+import { GatewayError, type GithubGateway } from "../gateway";
 import { id, ownerLogin, pageOf } from "../reads/fields";
 import {
   COMMENTS_ARGUMENT,
@@ -26,8 +26,8 @@ export type ActivityItem = Readonly<
     /** Always on GitHub's own host. */
     url: string;
     /**
-     * The first comment or review of the owner. `null` if there is none, also if the item has more than 120
-     * comments and none of the first 120 is one. Comments of the owner on their own items count here too.
+     * The first comment or review of the owner, or `null`. Of an item with more than 120 comments only the first
+     * 120 are looked at. Of an item by the owner or a bot, which never waits, only the first 20.
      */
     firstOwnerResponseAt: Date | null;
   }
@@ -50,24 +50,44 @@ const COMMENTS_QUERIES = {
   issue: commentsQuery("IssueComments", "issue"),
   pull_request: commentsQuery("PullRequestComments", "pullRequest"),
 } as const;
-const commentsFields = z.looseObject({ item: z.looseObject({ comments: commentPage }) });
+const commentsFields = z.looseObject({
+  item: z.looseObject({ comments: commentPage }).nullable(),
+});
 
 /** Bots have no ID here, so one with the login of the owner does not count. */
-function firstOf(responses: readonly Reply[], owner: OwnerAccount): Date | null {
-  const times = responses.flatMap(({ userId, at }) =>
-    userId === owner.id && at !== null ? [at.getTime()] : [],
-  );
+function firstOf(replies: readonly Reply[], owner: OwnerAccount): Date | null {
+  const times = replies.filter(({ userId }) => userId === owner.id).map(({ at }) => at.getTime());
   return times.length === 0 ? null : new Date(Math.min(...times));
 }
 
-/** Reads more comments only if the item has more and the owner did not respond yet (ADR-0005). */
+/** Only a community item waits for the owner or has a time of response (architecture §6). */
+const isCommunityItem = ({ author }: ItemNode["facts"], owner: OwnerAccount): boolean =>
+  !author?.isBot && author?.id !== owner.id;
+
+/**
+ * The first comment or review of the owner. More comments are read only for a community item, and only while
+ * one of them could be the first response: until a comment of the owner, or until the comments, which come
+ * oldest first, go up to the owner's first review.
+ *
+ * After 5 more pages the search ends (ADR-0005). Then a review counts, although an earlier comment of the
+ * owner can be among those that were not read.
+ */
 async function findResponse(
   gateway: GithubGateway,
   options: ActivityOptions,
-  { facts: { kind, number }, responses, nextComments }: ItemNode,
+  { facts, comments, reviews }: ItemNode,
 ): Promise<Date | null> {
-  const found = firstOf(responses, options.owner);
-  if (found || nextComments === null) return found;
+  const { owner } = options;
+  const { kind, number } = facts;
+  const review = firstOf(reviews, owner);
+  const isSettled = (read: readonly Reply[]) =>
+    read.some(({ userId, at }) => userId === owner.id || (review !== null && at >= review));
+  const firstWith = (read: readonly Reply[]) => firstOf([...reviews, ...read], owner);
+
+  const found = firstWith(comments.nodes);
+  if (comments.next === null || !isCommunityItem(facts, owner) || isSettled(comments.nodes)) {
+    return found;
+  }
   const pages = pagesOf(async (after) => {
     const { item } = await queryRepository(gateway, options, {
       ...COMMENTS_QUERIES[kind],
@@ -75,17 +95,18 @@ async function findResponse(
       cost: 1,
       fields: commentsFields,
     });
+    if (item === null) throw new GatewayError("not_found");
     return item.comments;
-  }, nextComments);
+  }, comments.next);
   let count = 0;
-  for await (const comments of pages) {
-    const later = firstOf(comments, options.owner);
+  for await (const more of pages) {
     count += 1;
-    if (later || count === MORE_PAGES) return later;
+    if (isSettled(more) || count === MORE_PAGES) return firstWith(more);
   }
-  return null;
+  return review;
 }
 
+/** Fails with `not_found` if the item is gone when more of its comments are read. */
 export async function withResponse(
   gateway: GithubGateway,
   options: ActivityOptions,

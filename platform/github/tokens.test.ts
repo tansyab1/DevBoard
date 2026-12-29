@@ -356,6 +356,39 @@ describe("drop()", () => {
     expect(tokenRequests()).toBe(2);
   });
 
+  test("hands back a renewed token too while GitHub still accepts it, and no ended one", async () => {
+    const first = await tokens.get();
+    pass(56 * MINUTE);
+    const second = await tokens.get();
+    // The first one ends, and the next renewal forgets it.
+    pass(56 * MINUTE);
+    const third = await tokens.get();
+    expect(await readWith(first)).toBe(401);
+    expect(await readWith(second)).toBe(200);
+
+    expect(await tokens.drop()).toEqual([second, third]);
+    expect(await tokens.drop()).toEqual([]);
+  });
+
+  test("called again during a request, it waits for the same token and names it too", async () => {
+    const { heldBack, asked, release } = createHeldBack();
+    const waiting = heldBack.get();
+    await asked;
+
+    const drops = [heldBack.drop(), heldBack.drop()];
+    // This request starts after both, so neither of them gets its token.
+    const later = await heldBack.get();
+    release();
+
+    const [first = [], second] = await Promise.all(drops);
+    expect(first).toHaveLength(1);
+    expect(second).toEqual(first);
+    expect(first).not.toContain(later);
+    expect(await waiting).toBe(later);
+    expect(await heldBack.drop()).toEqual([later]);
+    expect(tokenRequests()).toBe(2);
+  });
+
   test("after a deletion nobody gets a token, and none stays in memory", async () => {
     const { heldBack, asked, release } = createHeldBack();
     const waiting = refusal(heldBack.get());

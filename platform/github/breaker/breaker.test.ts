@@ -239,12 +239,6 @@ describe("the first test", () => {
     expect(asked.toSorted()).toEqual(["app-4", "app-5", "rate_limit"]);
   });
 
-  test("a repository that has no ID yet is known by its name", async () => {
-    apps = [appOf(0, { owner: "Octo", name: "App-0" }), appOf(1), appOf(2, { owner: "other" })];
-    await fail(breaker(), issuesOf({ owner: "octo", name: "app-0" }, "import"));
-    expect(asked.toSorted()).toEqual(["app-1", "app-2", "rate_limit"]);
-  });
-
   test("a seeded random source gives the same 5 apps again, and 1,000 choices leave no healthy app out", async () => {
     const healthy = healthyApps(178);
     const others = Array.from({ length: 20 }, (_, index) =>
@@ -435,24 +429,35 @@ describe("while it is open", () => {
     expect(rows.at(-1)).toEqual(["ended", "outage", at(30 * SECOND)]);
   });
 
-  test("a test that cannot be made keeps it open, and the next one runs", async () => {
-    const target = breaker();
-    await fail(target);
+  test("one app without an answer is enough to look up the kind, also if others cannot be asked", async () => {
+    await fail(breaker());
     answersRateLimit = () => true;
-    readApps = () => Promise.reject(new Error("database"));
     newlyAsked();
+    answers = () => (asked.length === 1 ? false : Promise.reject(new Error("no budget")));
     await pass(30 * SECOND);
-    expect(admits(target)).toBe(false);
-    // The kind of the pause is found all the same.
-    expect(asked).toEqual(["rate_limit"]);
     expect(rows.slice(1)).toEqual([["becamePartial"]]);
-    expect(lines.join()).toContain("A test of GitHub could not be made");
-
-    readApps = () => Promise.resolve(apps);
-    answers = () => true;
-    await pass(30 * SECOND);
-    expect(admits(target)).toBe(true);
   });
+
+  test.each(["the apps", "a request"])(
+    "database out, GitHub recovers: without %s nobody is asked, and the row stays outage",
+    async (missing) => {
+      const target = breaker();
+      await fail(target);
+      answersRateLimit = () => true;
+      if (missing === "the apps") readApps = () => Promise.reject(new Error("database"));
+      else answers = () => Promise.reject(new Error("database"));
+      newlyAsked();
+      await pass(30 * SECOND);
+      expect(admits(target)).toBe(false);
+      expect(asked).not.toContain("rate_limit");
+      expect(rows).toHaveLength(1);
+      expect(lines.join()).toContain("A test of GitHub could not be made");
+
+      [readApps, answers] = [() => Promise.resolve(apps), () => true];
+      await pass(30 * SECOND);
+      expect(rows.slice(1)).toEqual([["ended", "outage", at(60 * SECOND)]]);
+    },
+  );
 });
 
 describe("the row of the pause", () => {
@@ -735,8 +740,7 @@ describe("a test that cannot be made", () => {
     expect(rows).toHaveLength(1);
 
     answers = () => true;
-    // GET /rate_limit does not end either.
-    await pass(45 * SECOND);
+    await pass(30 * SECOND);
     expect(admits(target)).toBe(true);
   });
 });

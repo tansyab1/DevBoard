@@ -741,6 +741,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 | T-107 in `specs/tasks.md` | Five files | `features/auth/ui/owner-menu.tsx` is missing in the list; the task needs it for "Keyboard shortcuts" |
 | Constitution §2, or T-129 in `specs/tasks.md` | `test:load` from M3; its CI job in M9 | No job yet. One of the two must change |
 | Constitution §2 | `test:visual` from M9 | Runs in CI since T-140 |
+| Architecture §8, "Database time limits" | Nothing about a client that is gone | For the connections of pg-boss, PostgreSQL looks every 5 seconds during a statement whether the client is still there (3715a6a, T-165), so a statement of a dead worker ends before the next worker works. This does not cover a silent break of the network; there the limit of 60 seconds applies |
 | `standards/git-workflow.md` §1 | At least one approval | An owner who works alone cannot meet it |
 | `design/tools/style-dictionary.config.mjs` | Light values only on `:root` | `:root, .light` is needed for the previews of the theme tiles |
 

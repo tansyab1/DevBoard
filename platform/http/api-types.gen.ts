@@ -1947,7 +1947,10 @@ export interface operations {
     };
     startSignIn: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only `other`, once, makes GitHub show its account picker. Every other value is ignored. */
+                account?: "other";
+            };
             header?: never;
             path?: never;
             cookie?: never;

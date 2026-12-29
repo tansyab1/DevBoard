@@ -389,6 +389,58 @@ describe("drop()", () => {
     expect(tokenRequests()).toBe(2);
   });
 
+  test("hands back an old token that ended by our fast clock only, but get() gives a new one", async () => {
+    const first = await tokens.get();
+    // Our clock is 40 seconds ahead. With more than a minute, GitHub would refuse the JWT.
+    fake.control.advanceClock({ ms: 59.5 * MINUTE });
+    passed = 59.5 * MINUTE + 40_000;
+
+    const second = await tokens.get();
+
+    expect(second).not.toBe(first);
+    expect(await readWith(first)).toBe(200);
+    expect(await tokens.drop()).toEqual([first, second]);
+  });
+
+  test("forgets an old token soon after its end", async () => {
+    await tokens.get();
+    pass(66 * MINUTE);
+    const second = await tokens.get();
+
+    expect(await tokens.drop()).toEqual([second]);
+  });
+
+  test("each call names the token of a request that began after an earlier call", async () => {
+    const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let count = 0;
+    const slow = createTokens((send) => async (url, init) => {
+      const gate = gates[count++];
+      const answer = await send(url, init);
+      await gate?.promise;
+      return answer;
+    });
+    const waiting = [slow.get()];
+    await expect.poll(() => count).toBe(1);
+    const firstDrop = slow.drop();
+    waiting.push(slow.get());
+    await expect.poll(() => count).toBe(2);
+
+    const whileFirstWaits = slow.drop();
+    gates[0]?.resolve();
+    const [old = ""] = await firstDrop;
+    const afterFirst = slow.drop();
+    gates[1]?.resolve();
+
+    const [between = "", ...others] = await afterFirst;
+    expect(others).toEqual([]);
+    expect(between).not.toBe(old);
+    expect(await readWith(between)).toBe(200);
+    expect(await whileFirstWaits).toEqual([old, between]);
+    for (const given of await Promise.all(waiting)) {
+      expect([old, between]).not.toContain(given);
+    }
+  });
+
   test("after a deletion nobody gets a token, and none stays in memory", async () => {
     const { heldBack, asked, release } = createHeldBack();
     const waiting = refusal(heldBack.get());

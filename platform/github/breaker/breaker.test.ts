@@ -20,8 +20,22 @@ const at = (ms: number) => new Date(NOW + ms);
 /** Who a test request went to. `same`: the request was repeated without another repository. */
 type Asked = string;
 
+interface Sleeper {
+  /** On a clock that never jumps. */
+  readonly at: number;
+  readonly ms: number;
+  readonly wake: () => void;
+  readonly reject: (error: Error) => void;
+}
+
+/** The wall clock. */
 let time: number;
-let sleepers: readonly { readonly at: number; readonly wake: () => void }[];
+/** Time that has really passed. */
+let elapsed: number;
+let sleepers: readonly Sleeper[];
+/** The worker stops: every wait ends with an error. */
+let isStopped: boolean;
+let refusals: number;
 let apps: readonly ProbeApp[];
 /** Whether GitHub answers a test request. A promise keeps it waiting. */
 let answers: (asked: Asked, request: GithubRequest) => boolean | Promise<boolean>;
@@ -38,7 +52,7 @@ let pauses: PauseRecorder;
 const onResume = vi.fn<() => void>();
 
 beforeEach(() => {
-  time = NOW;
+  [time, elapsed, isStopped, refusals] = [NOW, 0, false, 0];
   [sleepers, asked, requests, rows, lines] = [[], [], [], [], []];
   apps = healthyApps(10);
   answers = () => false;
@@ -63,9 +77,16 @@ const breaker = (): Breaker =>
     database: {} as Database,
     clock: {
       now: () => time,
-      wait: (ms) =>
-        new Promise((wake) => {
-          sleepers = [...sleepers, { at: time + ms, wake }];
+      wait: (ms, signal) =>
+        new Promise((wake, reject) => {
+          // Then it stays silent, so that a breaker that goes on after the stop fails and does not hang.
+          if (isStopped) return refusals++ < 5 ? reject(new Error("stopped")) : undefined;
+          const own: Sleeper = { at: elapsed + ms, ms, wake, reject };
+          sleepers = [...sleepers, own];
+          signal?.addEventListener("abort", () => {
+            sleepers = sleepers.filter((sleeper) => sleeper !== own);
+            reject(new Error("aborted"));
+          });
         }),
     },
     random: () => random(),
@@ -93,9 +114,17 @@ const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 async function pass(ms: number) {
   await settled();
   time += ms;
-  const due = sleepers.filter((sleeper) => sleeper.at <= time);
-  sleepers = sleepers.filter((sleeper) => sleeper.at > time);
+  elapsed += ms;
+  const due = sleepers.filter((sleeper) => sleeper.at <= elapsed);
+  sleepers = sleepers.filter((sleeper) => sleeper.at > elapsed);
   for (const { wake } of due) wake();
+  await settled();
+}
+
+async function stop() {
+  isStopped = true;
+  for (const { reject } of sleepers) reject(new Error("stopped"));
+  sleepers = [];
   await settled();
 }
 
@@ -267,6 +296,15 @@ describe("the first test", () => {
     expect(rows).toEqual([]);
   });
 
+  test("with 2 healthy apps, the failed one among them, rate_limit cannot keep it closed", async () => {
+    apps = healthyApps(2);
+    answersRateLimit = () => true;
+    await expect(fail(breaker())).resolves.toBe("open");
+    await settled();
+    expect(asked).toEqual(["app-1", "rate_limit"]);
+    expect(rows).toEqual([["started", "outage_partial", at(0)]]);
+  });
+
   test("a token, installation or list request is tested by repeating it", async () => {
     answersRateLimit = () => true;
     apps = [];
@@ -386,6 +424,17 @@ describe("while it is open", () => {
     expect(rows).toHaveLength(1);
   });
 
+  test("one healthy app that cannot be asked does not keep it open while rate_limit answers", async () => {
+    apps = [FAILED];
+    const target = breaker();
+    await fail(target);
+    answers = () => Promise.reject(new Error("no budget"));
+    answersRateLimit = () => true;
+    await pass(30 * SECOND);
+    expect(admits(target)).toBe(true);
+    expect(rows.at(-1)).toEqual(["ended", "outage", at(30 * SECOND)]);
+  });
+
   test("a test that cannot be made keeps it open, and the next one runs", async () => {
     const target = breaker();
     await fail(target);
@@ -394,9 +443,9 @@ describe("while it is open", () => {
     newlyAsked();
     await pass(30 * SECOND);
     expect(admits(target)).toBe(false);
-    // It says nothing about GitHub, so the row stays as it is.
-    expect(asked).toEqual([]);
-    expect(rows).toHaveLength(1);
+    // The kind of the pause is found all the same.
+    expect(asked).toEqual(["rate_limit"]);
+    expect(rows.slice(1)).toEqual([["becamePartial"]]);
     expect(lines.join()).toContain("A test of GitHub could not be made");
 
     readApps = () => Promise.resolve(apps);
@@ -441,21 +490,32 @@ describe("the row of the pause", () => {
     expect(rows).toEqual([]);
   });
 
-  test("a row that cannot be stored is logged and holds nothing up, and the order stays", async () => {
-    const first = Promise.withResolvers<void>();
-    pauses = { ...pauses, started: () => first.promise };
+  test("a row that cannot be stored yet is tried again, in order and with the original times", async () => {
+    const store = pauses;
+    const failure = () => Promise.reject(new Error("database"));
+    pauses = { started: vi.fn(failure), becamePartial: vi.fn(failure), ended: vi.fn(failure) };
+    const parts = pauses;
     const target = breaker();
     await expect(fail(target)).resolves.toBe("open");
+    answersRateLimit = () => true;
+    await pass(30 * SECOND);
     answers = () => true;
     await pass(30 * SECOND);
+
+    // The breaker does not wait for it, and only the first write is tried.
     expect(admits(target)).toBe(true);
     expect(onResume).toHaveBeenCalledTimes(1);
-    expect(rows).toEqual([]);
+    expect(parts.started).toHaveBeenCalled();
+    expect(parts.becamePartial).not.toHaveBeenCalled();
+    expect(lines.join()).toContain("A pause of the sync is not stored yet");
 
-    first.reject(new Error("database"));
-    await settled();
-    expect(rows).toEqual([["ended", "outage", at(30 * SECOND)]]);
-    expect(lines.join()).toContain("A pause of the sync was not stored");
+    Object.assign(parts, store);
+    await pass(60 * SECOND);
+    expect(rows).toEqual([
+      ["started", "outage", at(0)],
+      ["becamePartial"],
+      ["ended", "outage", at(60 * SECOND)],
+    ]);
   });
 
   test("if the kind of the outage cannot be asked, it counts as full", async () => {
@@ -515,19 +575,210 @@ describe("several failures at once", () => {
     expect(sleepers).toHaveLength(1);
   });
 
-  test("a first test that cannot be made has no result, and an answer counts more than an error", async () => {
-    const problem = new Error("database");
+  test("a pause that came and went during a test leaves it without evidence", async () => {
+    const late = Promise.withResolvers<boolean>();
+    answers = (_name, request) =>
+      request.purpose === "reconcile" ? late.promise : rows.length > 0;
     const target = breaker();
-    readApps = () => Promise.reject(problem);
-    await expect(fail(target)).rejects.toBe(problem);
+    const slow = fail(target, repositoryList);
+    await fail(target);
+    await pass(30 * SECOND);
     expect(admits(target)).toBe(true);
 
-    readApps = () => Promise.resolve(apps);
-    answers = () => (asked.length === 1 ? Promise.reject(problem) : false);
-    await expect(fail(target)).rejects.toBe(problem);
+    late.resolve(false);
+    // The pause ended this sync, so it is no failure either.
+    await expect(slow).resolves.toBe("open");
+    await settled();
+    expect(admits(target)).toBe(true);
+    expect(rows).toHaveLength(2);
+  });
+
+  test("an app that waits for the test itself is not asked, but counts as healthy", async () => {
+    apps = healthyApps(4);
+    const reading = Promise.withResolvers<typeof apps>();
+    readApps = () => reading.promise;
+    const step1 = Promise.withResolvers<boolean>();
+    answers = () => step1.promise;
+    answersRateLimit = () => true;
+    const target = breaker();
+    const first = fail(target);
+    // Joins before step 1.
+    void fail(target, issuesOf(appOf(1)));
+    reading.resolve(apps);
+    await settled();
+    expect(asked.toSorted()).toEqual(["app-2", "app-3"]);
+    step1.resolve(false);
+    await expect(first).resolves.toBe("open");
+    expect(newlyAsked().slice(2)).toEqual(["rate_limit"]);
+  });
+
+  test("an app that joins during step 1 is not asked in step 2", async () => {
+    apps = healthyApps(6);
+    const step1 = Promise.withResolvers<boolean>();
+    answers = () => step1.promise;
+    const target = breaker();
+    const first = fail(target);
+    await settled();
+    const joined = apps.slice(1).find(({ name }) => !asked.includes(name)) as ProbeApp;
+    void fail(target, issuesOf(joined));
+    step1.resolve(false);
+    await first;
+    expect(asked).toHaveLength(5);
+    expect(asked).not.toContain(joined.name);
+  });
+
+  test("each kind of request sends its own test", async () => {
+    answers = () => true;
+    const routes = ["", "/issues", "/releases", "/milestones"].map(
+      (path) => ({ ...issuesOf(FAILED), route: `GET /repos/{owner}/{repo}${path}` }) as const,
+    );
+    const operations = ["Responses", "Contributors"].map((operation) => ({
+      operation,
+      query: "query",
+      repository: FAILED,
+      purpose: "scheduled" as const,
+      schema: z.unknown(),
+    }));
+    const target = breaker();
+    await Promise.all([...routes, ...operations].map((request) => fail(target, request)));
+
+    const kinds = requests.map((sent) => ("route" in sent ? sent.route : sent.operation));
+    const expected = [...routes.map(({ route }) => route), "Responses", "Contributors"];
+    expect(kinds.toSorted()).toEqual([...expected, ...expected].toSorted());
+  });
+});
+
+describe("a test that cannot be made", () => {
+  /** The sync gets the result that is no failure and no attempt, and the others go on. */
+  async function expectNoResult(target: Breaker, result: Promise<unknown>) {
+    await expect(result).resolves.toBe("open");
+    expect(admits(target)).toBe(true);
+    expect(rows).toEqual([]);
+    expect(lines.join()).toContain("A test of GitHub could not be made");
+  }
+
+  test("ends the sync without a failure, and the breaker stays closed", async () => {
+    readApps = () =>
+      Promise.reject(Object.assign(new Error("private text"), { code: "ECONNRESET" }));
+    const target = breaker();
+    await expectNoResult(target, fail(target));
+    expect(lines.join()).toContain("ECONNRESET");
+    expect(lines.join()).not.toContain("private text");
+  });
+
+  test("also while another kind of request has opened the breaker", async () => {
+    const reading = Promise.withResolvers<typeof apps>();
+    readApps = () => reading.promise;
+    const target = breaker();
+    const result = fail(target);
+    await fail(target, repositoryList);
+    reading.reject(new Error("database"));
+    await expect(result).resolves.toBe("open");
+    expect(admits(target)).toBe(false);
+  });
+
+  test("one request with an error does not skip step 2, whose answer decides", async () => {
+    answers = () => {
+      if (asked.length === 1) throw new Error("no budget");
+      return asked.length === 5;
+    };
+    await expect(fail(breaker())).resolves.toBe("closed");
+    expect(asked).toHaveLength(5);
+  });
+
+  test("without any answer, one error leaves the test without a result", async () => {
+    answers = () => (asked.length === 1 ? Promise.reject(new Error("no budget")) : false);
+    const target = breaker();
+    await expectNoResult(target, fail(target));
+    expect(asked).toHaveLength(5);
+  });
+
+  test.each(["apps", "ask"] as const)(
+    "a call that never ends reaches a deadline (%s)",
+    async (part) => {
+      const late = Promise.withResolvers<never>();
+      if (part === "apps") readApps = () => late.promise;
+      else answers = () => late.promise;
+      const target = breaker();
+      const result = fail(target);
+      let isSettled = false;
+      void result.then(() => (isSettled = true));
+      // The time limit of a request, and that of a token before it.
+      await pass(30 * SECOND);
+      expect(isSettled).toBe(false);
+      await pass(15 * SECOND);
+      await pass(45 * SECOND);
+      await expectNoResult(target, result);
+      expect(lines.join()).toContain("deadline");
+
+      late.reject(new Error("late"));
+      await settled();
+      expect(admits(target)).toBe(true);
+      expect(sleepers).toEqual([]);
+    },
+  );
+
+  test("a call that never ends does not keep an open breaker open", async () => {
+    answersRateLimit = () => new Promise(() => {});
+    const target = breaker();
+    await fail(target);
+    const late = Promise.withResolvers<boolean>();
+    answers = () => late.promise;
+    await pass(45 * SECOND);
+    expect(rows).toEqual([["started", "outage", at(0)]]);
+
+    // The next test has begun, and does not end either.
+    await pass(45 * SECOND);
+    late.resolve(true);
+    await settled();
+    expect(admits(target)).toBe(false);
+    expect(rows).toHaveLength(1);
+
+    answers = () => true;
+    // GET /rate_limit does not end either.
+    await pass(45 * SECOND);
+    expect(admits(target)).toBe(true);
+  });
+});
+
+describe("the end of a pause", () => {
+  test("an error of onResume is logged, and the next pause works", async () => {
+    onResume.mockImplementation(() => {
+      throw new Error("tick");
+    });
+    const target = breaker();
+    await fail(target);
+    answers = () => true;
+    await pass(30 * SECOND);
+    expect(admits(target)).toBe(true);
+    expect(lines.join()).toContain("The tick after a pause did not start");
+    answers = () => false;
+    await expect(fail(target)).resolves.toBe("open");
+  });
+
+  test("a stop of the worker closes it without a test or a tick, and ends the row", async () => {
+    const target = breaker();
+    await fail(target);
     newlyAsked();
-    answers = () => (asked.length === 1 ? Promise.reject(problem) : true);
-    await expect(fail(target)).resolves.toBe("closed");
+    time += 10 * SECOND;
+    await stop();
+    expect(admits(target)).toBe(true);
+    expect(asked).toEqual([]);
+    expect(onResume).not.toHaveBeenCalled();
+    expect(rows.at(-1)).toEqual(["ended", "outage", at(10 * SECOND)]);
+  });
+
+  test("a wall clock that jumps back does not lengthen the wait", async () => {
+    const limit = Promise.withResolvers<boolean>();
+    answersRateLimit = () => limit.promise;
+    const target = breaker();
+    await fail(target);
+    time -= 3_600 * SECOND;
+    limit.resolve(false);
+    await settled();
+    answers = () => true;
+    await pass(30 * SECOND);
+    expect(admits(target)).toBe(true);
   });
 });
 

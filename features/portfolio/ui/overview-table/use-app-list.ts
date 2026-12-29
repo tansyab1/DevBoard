@@ -19,7 +19,7 @@ export function useAppList(initial: Promise<AppList | null>) {
       const runId = client.getQueryData<AppList>(APP_LIST)?.refresh?.runId;
       return withRunningChanges(client, await loadAppList(runId, signal));
     },
-    initialData: first ?? undefined,
+    initialData: () => (first ? withRunningChanges(client, first) : undefined),
     staleTime: FRESH_MS,
   });
 }

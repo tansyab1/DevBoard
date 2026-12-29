@@ -13,6 +13,7 @@ import { Overview } from "./overview-table/overview";
 import type { OverviewApp } from "./overview-table/view";
 import { RowActions } from "./slots/row-actions";
 import { Toolbar, type ToolbarProps } from "./slots/toolbar";
+import { APP_LIST } from "./visibility-changes";
 
 vi.mock("@/platform/http/client", { spy: true });
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
@@ -29,12 +30,21 @@ const server = {
   requests: [] as string[],
   lists: 0,
   listGates: [] as Promise<unknown>[],
+  /** The time in the answers to `PATCH`. */
+  changedAt: "",
 };
 const visible = () => server.apps.filter(({ id }) => !server.hidden.has(id));
 
 beforeEach(() => {
   vi.mocked(Toolbar).mockReset();
-  Object.assign(server, { hidden: new Set(), gates: [], requests: [], lists: 0, listGates: [] });
+  Object.assign(server, {
+    hidden: new Set(),
+    gates: [],
+    requests: [],
+    lists: 0,
+    listGates: [],
+    changedAt: "",
+  });
   vi.mocked(callApi).mockImplementation((async (method: string, path: string, input: never) => {
     if (method === "patch") {
       const { path: at, body } = input as {
@@ -45,7 +55,7 @@ beforeEach(() => {
       await server.gates.shift();
       if (body.visibility === "hidden") server.hidden.add(at.appId);
       else server.hidden.delete(at.appId);
-      return { data: {}, meta: {} };
+      return { data: {}, meta: { serverTime: server.changedAt } };
     }
     if (path === "/api/v1/apps") {
       server.lists += 1;
@@ -188,6 +198,20 @@ describe("hiding", () => {
     await visitAgain({ apps: [...appsOf(4), appOf(8)], refresh: null, serverTime: later });
 
     await waitFor(() => expect(names()).toEqual(["app-0", "app-2", "app-3", "app-8"]));
+  });
+
+  it("a page that was read before the hide and comes after it does not bring the app back", async () => {
+    const { client, setOpen, visitAgain } = await show();
+    server.changedAt = new Date(Date.parse(NOW) + 2_000).toISOString();
+    await hide("app-1");
+    // On another page, which has no list.
+    setOpen(false);
+    client.removeQueries({ queryKey: APP_LIST });
+
+    const before = new Date(Date.parse(NOW) + 1_000).toISOString();
+    await visitAgain({ apps: appsOf(4), refresh: null, serverTime: before });
+
+    expect(names()).toEqual(["app-0", "app-2", "app-3"]);
   });
 
   it("two hides in quick succession each have their own Undo", async () => {

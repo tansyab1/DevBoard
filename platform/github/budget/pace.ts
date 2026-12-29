@@ -14,43 +14,118 @@ const GROUPS: Readonly<Partial<Record<Purpose, Group>>> = {
   manual: "waitedFor",
 };
 
+type Signal = AbortSignal | undefined;
+
 export interface Pace {
   /** Waits until one more may run, and gives what ends its turn. Fails with the reason of the signal. */
-  readonly takeTurn: (purpose: Purpose, signal: AbortSignal | undefined) => Promise<() => void>;
-  /** Waits until the next request may leave. */
-  readonly space: (signal: AbortSignal | undefined) => Promise<void>;
+  readonly takeTurn: (purpose: Purpose, signal: Signal) => Promise<() => void>;
+  /** Waits until the next request may leave. A test request goes first, because sync waits for it. */
+  readonly space: (purpose: Purpose, signal: Signal) => Promise<void>;
 }
 
-/** First come, first served. */
-function createTurns(limit: number) {
-  let running = 0;
-  let queue: readonly (() => void)[] = [];
+interface Waiter {
+  readonly isFirst: boolean;
+  readonly start: () => void;
+  readonly fail: (error: Error) => void;
+}
 
+/** First come, first served, but those that are `isFirst` before the others. */
+function createQueue() {
+  let waiters: readonly Waiter[] = [];
+  const remove = (waiter: Waiter): void => {
+    waiters = waiters.filter((other) => other !== waiter);
+  };
+  return {
+    isEmpty: () => waiters.length === 0,
+    take(): Waiter | undefined {
+      const next = waiters.find(({ isFirst }) => isFirst) ?? waiters[0];
+      if (next) remove(next);
+      return next;
+    },
+    failAll(error: Error): void {
+      const all = waiters;
+      waiters = [];
+      for (const { fail } of all) fail(error);
+    },
+    wait: (signal: Signal, isFirst = false): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const leave = () => {
+          remove(waiter);
+          reject(signal?.reason as Error);
+        };
+        const stay = () => signal?.removeEventListener("abort", leave);
+        const waiter: Waiter = {
+          isFirst,
+          start: () => {
+            stay();
+            resolve();
+          },
+          fail: (error) => {
+            stay();
+            reject(error);
+          },
+        };
+        waiters = [...waiters, waiter];
+        signal?.addEventListener("abort", leave, { once: true });
+      }),
+  };
+}
+
+function createTurns(limit: number) {
+  const queue = createQueue();
+  let running = 0;
   const end = (): void => {
-    const [next, ...others] = queue;
-    queue = others;
+    const next = queue.take();
     // The next one takes the place, so the number stays.
-    if (next) next();
+    if (next) next.start();
     else running--;
   };
-  const waitInQueue = (signal: AbortSignal | undefined): Promise<void> =>
-    new Promise((resolve, reject) => {
-      const start = () => {
-        signal?.removeEventListener("abort", leave);
-        resolve();
-      };
-      const leave = () => {
-        queue = queue.filter((other) => other !== start);
-        reject(signal?.reason as Error);
-      };
-      queue = [...queue, start];
-      signal?.addEventListener("abort", leave, { once: true });
-    });
-
-  return async (signal: AbortSignal | undefined): Promise<() => void> => {
+  return async (signal: Signal): Promise<() => void> => {
     if (running < limit) running++;
-    else await waitInQueue(signal);
+    else await queue.wait(signal);
     return end;
+  };
+}
+
+function createSpacing(clock: GatewayClock) {
+  const queue = createQueue();
+  let nextAt = 0;
+  let isWorking = false;
+
+  /** Never longer than one step, also after the clock was set back. */
+  const timeLeft = (): number => Math.min(nextAt - clock.now(), SPACING_MS);
+  const leaveNow = (): void => {
+    const now = clock.now();
+    // A timer that comes a little early must not make the next step shorter.
+    nextAt = (timeLeft() < SPACING_MS ? Math.max(now, nextAt) : now) + SPACING_MS;
+  };
+
+  /** Lets the waiting ones leave, one in each step. Never fails. */
+  async function work(): Promise<void> {
+    isWorking = true;
+    try {
+      while (!queue.isEmpty()) {
+        await clock.wait(Math.max(0, timeLeft()));
+        const next = queue.take();
+        // Its signal can have ended the last one meanwhile.
+        if (!next) break;
+        leaveNow();
+        next.start();
+      }
+    } catch (error) {
+      // The worker stops.
+      queue.failAll(error as Error);
+    } finally {
+      isWorking = false;
+    }
+  }
+
+  return async (purpose: Purpose, signal: Signal): Promise<void> => {
+    signal?.throwIfAborted();
+    if (!isWorking && timeLeft() <= 0) return leaveNow();
+    const ended = queue.wait(signal, purpose === "probe");
+    if (!isWorking) void work();
+    await ended;
   };
 }
 
@@ -60,21 +135,12 @@ export function createPace(clock: GatewayClock): Pace {
     waitedFor: createTurns(LIMITS.waitedFor),
     scheduled: createTurns(LIMITS.scheduled),
   };
-  let nextAt = 0;
-  let lastNow = 0;
-
   return {
     async takeTurn(purpose, signal) {
+      signal?.throwIfAborted();
       const group = GROUPS[purpose];
       return group ? turns[group](signal) : () => {};
     },
-    async space(signal) {
-      const now = clock.now();
-      // After a clock was set back, the old time could be hours away.
-      const at = now < lastNow ? now : Math.max(now, nextAt);
-      lastNow = now;
-      nextAt = at + SPACING_MS;
-      if (at > now) await clock.wait(at - now, signal);
-    },
+    space: createSpacing(clock),
   };
 }

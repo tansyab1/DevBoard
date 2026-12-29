@@ -134,7 +134,10 @@ export type GatewayErrorCode =
   | "timeout"
   /** `5xx` */
   | "server_error"
+  /** `401` to a credential of the request itself. */
   | "unauthorized"
+  /** `401` to the token of the installation. It is dropped, and the next request gets a new one. */
+  | "token_refused"
   | "forbidden"
   | "not_found"
   /** Another `4xx`, such as `422`. */
@@ -144,10 +147,12 @@ export type GatewayErrorCode =
   /** DevBoard built a wrong request. */
   | "invalid_request";
 
-const PAUSE_CODES: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
+/** Pauses, and what is wrong with the connection. */
+const CODES_WITHOUT_APP: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
   "no_budget",
   "rate_limited",
   "github_unavailable",
+  "token_refused",
 ]);
 
 /**
@@ -162,8 +167,8 @@ export class GatewayError extends Error {
   /** Types of the GraphQL errors, such as `NOT_FOUND`. */
   readonly errorTypes: readonly string[];
   /**
-   * Whether it counts as a failure of the app that was asked for (R-032). `no_budget`, `rate_limited` and
-   * `github_unavailable` do not. Neither does a failure of a request without a repository, such as one for
+   * Whether it counts as a failure of the app that was asked for (R-032). `no_budget`, `rate_limited`,
+   * `github_unavailable` and `token_refused` do not. Neither does a failure of a request without a repository, such as one for
    * a token (rule 10), or of one that is no sync request (rule 11).
    */
   readonly isAppFailure: boolean;
@@ -182,7 +187,7 @@ export class GatewayError extends Error {
     this.status = details.status;
     this.expectedAt = details.expectedAt;
     this.errorTypes = details.errorTypes ?? [];
-    this.isAppFailure = details.isAppFailure ?? !PAUSE_CODES.has(code);
+    this.isAppFailure = details.isAppFailure ?? !CODES_WITHOUT_APP.has(code);
   }
 }
 
@@ -220,10 +225,23 @@ export type Reservation =
       readonly expectedAt?: Date;
     };
 
+export type TokenAdmission =
+  | {
+      readonly isGranted: true;
+      /** GitHub refused the request for a token because of a limit. */
+      readonly hitLimit: (hit: RateLimitHit) => Promise<void>;
+    }
+  | Extract<Reservation, { isGranted: false }>;
+
 /** DevBoard's share of GitHub's limits, and the pauses that GitHub asks for (R-037). */
 export interface Budget {
   /** May wait, to keep the pace. The signal ends the wait: the caller no longer wants the request. */
   readonly reserve: (request: RequestInfo, signal?: AbortSignal) => Promise<Reservation>;
+  /**
+   * Asked before each request for a token: none may leave during a pause, also one from before a restart. It
+   * is not counted, because the JWT of the App has a limit of its own. A budget of a test may leave it out.
+   */
+  readonly admitToken?: () => Promise<TokenAdmission>;
 }
 
 export interface Suspicion {
@@ -360,6 +378,9 @@ const OUTBOUND_CODES: Readonly<Record<OutboundErrorCode, GatewayErrorCode>> = {
   invalid_request: "invalid_request",
 };
 
+/** GitHub counts it on no limit. */
+const FREE_ROUTE = "GET /rate_limit";
+
 const REDIRECTION = 300;
 const NOT_MODIFIED = 304;
 const CLIENT_ERROR = 400;
@@ -440,7 +461,7 @@ function restCall<T>(request: RestRequest<T>): Call<Changed<T> | Unchanged> {
   const headers = validator ? conditionalHeaders(validator) : {};
   return {
     request,
-    info: { purpose, resource: "rest", cost: 1, repository },
+    info: { purpose, resource: "rest", cost: route === FREE_ROUTE ? 0 : 1, repository },
     route,
     parameters: restParameters(request),
     headers,
@@ -535,20 +556,33 @@ async function send(
   }
 }
 
-function outcomeOf(sent: Sent, resource: RateLimitResource, now: number): Outcome {
+/**
+ * The numbers belong to whoever GitHub took for the sender. After a `401` that is nobody, and with a
+ * credential of the request it can be the App itself. Neither may replace those of the installation.
+ */
+const isFromInstallation = ({ credential }: Call<unknown>, status: number): boolean =>
+  credential === undefined && status !== UNAUTHORIZED;
+
+function outcomeOf(sent: Sent, call: Call<unknown>, now: number): Outcome {
   if (!sent.response) {
     return sent.hasLeft
       ? { isSent: true, status: null, numbers: null, hit: null }
       : { isSent: false };
   }
   const { response, data } = sent;
+  const { status, headers } = response;
+  const { resource } = call.info;
   return {
     isSent: true,
-    status: response.status,
-    numbers: readLimitNumbers(response.headers, resource, now),
+    status,
+    numbers: isFromInstallation(call, status) ? readLimitNumbers(headers, resource, now) : null,
     hit: readRateLimitHit(response, data, now),
   };
 }
+
+/** The token of the installation, and not a credential of the request. */
+const isTokenRefused = ({ credential }: Call<unknown>, status: number | undefined): boolean =>
+  credential === undefined && status === UNAUTHORIZED;
 
 /** The checked answer, or the error that the caller gets. */
 type Result<T> = { readonly value: T } | { readonly error: unknown };
@@ -560,6 +594,7 @@ function resultOf<T>(call: Call<T>, sent: Sent, hit: RateLimitHit | null): Resul
     const expectedAt = hit.retryAt === null ? undefined : new Date(hit.retryAt);
     return { error: new GatewayError("rate_limited", { status, expectedAt }) };
   }
+  if (isTokenRefused(call, status)) return { error: new GatewayError("token_refused", { status }) };
   const code = status === NOT_MODIFIED ? undefined : codeOf(status);
   if (code) return { error: new GatewayError(code, { status }) };
   try {
@@ -612,7 +647,7 @@ function createTokenRefusal(tokens: InstallationTokens): (token: string) => void
  * and so asks for a token again. The rest of it is free.
  */
 const TOKEN_TEST: RestRequest = {
-  route: "GET /rate_limit",
+  route: FREE_ROUTE,
   purpose: "reconcile",
   schema: rateLimitSchema,
 };
@@ -634,6 +669,12 @@ function tokenFailure(error: unknown): GatewayError | undefined {
   if (status < SERVER_ERROR) return undefined;
   return new GatewayError("server_error", { status, isAppFailure });
 }
+
+/** A `TokenError` says neither which limit it was nor how long to wait, so the pause without a time applies. */
+const TOKEN_HIT: RateLimitHit = { kind: "secondary", retryAt: null };
+
+const refusalOf = ({ reason, expectedAt }: Extract<Reservation, { isGranted: false }>) =>
+  new GatewayError(reason === "budget" ? "no_budget" : "rate_limited", { expectedAt });
 
 /** Only a sync request for a repository can fail for its app (R-032 rules 10 and 11). */
 function withoutApp(error: unknown, { purpose, repository }: GithubRequest): unknown {
@@ -665,19 +706,15 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
     const { signal } = call.request;
     signal?.throwIfAborted();
     const reservation = await budget.reserve(call.info, signal);
-    if (!reservation.isGranted) {
-      const { reason, expectedAt } = reservation;
-      throw new GatewayError(reason === "budget" ? "no_budget" : "rate_limited", { expectedAt });
-    }
+    if (!reservation.isGranted) throw refusalOf(reservation);
     let outcome: Outcome = { isSent: false };
     try {
       signal?.throwIfAborted();
       if (!breaker.admit(call.info)) throw new GatewayError("github_unavailable");
       const startedAt = clock.now();
       const sent = await send(octokit, fetch, call, token);
-      outcome = outcomeOf(sent, call.info.resource, clock.now());
-      const isRefused = sent.response?.status === UNAUTHORIZED;
-      if (isRefused && call.credential === undefined) refuse(token);
+      outcome = outcomeOf(sent, call, clock.now());
+      if (isTokenRefused(call, sent.response?.status)) refuse(token);
       const result = resultOf(call, sent, outcome.isSent ? outcome.hit : null);
       logEnd(log, call, sent, result, clock.now() - startedAt);
       if ("error" in result) throw result.error;
@@ -697,13 +734,16 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
   /** The token for one attempt. It is asked for before the reservation, as a request of its own. */
   async function tokenFor({ credential, info }: Call<unknown>, failedAt: number): Promise<string> {
     if (credential !== undefined) return credential;
-    // A sync asks for no token during a pause. A test request does: without one, the pause would never end.
+    // A sync asks for no token during an outage. A test request does: without one, it would never end.
     if (!breaker.admit(info)) throw new GatewayError("github_unavailable");
+    const admission = await budget.admitToken?.();
+    if (admission?.isGranted === false) throw refusalOf(admission);
     try {
       return await tokens.get();
     } catch (error) {
       const failure = tokenFailure(error);
       if (!failure) throw error;
+      if (failure.code === "rate_limited") await admission?.hitLimit(TOKEN_HIT);
       throw await examine(failure, info.purpose, { request: TOKEN_TEST, failedAt });
     }
   }

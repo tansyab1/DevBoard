@@ -107,6 +107,7 @@ describe("repository", () => {
       forks: 2,
       openIssues: 5,
       private: true,
+      fork: true,
       archived: true,
       pushedAt: "2026-12-01T10:00:00Z",
     });
@@ -119,6 +120,7 @@ describe("repository", () => {
         owner: "demo-owner",
         name: "first-app",
         isPrivate: true,
+        isFork: true,
         isArchived: true,
         description: "Ein Gerät für 日本語 🚀",
         topics: ["one"],

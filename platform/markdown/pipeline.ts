@@ -57,16 +57,16 @@ function scope({ owner, repo, ref, path }: RepositoryFile): string {
   return createHash("sha256").update(name).digest("hex").slice(0, SCOPE_LENGTH);
 }
 
-/** The sanitised tree. Without the limits of `renderMarkdown`, so only the thread and tests use it. */
+/** The sanitised tree. Without the limits of `renderMarkdown`, so only the parse process and tests use it. */
 export function toTree(markdown: string, file: RepositoryFile): Root {
   const steps = pipeline(file);
   // Half of a surrogate pair cannot be stored as UTF-8.
   return steps.runSync(steps.parse(markdown.toWellFormed()));
 }
 
-/** See `toTree`: only the thread and tests use it. */
+/** See `toTree`: only the parse process and tests use it. */
 export function render(markdown: string, file: RepositoryFile): MarkdownResult {
   const html = pipeline(file).stringify(toTree(markdown, file));
-  if (Buffer.byteLength(html) > MAX_HTML_BYTES) return { ok: false, code: "too_large" };
+  if (Buffer.byteLength(html) > MAX_HTML_BYTES) return { ok: false, code: "failed" };
   return { ok: true, html: html as SanitisedHtml };
 }

@@ -10,7 +10,7 @@ import {
 } from "./nodes";
 import {
   PAGE_INFO,
-  pageOf,
+  connectionPage,
   pagesOf,
   queryRepository,
   requireRepository,
@@ -49,7 +49,7 @@ const PULL_REQUESTS_QUERY = `query PullRequests(
     }
   }
 }`;
-const listOf = <T>(node: z.ZodType<T>) => z.looseObject({ items: pageOf(node) });
+const listOf = <T>(node: z.ZodType<T>) => z.looseObject({ items: connectionPage(node) });
 const issueList = listOf(issueSchema);
 const pullRequestList = listOf(pullRequestSchema);
 

@@ -43,17 +43,18 @@ export type StartedBy = Pick<RunRow, "scope"> & { readonly trigger: "manual" | "
 const START_LOCK = sql`select pg_advisory_xact_lock(1146307183, 1)`;
 
 /**
- * The visible apps of the list, by ID. From here on none of them can be deleted, and nobody else starts a
+ * The visible apps of the list, or all of them, by ID. From here on none of them can be deleted, and nobody else starts a
  * run, until the transaction ends. `FOR KEY SHARE` on `instance_state` alone would allow two starts at once.
  */
 export async function prepareStart(
   transaction: LockedTransaction,
-  appIds: readonly string[],
+  appIds: readonly string[] | "visible",
 ): Promise<string[]> {
+  const isListed = appIds === "visible" ? undefined : inArray(apps.id, [...appIds]);
   const found = await transaction
     .select({ id: apps.id })
     .from(apps)
-    .where(and(inArray(apps.id, [...appIds]), eq(apps.visibility, "visible")))
+    .where(and(isListed, eq(apps.visibility, "visible")))
     .orderBy(asc(apps.id))
     .for("key share");
   await transaction.execute(START_LOCK);
@@ -213,8 +214,11 @@ const endFinishedRuns: RunStore["endFinishedRuns"] = async (transaction) => {
 
 /** The run with its items, those first that need attention. */
 const findRun: RunStore["findRun"] = async (db, runId, mostItems) => {
-  const [run] = await db.select().from(syncRuns).where(eq(syncRuns.id, runId));
-  if (!run) return undefined;
+  const [found] = await db
+    .select({ run: syncRuns, serverTime: NOW.mapWith(syncRuns.startedAt) })
+    .from(syncRuns)
+    .where(eq(syncRuns.id, runId));
+  if (!found) return undefined;
   const items = await db
     .select({
       appId: syncRunItems.appId,
@@ -233,7 +237,7 @@ const findRun: RunStore["findRun"] = async (db, runId, mostItems) => {
       sql`lower(${apps.ownerLogin} || '/' || ${apps.name})`,
     )
     .limit(mostItems);
-  return { ...run, items };
+  return { ...found.run, serverTime: found.serverTime, items };
 };
 
 /** The apps whose sync failed, and in a stopped run also those that it did not reach. */

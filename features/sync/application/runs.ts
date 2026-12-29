@@ -68,6 +68,8 @@ export interface RunStore {
     mostItems: number,
   ) => Promise<
     | (RunRow & {
+        /** The clock of the database. */
+        readonly serverTime: Date;
         readonly items: readonly (Omit<ItemRow, "runId"> & { readonly name: string })[];
       })
     | undefined
@@ -198,18 +200,22 @@ function kindOf({ trigger, scope }: { trigger: Trigger; scope: "all" | "app" }) 
   return scope === "all" ? "refresh_all" : "refresh_app";
 }
 
-const isRunId = (text: string): boolean => z.uuid().safeParse(text).success;
+const isId = (text: string): boolean => z.uuid().safeParse(text).success;
 
 /** The contract allows no more. */
 const MOST_ITEMS = 200;
 
 /** Progress and result of a run of the owner, or `null`. The ID may be any text. */
-async function read(store: RunStore, db: Reader, runId: string): Promise<SyncRun | null> {
-  const run = isRunId(runId) ? await store.findRun(db, runId, MOST_ITEMS) : undefined;
+async function read(
+  store: RunStore,
+  db: Reader,
+  runId: string,
+): Promise<{ readonly run: SyncRun; readonly serverTime: Date } | null> {
+  const run = isId(runId) ? await store.findRun(db, runId, MOST_ITEMS) : undefined;
   const kind = run && kindOf(run);
   if (!kind) return null;
-  const { id, status, total, succeeded, failed } = run;
-  return {
+  const { id, status, total, succeeded, failed, serverTime } = run;
+  const answer: SyncRun = {
     ...{ id, kind, status, total, succeeded, failed },
     startedAt: run.startedAt.toISOString(),
     finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -218,6 +224,7 @@ async function read(store: RunStore, db: Reader, runId: string): Promise<SyncRun
       expectedAt: item.expectedAt?.toISOString() ?? null,
     })),
   };
+  return { run: answer, serverTime };
 }
 
 /** The run whose progress every page shows, or `null`. An automatic sync is never one (R-034). */
@@ -226,6 +233,15 @@ async function readActive(store: RunStore, db: Reader): Promise<ActiveRun | null
   const kind = run && kindOf(run);
   if (!kind) return null;
   return { id: run.id, kind, total: run.total, finished: run.succeeded + run.failed };
+}
+
+/**
+ * Starts a refresh of one app, or without an ID of every visible one, inside the caller's transaction. The ID
+ * may be any text. `null` if there is no such visible app. For the rest, see `startSyncRun`.
+ */
+async function refresh(tx: LockedTransaction, appId?: string): ReturnType<typeof startSyncRun> {
+  if (appId === undefined) return startSyncRun(tx, { kind: "refresh_all", appIds: "visible" });
+  return isId(appId) ? startSyncRun(tx, { kind: "refresh_app", appIds: [appId] }) : null;
 }
 
 /**
@@ -238,7 +254,7 @@ async function retry(
   tx: LockedTransaction,
   runId: string,
 ): ReturnType<typeof startSyncRun> {
-  const run = isRunId(runId) ? await store.findRun(tx, runId, 0) : undefined;
+  const run = isId(runId) ? await store.findRun(tx, runId, 0) : undefined;
   const kind = run && kindOf(run);
   if (!kind) return null;
   if (run.status === "queued" || run.status === "running") {
@@ -254,6 +270,7 @@ export function createSyncRuns(store: RunStore) {
     endItems: endItems.bind(null, store),
     read: read.bind(null, store),
     readActive: readActive.bind(null, store),
+    refresh,
     retry: retry.bind(null, store),
   };
 }

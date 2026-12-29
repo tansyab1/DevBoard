@@ -131,6 +131,17 @@ describe("no request goes on after the job", () => {
     expect(await stored()).toEqual([]);
   });
 
+  test("a file that fails after the first failure does not change the reason", async () => {
+    const { stopped, gateway } = counting(async (index) => {
+      if (index === 2) throw new GatewayError("forbidden", { status: 403 });
+      if (index !== 0) return;
+      await vi.waitFor(() => expect(stopped()).toBe(PATHS.length));
+      throw new GatewayError("timeout");
+    });
+    await world.run(SHARED, { gateway });
+    expect(await world.row()).toMatchObject({ lastErrorCode: "github_error" });
+  });
+
   test("the end of the job ends them all", async () => {
     const job = new AbortController();
     const { downloads, stopped, gateway } = counting();

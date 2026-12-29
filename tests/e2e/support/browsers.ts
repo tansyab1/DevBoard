@@ -45,11 +45,16 @@ const RUN_SERVER = `
   process.argv.push("cli.js", "run-server", "--host", "127.0.0.1", "--port", "${SERVER_PORT}", "--path", path);
   require("./node_modules/@playwright/test/cli.js");`;
 
-/** Ends with its standard input, so it also ends when the test run is killed. */
+/**
+ * Ends with its standard input, so it also ends when the test run is killed, and with the server, so a server
+ * that does not start is not waited for. The shell gives a program in the background an empty input.
+ */
 const SERVE = `
-node -e '${RUN_SERVER}' &
-cat > /dev/null
-kill $!`;
+node -e "$RUN_SERVER" &
+server=$!
+exec 3<&0
+{ cat <&3 > /dev/null; kill $server; } &
+wait $server`;
 
 /** Also removes the folder of the socket when the test run is killed, because the container ends then. */
 const RUN_AND_REMOVE = 'docker run "$@"; code=$?; rm -rf -- "$SOCKET_FOLDER"; exit $code';
@@ -86,8 +91,10 @@ async function publish(socketPath: string) {
  *
  * Not tested with Docker Desktop on macOS, which may not pass on such a socket. The way out there is
  * `DEVBOARD_TEST_BROWSERS=host`, but not for the pictures, which always come from this container.
+ *
+ * Another program takes the place of the server in a test only.
  */
-export async function startBrowsers(): Promise<Browsers> {
+export async function startBrowsers(program = RUN_SERVER): Promise<Browsers> {
   const secretPath = randomBytes(16).toString("hex");
   const name = `devboard-browsers-${randomBytes(4).toString("hex")}`;
   // Only this user can open the folder. The account in the container is another one, and gets the inner one.
@@ -107,6 +114,7 @@ export async function startBrowsers(): Promise<Browsers> {
     ["--workdir", "/work"],
     ["--volume", `${PACKAGES}:/work/node_modules:ro`],
     ["--env", "SECRET_PATH"],
+    ["--env", "RUN_SERVER"],
   ].flat();
   const child = spawn(
     "sh",
@@ -117,7 +125,7 @@ export async function startBrowsers(): Promise<Browsers> {
     {
       // Otherwise Ctrl+C reaches the client of Docker before the test run has ended.
       detached: true,
-      env: { ...process.env, SECRET_PATH: secretPath, SOCKET_FOLDER: folder },
+      env: { ...process.env, SECRET_PATH: secretPath, RUN_SERVER: program, SOCKET_FOLDER: folder },
       stdio: ["pipe", "pipe", "pipe"],
     },
   );

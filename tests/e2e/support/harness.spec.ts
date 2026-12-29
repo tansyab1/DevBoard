@@ -7,6 +7,7 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test";
+import { BROWSERS_START_MS, startBrowsers } from "./browsers";
 import { runNested } from "./nested/run";
 import { withSteadyNavigation } from "./navigation";
 import { withSeededPage } from "./seeded-page";
@@ -514,6 +515,17 @@ test("no process shows the secret path of the browsers in its arguments", async 
   // The container shares the kernel, so its processes are in the list.
   expect(commands.some((command) => command.includes("run-server"))).toBe(true);
   expect(commands.filter((command) => command.includes(secretPath))).toHaveLength(0);
+});
+
+test("a container whose browsers do not start is not waited for, and its output is the reason", async ({
+  browserName,
+  browsersFrom,
+}) => {
+  test.skip(browsersFrom !== "container" || browserName !== "chromium", "There is one container.");
+  test.setTimeout(BROWSERS_START_MS);
+  await expect(startBrowsers('throw new Error("The planted server fails.");')).rejects.toThrow(
+    /did not start:[^]*The planted server fails\./,
+  );
 });
 
 test("finds a page that is wider than the window", async ({ page }) => {

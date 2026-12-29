@@ -1,9 +1,9 @@
 import "server-only";
-import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, lte, or, sql } from "drizzle-orm";
 import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { apps, syncRunItems, syncRuns } from "@/platform/db/schema";
-import type { ItemResult, RunStore } from "../application/runs";
+import type { ItemResult, RunStore, StoredSync } from "../application/runs";
 import { ACTIVE, UNFINISHED } from "../application/waiting-items";
 
 /*
@@ -126,19 +126,54 @@ const startItems: RunStore["startItems"] = async (transaction, appId, triggers) 
   return runs;
 };
 
+/** Of an item that no sync works for. */
+const WAITS = ["waiting", "deferred"] as const;
+
+/** The owner's runs that are not younger than this sync, and in which the app waits without a sync. */
+const isServedBy = (db: Reader, appId: string, { startedAt }: StoredSync) =>
+  and(
+    inArray(syncRuns.trigger, ["manual", "import"]),
+    lte(syncRuns.startedAt, startedAt),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(syncRunItems)
+        .where(
+          and(
+            eq(syncRunItems.runId, syncRuns.id),
+            eq(syncRunItems.appId, appId),
+            inArray(syncRunItems.status, WAITS),
+          ),
+        ),
+    ),
+  );
+
 /**
  * Stores the result of one app in the runs, each with its own, and counts it. An item that is not `running`
- * any more is left alone, so nothing is counted twice.
+ * any more is left alone, so nothing is counted twice. If the sync has `stored` the app, the items that wait
+ * for it in other runs have succeeded too. All runs are locked at once and in one order.
  */
-const storeResults: RunStore["storeResults"] = async (transaction, appId, results) => {
+const storeResults: RunStore["storeResults"] = async (transaction, appId, results, stored) => {
   const runs = await transaction
     .select({ id: syncRuns.id, trigger: syncRuns.trigger })
     .from(syncRuns)
-    .where(and(inArray(syncRuns.id, [...results.keys()]), inArray(syncRuns.status, ACTIVE)))
+    .where(
+      and(
+        inArray(syncRuns.status, ACTIVE),
+        or(
+          inArray(syncRuns.id, [...results.keys()]),
+          stored && isServedBy(transaction, appId, stored),
+        ),
+      ),
+    )
     .orderBy(asc(syncRuns.id))
     .for("no key update");
   for (const { id, trigger } of runs) {
-    const result = results.get(id) as ItemResult;
+    const own = results.get(id);
+    const result = own ?? {
+      ...({ status: "succeeded", deferredReason: null, expectedAt: null } as const),
+      durationMs: stored?.durationMs ?? null,
+    };
     const { rowCount } = await transaction
       .update(syncRunItems)
       .set(result)
@@ -146,14 +181,14 @@ const storeResults: RunStore["storeResults"] = async (transaction, appId, result
         and(
           eq(syncRunItems.runId, id),
           eq(syncRunItems.appId, appId),
-          eq(syncRunItems.status, "running"),
+          inArray(syncRunItems.status, own ? ["running"] : WAITS),
         ),
       );
     if (!rowCount) continue;
     const isOwners = trigger === "manual" || trigger === "import";
     await transaction
       .update(syncRuns)
-      .set(changeOf(result.status, isOwners))
+      .set({ ...(!own && { status: "running" as const }), ...changeOf(result.status, isOwners) })
       .where(eq(syncRuns.id, id));
   }
 };

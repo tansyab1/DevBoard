@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, not, or, sql } from "drizzle-orm";
 import { createSyncRuns } from "@/features/sync/application/runs";
 import {
+  deferItems,
   hasSharedJob,
   readWaitingItems,
   type WaitingItem,
@@ -28,6 +29,8 @@ import { createTokenForgetter } from "../forget-token";
 
 /** The requests of a sync that finds no change: its four probes, none of them with a `304` (ADR-0005). */
 const SYNC_COST = 4;
+/** The time between two ticks (ADR-0004). */
+const TICK_MS = 60_000;
 
 /** All that the tick reads of an app. */
 const APP = {
@@ -68,25 +71,35 @@ export interface TickPlan {
   readonly shared: readonly { readonly appId: string; readonly priority: JobPriority }[];
   /** These wait for their slot. */
   readonly postponed: readonly App[];
+  /** The waiting items that found no room. */
+  readonly withoutRoom: readonly WaitingItem[];
 }
 
 /**
  * The budget as this tick sees it. No request leaves here, so nothing is stored: each sync pays its own
  * requests. Expects a refreshed row.
  */
-export function createRoom(limits: LimitRow, now: number): TickInput["takeRoom"] {
+export function createRoom(limits: LimitRow, now: number) {
   let row = limits;
-  return (purpose) => {
-    const decision = pay(row, { purpose, cost: SYNC_COST }, now);
-    row = decision.row;
-    return decision.payment !== undefined;
+  const ask = (purpose: Purpose) => pay(row, { purpose, cost: SYNC_COST }, now);
+  return {
+    takeRoom: (purpose: Purpose): boolean => {
+      const decision = ask(purpose);
+      row = decision.row;
+      return decision.payment !== undefined;
+    },
+    /** How long until there may be room for a sync, if nothing else is sent. Takes nothing. */
+    waitFor: (purpose: Purpose): number => {
+      const decision = ask(purpose);
+      return decision.payment ? 0 : decision.expectedAt - now;
+    },
   };
 }
 
 /** Which syncs this tick starts (R-032 rules 7 and 8). */
 export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
   const { intervalMinutes, now } = input;
-  const wayOf = (app: App): keyof TickPlan | "due" => {
+  const wayOf = (app: App): "shared" | "postponed" | "scheduled" | "due" => {
     if (queueFor(app.consecutiveFailures) === "app-sync") {
       if (takeRoom("webhook")) return "shared";
       if (!isSlotReached({ ...app, intervalMinutes, now })) return "postponed";
@@ -97,7 +110,7 @@ export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
     .filter(({ nextSyncAt }) => isDue({ nextSyncAt, intervalMinutes, now }))
     .toSorted((a, b) => startOf(a, now) - startOf(b, now))
     .map((app) => ({ app, way: wayOf(app) }));
-  const appsOf = (wanted: keyof TickPlan) =>
+  const appsOf = (wanted: ReturnType<typeof wayOf>) =>
     ways.filter(({ way }) => way === wanted).map(({ app }) => app);
 
   const failed = appsOf("shared").map(({ id }) => ({ appId: id, priority: "webhook" as const }));
@@ -116,6 +129,7 @@ export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
       .map(({ id }) => id),
     shared: [...failed, ...started].toSorted((a, b) => (a.appId < b.appId ? -1 : 1)),
     postponed: appsOf("postponed"),
+    withoutRoom: waiting.filter((item) => !started.includes(item)),
   };
 }
 
@@ -179,14 +193,19 @@ async function runTick(
     .from(apps)
     .where(and(eq(apps.visibility, "visible"), hasNoFirstSync));
   if (!limits.has("rest") && visible.length > 0) await startBucket(transaction, processNow);
+  // The probes are REST requests.
+  const room = createRoom(limits.get("rest") ?? newRow(processNow), processNow);
   const plan = planTick({
     ...schedule,
     apps: visible,
     waiting: await readWaitingItems(transaction),
-    // The probes are REST requests.
-    takeRoom: createRoom(limits.get("rest") ?? newRow(processNow), processNow),
+    takeRoom: room.takeRoom,
   });
   await postpone(transaction, plan.postponed, schedule);
+  // Only a tick starts them, so none starts before the next one. `manual` and `import` have the same room.
+  const wait = Math.max(room.waitFor("import"), TICK_MS);
+  const expectedAt = new Date(schedule.now.getTime() + wait);
+  await deferItems(transaction, plan.withoutRoom, expectedAt);
   for (const appId of plan.scheduled) {
     await jobs.send(transaction, JOBS.appSyncScheduled, { appId });
   }

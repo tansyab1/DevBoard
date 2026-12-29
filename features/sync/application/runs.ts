@@ -42,6 +42,12 @@ export type ItemResult = { readonly durationMs: number | null } & (
       readonly expectedAt: Date;
     }
 );
+/** A sync that has stored its app, for the items that it did not work for. */
+export interface StoredSync {
+  /** By the clock of the database. */
+  readonly startedAt: Date;
+  readonly durationMs: number;
+}
 export type EndedRun = Pick<RunRow, "trigger" | "total" | "failed"> & {
   readonly durationMs: number;
 };
@@ -64,6 +70,7 @@ export interface RunStore {
     tx: LockedTransaction,
     appId: string,
     results: ReadonlyMap<string, ItemResult>,
+    stored?: StoredSync,
   ) => Promise<void>;
   readonly endFinishedRuns: (tx: LockedTransaction) => Promise<readonly EndedRun[]>;
   readonly stopAutomaticRuns: (tx: LockedTransaction) => Promise<void>;
@@ -170,6 +177,10 @@ function resultOf(end: RunItemEnd, trigger: Trigger): ItemResult {
  * Stores how the sync of an app ended, and ends every run that has nothing left to do. `false` if everything
  * was deleted since the start; then nothing is stored.
  *
+ * With `storedSince`, the start of a sync that has stored the app, the items that wait for the app in the
+ * owner's other runs are done too. Those of a run that is younger than the sync go on waiting: the owner asked
+ * for newer data.
+ *
  * It has a transaction of its own, after the one of the result: runs are locked before the people that a
  * sync stores (plan.md §4.2). If the worker stops between the two, the tick starts the item again.
  */
@@ -178,12 +189,17 @@ async function endItems(
   db: Database,
   { appId, generation, runs }: RunningItems,
   end: RunItemEnd,
+  storedSince?: Date,
 ): Promise<boolean> {
   const results = new Map(runs.map(({ id, trigger }) => [id, resultOf(end, trigger)]));
+  const stored =
+    end.kind === "succeeded" && storedSince
+      ? { startedAt: storedSince, durationMs: end.durationMs }
+      : undefined;
   const written = await writeWithLock(db, { lock: "key share", generation }, async (tx) => {
     // A purge has the app and then takes its items in any order, so this would deadlock with it.
     await store.holdApp(tx, appId);
-    await store.storeResults(tx, appId, results);
+    await store.storeResults(tx, appId, results, stored);
     return store.endFinishedRuns(tx);
   });
   if (written.outcome === "refused") return false;

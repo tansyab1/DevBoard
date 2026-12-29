@@ -570,7 +570,8 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
     }
   } finally {
     // Otherwise the tick would start an item of the owner again every minute.
-    await runs.endItems(database, running, { ...ending.item, durationMs } as RunItemEnd);
+    const end = { ...ending.item, durationMs } as RunItemEnd;
+    await runs.endItems(database, running, end, ending.isStored ? start.startedAt : undefined);
   }
   if (ending.isLost) {
     await job.write(database, { lock: "key share", generation }, (transaction) =>

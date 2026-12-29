@@ -35,6 +35,40 @@ export interface WaitingItem {
  */
 type ReadWaitingItems = (tx: LockedTransaction) => Promise<readonly WaitingItem[]>;
 
+const isOwners = inArray(syncRuns.trigger, ["manual", "import"]);
+
+/**
+ * Tells the owner why these items still wait, and until when (ADR-0005, "No room"). The sync that found no
+ * room stored a time too, but later requests of others can move it. An item that somebody else has locked
+ * keeps its time until the next tick, so that the tick waits for nobody here.
+ */
+export async function deferItems(
+  tx: LockedTransaction,
+  items: readonly WaitingItem[],
+  expectedAt: Date,
+): Promise<void> {
+  if (items.length === 0) return;
+  const appIds = items.map((item) => item.appId);
+  const { runId, appId, status } = syncRunItems;
+  const free = tx
+    .select({ runId, appId })
+    .from(syncRunItems)
+    .innerJoin(syncRuns, eq(syncRuns.id, runId))
+    .where(
+      and(
+        inArray(syncRuns.status, ACTIVE),
+        isOwners,
+        inArray(status, UNFINISHED),
+        inArray(appId, appIds),
+      ),
+    )
+    .for("update", { of: syncRunItems, skipLocked: true });
+  await tx
+    .update(syncRunItems)
+    .set({ status: "deferred", deferredReason: "budget", expectedAt })
+    .where(sql`(${runId}, ${appId}) in ${free}`);
+}
+
 /**
  * The apps of the owner's runs that nobody is about to sync. An item without a job found no room, or its
  * worker stopped in the middle.
@@ -51,7 +85,7 @@ export const readWaitingItems: ReadWaitingItems = async (tx) => {
     .where(
       and(
         inArray(syncRuns.status, ACTIVE),
-        inArray(syncRuns.trigger, ["manual", "import"]),
+        isOwners,
         inArray(syncRunItems.status, UNFINISHED),
         not(hasSharedJob(syncRunItems.appId)),
       ),

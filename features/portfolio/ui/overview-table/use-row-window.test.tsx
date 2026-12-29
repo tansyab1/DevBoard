@@ -1,4 +1,5 @@
 import { act, render } from "@testing-library/react";
+import { useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useRowWindow } from "./use-row-window";
 
@@ -28,11 +29,11 @@ function report(element: Element, blockSize: number) {
 
 const IDS = Array.from({ length: 200 }, (_, index) => `id-${index}`);
 
+const estimate = () => 53;
+
 function List() {
-  const { listRef, rows, after, measure } = useRowWindow<HTMLUListElement>({
-    ids: IDS,
-    estimate: () => 53,
-  });
+  const listRef = useRef<HTMLUListElement>(null);
+  const { rows, after, measure } = useRowWindow({ ids: IDS, estimate, listRef, top: 300 });
   return (
     <main>
       <ul ref={listRef} data-after={after}>
@@ -193,7 +194,7 @@ describe("useRowWindow", () => {
 
   it("an empty list has no room before or after its rows", () => {
     function Empty() {
-      const { rows, after } = useRowWindow({ ids: [], estimate: () => 53 });
+      const { rows, after } = useRowWindow({ ids: [], estimate, listRef: useRef(null), top: 0 });
       return <p>{JSON.stringify([rows, after])}</p>;
     }
     render(<Empty />);
@@ -204,7 +205,8 @@ describe("useRowWindow", () => {
 
   it("works outside a page", () => {
     function Alone() {
-      const { listRef, rows } = useRowWindow<HTMLOListElement>({ ids: IDS, estimate: () => 53 });
+      const listRef = useRef<HTMLOListElement>(null);
+      const { rows } = useRowWindow({ ids: IDS, estimate, listRef, top: 0 });
       return <ol ref={listRef} data-rows={rows.length} />;
     }
 

@@ -1,46 +1,113 @@
 "use client";
 
-import { lazy, Suspense, useRef, useState } from "react";
-import { likelyHeightOf, type OverviewTableProps, TableOfRows } from "./table-of-rows";
+import { type FocusEvent, type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
+import { mountedRows } from "./mounted-rows";
+import {
+  likelyHeightOf,
+  type OverviewTableProps,
+  TableOfRows,
+  type TableOfRowsProps,
+} from "./table-of-rows";
+import { useRowWindowPart } from "./use-row-window-part";
 import { useScrollAnchor } from "./use-scroll-anchor";
-import { MOST_ROWS_WITHOUT_WINDOW } from "./view";
+import type { RowWindow } from "./use-row-window";
+import { MOST_ROWS_WITHOUT_WINDOW, type OverviewApp } from "./view";
 
 /** Enough for the first view of a large screen. */
-const FIRST_ROWS = 30;
+const FIRST_ROWS = Array.from({ length: 30 }, (_, index) => index);
 
-/** Every row is in the page. */
-function ShortTable({ view, facts }: OverviewTableProps) {
-  const listRef = useRef<HTMLTableSectionElement>(null);
-  useScrollAnchor(listRef);
-  return <TableOfRows view={view} facts={facts} rows={rowsOf(view.apps)} listRef={listRef} />;
-}
-
-/** Stands for a long table until its part is there. It has the height of all rows, so nothing jumps. */
-const StartOfLongTable = ({ view, facts }: OverviewTableProps) => (
-  <TableOfRows
-    view={view}
-    facts={facts}
-    rows={rowsOf(view.apps.slice(0, FIRST_ROWS))}
-    after={view.apps.slice(FIRST_ROWS).reduce((sum, app) => sum + likelyHeightOf(app), 0)}
-  />
-);
-
-const rowsOf = (apps: OverviewTableProps["view"]["apps"]) =>
-  apps.map((_app, index) => ({ index, before: 0 }));
-
-/** About 14 kB that short lists never need. If it does not load, a long list is slower and shows the same. */
-const LongTable = lazy(() => import("./long-table").catch(() => ({ default: ShortTable })));
+type Places = Pick<TableOfRowsProps, "rows" | "after">;
 
 /**
- * The apps as a table. The choice stays while the table is there: another component would replace every
- * row, and the focus, an open breakdown and the measured heights would go with them.
+ * The apps as a table. There is one table for every length and at every time, because another one would
+ * replace all rows, and the focus and an open breakdown would go with them. Only the choice of the rows
+ * changes: all of a short list, and of a long one those near the window.
  */
-export function OverviewTable(props: OverviewTableProps) {
-  const [isLong] = useState(props.facts.appCount > MOST_ROWS_WITHOUT_WINDOW);
-  if (!isLong) return <ShortTable {...props} />;
+export function OverviewTable({ view, facts }: OverviewTableProps) {
+  const { apps } = view;
+  // Once: a list that grows while it is open must not lose the rows that the reader sees.
+  const [isLong] = useState(facts.appCount > MOST_ROWS_WITHOUT_WINDOW);
+  const listRef = useRef<HTMLTableSectionElement>(null);
+  const [focusedId, setFocusedId] = useState<string>();
+  const [rowWindow, setRowWindow] = useState<RowWindow>();
+  const { part, hasFailed } = useRowWindowPart(isLong, listRef, setFocusedId);
+
+  const ids = useMemo(() => apps.map(({ id }) => id), [apps]);
+  const estimate = useCallback((index: number) => likelyHeightOf(apps[index]), [apps]);
+  const isWhole = !isLong || hasFailed;
+  const places = isWhole
+    ? allRows(apps)
+    : rowWindow
+      ? placesNow(rowWindow, ids)
+      : firstPlaces(apps, ids.indexOf(focusedId ?? ""));
+  useScrollAnchor(listRef, part === undefined);
+
+  const keep = useCallback(({ currentTarget, target }: FocusEvent | MouseEvent) => {
+    // React tells the row also of what happens in its open breakdown, which stands elsewhere in the page.
+    if (!(target instanceof Element && currentTarget.contains(target))) return;
+    setFocusedId(target.closest<HTMLElement>("[data-app]")?.dataset.app);
+  }, []);
+
   return (
-    <Suspense fallback={<StartOfLongTable {...props} />}>
-      <LongTable {...props} />
-    </Suspense>
+    <>
+      <TableOfRows
+        view={view}
+        facts={facts}
+        rows={places.rows}
+        after={places.after}
+        holds={isWhole ? "all" : rowWindow ? "window" : "start"}
+        listRef={listRef}
+        rowRef={rowWindow?.measure}
+        onKeep={isLong ? keep : undefined}
+      />
+      {part && (
+        <part.RowWindow
+          ids={ids}
+          estimate={estimate}
+          listRef={listRef}
+          focusedId={focusedId}
+          start={part.start}
+          onChange={setRowWindow}
+        />
+      )}
+    </>
   );
+}
+
+const allRows = (apps: readonly OverviewApp[]): Places => ({
+  rows: apps.map((_app, index) => ({ index, before: 0 })),
+  after: 0,
+});
+
+/** A long list until its part is there. It has the height of all rows, so nothing jumps. */
+function firstPlaces(apps: readonly OverviewApp[], focused: number): Places {
+  const heightOf = (from: number, to: number) =>
+    apps.slice(from, to).reduce((sum, app) => sum + likelyHeightOf(app), 0);
+  const indices = mountedRows(FIRST_ROWS, apps.length, focused);
+  return {
+    rows: indices.map((index, position) => ({
+      index,
+      before: heightOf((indices[position - 1] ?? -1) + 1, index),
+    })),
+    // The last rows are always there.
+    after: 0,
+  };
+}
+
+/**
+ * The window follows a new list one step later, but before the paint. Until then the same apps stay in the
+ * page, wherever they are now, so that the focus stays too.
+ */
+function placesNow({ rows, after }: RowWindow, ids: readonly string[]): Places {
+  if (rows.every(({ id, index }) => ids[index] === id)) return { rows, after };
+  const places = new Map(ids.map((id, index) => [id, index]));
+  return {
+    rows: rows
+      .flatMap((row) => {
+        const index = places.get(row.id);
+        return index === undefined ? [] : [{ ...row, index }];
+      })
+      .toSorted((a, b) => a.index - b.index),
+    after,
+  };
 }

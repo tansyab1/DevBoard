@@ -49,6 +49,7 @@ export const AppRow = memo(function AppRow({
     <TableRow
       ref={ref}
       data-index={index}
+      data-app={app.id}
       aria-rowindex={index + 2}
       flagged={attention.needsAttention}
       // The first cell of a flagged row would hold the link that has to cover the row.

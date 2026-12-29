@@ -1,5 +1,5 @@
 import { useTranslations } from "next-intl";
-import { type FocusEventHandler, Fragment, type Ref } from "react";
+import { type FocusEvent, Fragment, type MouseEvent, type Ref } from "react";
 import { Table, TableBody, TableCaption } from "@/components/ui/table";
 import { AppRow } from "./app-row";
 import { TableHeaderRow } from "./table-header-row";
@@ -21,10 +21,13 @@ export interface TableOfRowsProps extends OverviewTableProps {
   /** The rows that are in the page: which app, and the height in px that is left out before it. */
   rows: readonly { readonly index: number; readonly before: number }[];
   /** The height in px of the rows that are left out at the end. */
-  after?: number;
-  listRef?: Ref<HTMLTableSectionElement>;
-  rowRef?: Ref<HTMLTableRowElement>;
-  onFocus?: FocusEventHandler<HTMLTableSectionElement>;
+  after: number;
+  /** All rows, the ones near the window, or the first ones of a long list. */
+  holds: "all" | "window" | "start";
+  listRef: Ref<HTMLTableSectionElement>;
+  rowRef: Ref<HTMLTableRowElement> | undefined;
+  /** The reader uses a row, or a part of it. */
+  onKeep: ((event: FocusEvent | MouseEvent) => void) | undefined;
 }
 
 /** Wide and compact in one: every cell of both layouts is there, and the style sheet chooses. */
@@ -32,17 +35,18 @@ export function TableOfRows({
   view: { apps, sort, onSort, areDescriptionsFull },
   facts,
   rows,
-  after = 0,
+  after,
+  holds,
   listRef,
   rowRef,
-  onFocus,
+  onKeep,
 }: TableOfRowsProps) {
   const t = useTranslations("overview.caption");
   return (
     <Table container={false} lines="two" aria-rowcount={apps.length + 1} className="table-fixed">
       <TableCaption className="sr-only">{t(sort, { count: apps.length })}</TableCaption>
       <TableHeaderRow sort={sort} onSort={onSort} />
-      <TableBody ref={listRef} onFocus={onFocus}>
+      <TableBody ref={listRef} data-rows={holds} onFocus={onKeep} onClick={onKeep}>
         {rows.map(({ index, before }) => {
           const app = apps[index];
           return (

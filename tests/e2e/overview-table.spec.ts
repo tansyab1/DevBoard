@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { removeApps, storeApps } from "./support/apps";
+import { closePullRequest, removeApp, removeApps, storeApps } from "./support/apps";
 import { expect, test } from "./support/test";
 import { expectNoOverflow } from "./support/widths";
 
@@ -365,3 +365,135 @@ test("an open breakdown and its focus stay while a long list scrolls", async ({ 
   await expect(breakdown).toBeHidden();
   await expect(score).toBeFocused();
 });
+
+/** Holds the answer for the part of long lists until the returned function is called. */
+async function holdLongPart(page: Page) {
+  const { promise, resolve } = Promise.withResolvers<undefined>();
+  const seen = Promise.withResolvers<undefined>();
+  await page.route("**/_next/static/chunks/*.js", async (route) => {
+    const answer = await route.fetch();
+    if ((await answer.text()).includes(LONG_LIST_CODE)) {
+      seen.resolve(undefined);
+      await promise;
+    }
+    // The page may be gone by then.
+    await route.fulfill({ response: answer }).catch(() => undefined);
+  });
+  return { isAsked: seen.promise, release: () => resolve(undefined) };
+}
+
+const rowsHeld = (page: Page) => page.getByRole("main").locator("tbody[data-rows]");
+
+for (const count of [101, 200])
+  test(`with ${count} apps, the late part takes no focus and closes no breakdown`, async ({
+    page,
+    stack,
+  }) => {
+    await storeApps(stack, count);
+    await page.setViewportSize({ width: 1440, height: HEIGHT });
+    for (const isOpen of [false, true]) {
+      const { isAsked, release } = await holdLongPart(page);
+      await page.goto("/", { waitUntil: "commit" });
+      await isAsked;
+      await expect(rowsHeld(page)).toHaveAttribute("data-rows", "start");
+      const row = page.locator('tr[data-index="25"]');
+      const score = row.getByRole("button", { name: /^Attention score/ });
+      const breakdown = page.getByRole("dialog", { name: "Attention score" });
+      if (isOpen) {
+        await score.click();
+        await expect(breakdown).toBeVisible();
+      } else await row.getByRole("rowheader").getByRole("link").focus();
+      const top = await topOf(page, 25);
+
+      release();
+
+      await expect(rowsHeld(page)).toHaveAttribute("data-rows", "window");
+      expect(Math.abs((await topOf(page, 25)) - top)).toBeLessThanOrEqual(1);
+      if (isOpen) {
+        await expect(breakdown).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(score).toBeFocused();
+      } else await expect(row.getByRole("rowheader").getByRole("link")).toBeFocused();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+
+test("all rows show if the part never answers", async ({ page, stack }) => {
+  await storeApps(stack, 120);
+  const { isAsked, release } = await holdLongPart(page);
+  await page.goto("/", { waitUntil: "commit" });
+  await isAsked;
+  await expect(page.locator("tr[data-index]")).toHaveCount(36);
+
+  await expect(page.locator("tr[data-index]")).toHaveCount(120);
+  release();
+});
+
+for (const count of [60, 200])
+  test(`with ${count} apps, the view does not jump when one moves or goes`, async ({
+    page,
+    stack,
+  }) => {
+    await storeApps(stack, count);
+    await page.addInitScript(() => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + Number(sessionStorage.getItem("later") ?? 0);
+    });
+    await page.setViewportSize({ width: 1440, height: HEIGHT });
+    await page.goto("/", { waitUntil: "networkidle" });
+    await expect(rowsHeld(page)).toHaveAttribute("data-rows", count > 100 ? "window" : "all");
+    const nameOf = (index: number) =>
+      page.locator(`tr[data-index="${index}"] th a`).first().innerText();
+    const placeOf = (name: string) =>
+      page.evaluate((text) => {
+        const link = [...document.querySelectorAll("tr[data-index] th a")].find((each) =>
+          each.textContent.startsWith(text),
+        );
+        return link?.closest("tr")?.getBoundingClientRect().top ?? -9_999;
+      }, name);
+    const comeBack = async () => {
+      const answer = page.waitForResponse((response) => response.url().includes("/api/v1/apps"));
+      await page.evaluate(() => {
+        const later = Number(sessionStorage.getItem("later") ?? 0) + 120_000;
+        sessionStorage.setItem("later", String(later));
+        window.dispatchEvent(new Event("visibilitychange"));
+        document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+      });
+      await answer;
+    };
+
+    await page.evaluate(() => window.scrollTo({ top: 800, behavior: "instant" }));
+
+    // The row at the upper edge of the view moves far down. The page must not go after it.
+    const atEdge = await page.evaluate((bars) => {
+      const rows = [...document.querySelectorAll<HTMLElement>("tr[data-index]")];
+      const row = rows.find((each) => each.getBoundingClientRect().bottom > bars);
+      return Number(row?.dataset.index);
+    }, BARS);
+    const moving = await nameOf(atEdge);
+    await closePullRequest(stack, Number(/\d+$/.exec(moving)?.[0]));
+    await comeBack();
+    await expect.poll(() => nameOf(atEdge)).not.toBe(moving);
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - 800)).toBeLessThanOrEqual(1);
+
+    // The first one moves far down.
+    const { index } = await firstWholeRow(page);
+    expect(index).toBeGreaterThan(5);
+    const flagged = await nameOf(0);
+    const inSight = await nameOf(index);
+    let before = await placeOf(inSight);
+    await closePullRequest(stack, Number(/\d+$/.exec(flagged)?.[0]));
+    await comeBack();
+    await expect.poll(() => nameOf(0)).not.toBe(flagged);
+    // At most the height of the row that has gone from above.
+    expect(Math.abs((await placeOf(inSight)) - before)).toBeLessThanOrEqual(100);
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - 800)).toBeLessThanOrEqual(100);
+
+    // The new order is the start for what comes next: the first one goes.
+    const gone = await nameOf(0);
+    before = await placeOf(inSight);
+    await removeApp(stack, Number(/\d+$/.exec(gone)?.[0]));
+    await comeBack();
+    await expect.poll(() => nameOf(0)).not.toBe(gone);
+    expect(Math.abs((await placeOf(inSight)) - before)).toBeLessThanOrEqual(count > 100 ? 100 : 1);
+  });

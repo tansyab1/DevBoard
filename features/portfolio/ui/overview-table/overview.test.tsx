@@ -19,7 +19,7 @@ vi.mock("@/platform/http/client", { spy: true });
 vi.mock("../slots/states", () => ({ States: vi.fn(() => null) }));
 
 // Loaded before, so that no test waits for the first import of a part that loads on demand.
-beforeAll(() => import("./long-table"));
+beforeAll(() => import("./row-window"));
 
 const { overview, attention, appActions, status, common, sync, time } = CATALOGUE;
 const MESSAGES = { overview, attention, appActions, status, common, sync, time };
@@ -111,7 +111,9 @@ describe("Overview", () => {
   it("a long list holds only the rows near the window", async () => {
     await show(listOf(appsOf(150)));
 
-    await waitFor(() => expect(document.querySelector("[data-slot=long-table]")).not.toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector("tbody")).toHaveAttribute("data-rows", "window"),
+    );
     expect(screen.getAllByRole("rowheader").length).toBeLessThan(100);
   });
 

@@ -22,7 +22,9 @@ const MESSAGES = { overview, attention, appActions, status, common, sync, time }
 const queries = new QueryClient();
 
 // Loaded before, so that no test waits for the first import of a part that loads on demand.
-beforeAll(() => import("./long-table"));
+beforeAll(() => import("./row-window"));
+
+const tableRows = () => document.querySelector("tbody");
 
 type Changes = Partial<OverviewView> & Partial<ListFacts>;
 
@@ -55,7 +57,7 @@ const show = (changes: Changes = {}, theme: Theme = "light") =>
 /** A list with a window is a part that loads on demand. */
 async function showLong(changes: Changes) {
   const shown = show(changes);
-  await waitFor(() => expect(document.querySelector("[data-slot=long-table]")).not.toBeNull());
+  await waitFor(() => expect(tableRows()).toHaveAttribute("data-rows", "window"));
   return shown;
 }
 
@@ -314,8 +316,8 @@ describe("long lists", () => {
   });
 
   it("the number of all apps counts, not of those that a filter leaves", async () => {
-    const { rerender } = await showLong({ apps: appsOf(20), appCount: 200 });
-    expect(indices()).toHaveLength(20);
+    const { rerender } = await showLong({ apps: appsOf(80), appCount: 200 });
+    expect(indices()).toHaveLength(80);
 
     rerender(tableOf({ apps: appsOf(200) }));
 
@@ -378,6 +380,43 @@ describe("long lists", () => {
 
     expect(screen.getByRole("dialog", { name: "Attention score" })).toBe(breakdown);
     expect(indices()).toContain(middle);
+  });
+
+  it("a click keeps a row too, because Safari gives a clicked button no focus", async () => {
+    await showLong({ apps: appsOf(200) });
+    scrollTo(3_000);
+    const middle = indices()[12] ?? 0;
+    fireEvent.click(rowOf(`app-${middle}`));
+
+    scrollTo(9_000);
+
+    expect(indices()).toContain(middle);
+
+    // Between two rows there is nothing to keep.
+    fireEvent.click(tableRows() ?? document.body);
+    expect(indices()).not.toContain(middle);
+  });
+
+  it("a focused row that moves far away stays mounted, with its focus and new place", async () => {
+    const apps = appsOf(200);
+    const { rerender } = await showLong({ apps: [...apps] });
+    scrollTo(3_000);
+    const middle = indices()[12] ?? 0;
+    const link = nameLink(middle);
+    act(() => link.focus());
+
+    const [moved = appOf(1)] = apps.splice(middle, 1);
+    const newOrder = [...apps.slice(0, 130), moved, ...apps.slice(130)];
+    rerender(tableOf({ apps: newOrder }));
+
+    expect(link).toHaveFocus();
+    expect(rowOf(`app-${middle}`)).toHaveAttribute("aria-rowindex", "132");
+    expect(indices()).toEqual(indices().toSorted((a, b) => a - b));
+
+    // An app that is gone leaves no row.
+    rerender(tableOf({ apps: newOrder.filter((app) => app !== moved) }));
+    expect(link).not.toBeInTheDocument();
+    expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "200");
   });
 
   it.each([

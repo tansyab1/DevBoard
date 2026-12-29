@@ -11,7 +11,7 @@ let stopped: boolean;
 
 function List() {
   const listRef = useRef<HTMLUListElement>(null);
-  useScrollAnchor(listRef);
+  useScrollAnchor(listRef, true);
   return (
     <main>
       <ul ref={listRef}>
@@ -100,6 +100,60 @@ describe("useScrollAnchor", () => {
     resized();
 
     expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  describe("when the order changes", () => {
+    const rows = () => [...document.querySelectorAll("li")];
+    const list = () => document.querySelector("ul") ?? document.body;
+    /** Gives every row the height and place of its new position, as a browser would. */
+    const layOut = () => rows().forEach((row, index) => row.setAttribute("data-index", `${index}`));
+    /** The observer of the rows is told after the change, before the next paint. */
+    const settled = () => act(() => Promise.resolve());
+    beforeEach(() => {
+      page.heights = [50, 50, 50, 50, 50, 50];
+      render(<List />);
+      // The third row is the first one below the bars.
+      scroll(300 + 100 - BARS);
+    });
+
+    it("does not follow a row to its new place", async () => {
+      list().append(rows()[2] ?? "");
+      layOut();
+      await settled();
+      resized();
+
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+
+    it("does not move when a row from above goes below, and takes the row now in sight", async () => {
+      list().append(rows()[0] ?? "");
+      layOut();
+      await settled();
+      resized();
+      expect(scrollBy).not.toHaveBeenCalled();
+
+      // The next growth counts from the new place, not from the one before the change.
+      page.listTop += 56;
+      resized();
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 56, behavior: "instant" });
+    });
+
+    it.each([
+      ["at the start", 0],
+      ["next to the row in sight", 2],
+    ])("scrolls along when a row above is added %s, or removed", async (_where, at) => {
+      const added = document.createElement("li");
+      rows()[at]?.before(added);
+      layOut();
+      await settled();
+      expect(scrollBy).toHaveBeenLastCalledWith({ top: 50, behavior: "instant" });
+
+      added.remove();
+      layOut();
+      await settled();
+      expect(scrollBy).toHaveBeenLastCalledWith({ top: -50, behavior: "instant" });
+      expect(scrollBy).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("stops with the list", () => {

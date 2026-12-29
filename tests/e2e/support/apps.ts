@@ -47,6 +47,19 @@ export async function storeApps(stack: RunningStack, count: number): Promise<voi
   );
 }
 
+/** Closes the pull request of one of these apps, so that it needs no attention any more. */
+export async function closePullRequest(stack: RunningStack, number: number): Promise<void> {
+  await runSql(
+    stack,
+    `delete from activity_items using apps
+     where app_id = apps.id and github_repo_id = ${FIRST_ID + number}`,
+  );
+}
+
+export async function removeApp(stack: RunningStack, number: number): Promise<void> {
+  await runSql(stack, `delete from apps where github_repo_id = ${FIRST_ID + number}`);
+}
+
 /** Removes what `storeApps()` has stored. The tests of a run share one database. */
 export async function removeApps(stack: RunningStack): Promise<void> {
   await runSql(stack, `delete from apps where github_repo_id > ${FIRST_ID}`);

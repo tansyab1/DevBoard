@@ -4,7 +4,7 @@ import { JOBS, SCHEDULES, type JobDefinition, type JobHandler, type Jobs } from 
 import type { StartPart, WorkerContext } from "./context";
 import { appEnrich } from "./handlers/app-enrich";
 import { appSync } from "./handlers/app-sync";
-import { dailySnapshot } from "./handlers/daily-snapshot";
+import { dailySnapshot, isSnapshotDue } from "./handlers/daily-snapshot";
 import { installationReconcile } from "./handlers/installation-reconcile";
 import { isMaintenanceDue, maintenance } from "./handlers/maintenance";
 import { starBackfill } from "./handlers/star-backfill";
@@ -41,6 +41,7 @@ export const registerQueues: StartPart = async (context) => {
   // ADR-0004: at once when the worker starts. While the instance is unconfigured, nothing can be due.
   await queueTick(context);
   const { dataGeneration } = await readInstanceState(database);
+  await queueIfMissed(context, dataGeneration, JOBS.dailySnapshot, isSnapshotDue);
   await queueIfMissed(context, dataGeneration, JOBS.maintenance, isMaintenanceDue);
   return () => {};
 };

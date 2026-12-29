@@ -93,7 +93,7 @@ export async function readImportPreview(
 // --- New apps ------------------------------------------------------------------------------------
 
 /** For a row that is always there, such as the one of `instance_state` under its lock. */
-function existing<T>(row: T | null | undefined): T {
+export function existing<T>(row: T | null | undefined): T {
   if (row === null || row === undefined) throw new Error("A row that is always there is missing.");
   return row;
 }

@@ -17,6 +17,7 @@ import { createBudget } from "./budget";
 import { createPauseRecorder, createProbe } from "./probe";
 import {
   graphqlErrorTypes,
+  rateLimitSchema,
   readLimitNumbers,
   readNextPage,
   readRateLimitHit,
@@ -24,7 +25,7 @@ import {
   type LimitNumbers,
   type RateLimitHit,
 } from "./schemas";
-import type { InstallationTokens } from "./tokens";
+import { TokenError, type InstallationTokens } from "./tokens";
 import { conditionalHeaders, readValidator, type Validator } from "./validators";
 
 // --- Requests ------------------------------------------------------------------------------------
@@ -77,7 +78,10 @@ interface CommonRequest<T> {
 export interface RestRequest<T = unknown> extends CommonRequest<T> {
   /** A fixed text with placeholders, because it is logged: `GET /repos/{owner}/{repo}/issues`. */
   readonly route: `${"GET" | "POST" | "DELETE"} /${string}`;
-  /** Values of the other placeholders. The rest goes into the query, or into the body of a `POST`. */
+  /**
+   * Values of the other placeholders. The rest goes into the query, or into the body of a `POST`. Names
+   * that steer Octokit, such as `url`, are refused.
+   */
   readonly parameters?: Readonly<Record<string, unknown>>;
   /** Asks for the data only if it has changed since. */
   readonly validator?: Validator | null | undefined;
@@ -124,7 +128,7 @@ export type GatewayErrorCode =
   | "no_budget"
   /** GitHub's limit: in this answer, or in an earlier one, and then nothing was sent. */
   | "rate_limited"
-  /** The breaker is open, or this failure opened it. */
+  /** The breaker is open, or its test of this failure got no answer or could not be made. */
   | "github_unavailable"
   | "network"
   | "timeout"
@@ -140,11 +144,15 @@ export type GatewayErrorCode =
   /** DevBoard built a wrong request. */
   | "invalid_request";
 
+const PAUSE_CODES: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
+  "no_budget",
+  "rate_limited",
+  "github_unavailable",
+]);
+
 /**
  * Holds codes, numbers and times only. The errors of Octokit are dropped, because they hold the whole
  * request and answer, and their message is a text of GitHub.
- *
- * `no_budget`, `rate_limited` and `github_unavailable` are no failure of the app that was asked for.
  */
 export class GatewayError extends Error {
   override readonly name = "GatewayError";
@@ -153,20 +161,28 @@ export class GatewayError extends Error {
   readonly expectedAt: Date | undefined;
   /** Types of the GraphQL errors, such as `NOT_FOUND`. */
   readonly errorTypes: readonly string[];
+  /**
+   * Whether it counts as a failure of the app that was asked for (R-032). `no_budget`, `rate_limited` and
+   * `github_unavailable` do not. Neither does a failure of a request without a repository, such as one for
+   * a token (rule 10), or of one that is no sync request (rule 11).
+   */
+  readonly isAppFailure: boolean;
 
   constructor(
     readonly code: GatewayErrorCode,
     details: {
-      readonly status?: number;
+      readonly status?: number | undefined;
       readonly expectedAt?: Date | undefined;
       readonly errorTypes?: readonly string[];
-      readonly cause?: OutboundError;
+      readonly cause?: OutboundError | undefined;
+      readonly isAppFailure?: boolean;
     } = {},
   ) {
     super(`Request to GitHub failed: ${code}`, details.cause && { cause: details.cause });
     this.status = details.status;
     this.expectedAt = details.expectedAt;
     this.errorTypes = details.errorTypes ?? [];
+    this.isAppFailure = details.isAppFailure ?? !PAUSE_CODES.has(code);
   }
 }
 
@@ -181,7 +197,7 @@ export interface RequestInfo {
 }
 
 export type Outcome =
-  /** The breaker stopped it, so its cost is given back. */
+  /** It did not leave, for example because the breaker stopped it. Its cost is given back. */
   | { readonly isSent: false }
   | {
       readonly isSent: true;
@@ -206,11 +222,12 @@ export type Reservation =
 
 /** DevBoard's share of GitHub's limits, and the pauses that GitHub asks for (R-037). */
 export interface Budget {
-  /** May wait, to keep the pace. */
-  readonly reserve: (request: RequestInfo) => Promise<Reservation>;
+  /** May wait, to keep the pace. The signal ends the wait: the caller no longer wants the request. */
+  readonly reserve: (request: RequestInfo, signal?: AbortSignal) => Promise<Reservation>;
 }
 
 export interface Suspicion {
+  /** After a failed request for a token, one without a repository. To repeat it asks for a token. */
   readonly request: GithubRequest;
   /** When the first failed attempt of the request started. The date in milliseconds. */
   readonly failedAt: number;
@@ -218,9 +235,15 @@ export interface Suspicion {
 
 /** Tells an outage of GitHub from a broken repository (R-032). */
 export interface Breaker {
-  /** Whether a request may leave now. Test requests (`probe`) may, also while it is open. */
+  /**
+   * Whether a request may leave now. Test requests (`probe`) may, also while it is open. Asked before the
+   * token is, and once more after the reservation, because that can wait.
+   */
   readonly admit: (request: RequestInfo) => boolean;
-  /** A sync request got no answer, also not to its retries. Ends when the test has a result. */
+  /**
+   * A sync request got no answer, also not to its retries. `open`: the test got none either, or it could
+   * not be made, and then the breaker can still be closed. In both cases it is no failure of the app.
+   */
   readonly test: (suspicion: Suspicion) => Promise<"closed" | "open">;
 }
 
@@ -270,7 +293,7 @@ export interface PartOptions {
 export type CreatePauseRecorder = (options: PartOptions) => PauseRecorder;
 export type CreateProbe = (
   options: PartOptions & {
-    /** One attempt of a request. Its purpose must be `probe`, so that its failure starts no test. */
+    /** Sends a request once, always as `probe`, so that its failure starts no test. */
     readonly send: (request: GithubRequest) => Promise<unknown>;
   },
 ) => Probe;
@@ -341,6 +364,7 @@ const REDIRECTION = 300;
 const NOT_MODIFIED = 304;
 const CLIENT_ERROR = 400;
 const UNAUTHORIZED = 401;
+const TOO_MANY_REQUESTS = 429;
 const SERVER_ERROR = 500;
 const CODES_BY_STATUS: Readonly<Partial<Record<number, GatewayErrorCode>>> = {
   [UNAUTHORIZED]: "unauthorized",
@@ -372,7 +396,8 @@ interface Received {
   readonly data: unknown;
 }
 /** What came back: an answer, or the reason why there is none. */
-type Sent = Received | { readonly response?: undefined; readonly error: unknown };
+type Sent =
+  Received | { readonly response?: undefined; readonly error: unknown; readonly hasLeft: boolean };
 
 /** A request of either kind, in the form that all steps use. */
 interface Call<T> {
@@ -389,29 +414,49 @@ interface Call<T> {
 
 const isRest = (request: GithubRequest): request is RestRequest => "route" in request;
 
+/** Octokit reads these from the parameters, and sends another request than the route says. */
+const OCTOKIT_KEYS = ["url", "method", "baseUrl", "headers", "request", "mediaType", "data"];
+
+/** In a path, `.` and `..` lead to another address, and an empty value joins its neighbours. */
+const isPlaceholderValue = (value: unknown): boolean =>
+  typeof value === "number" || (typeof value === "string" && !["", ".", ".."].includes(value));
+
+/** The parameters for Octokit. Those of the repository win. */
+function restParameters({ route, parameters, repository }: RestRequest): Record<string, unknown> {
+  const all: Record<string, unknown> = {
+    ...parameters,
+    ...(repository && { owner: repository.owner, repo: repository.name }),
+  };
+  const placeholders = [...route.matchAll(/\{([^{}]*)\}/g)].map(([, name]) => String(name));
+  const isWrong =
+    OCTOKIT_KEYS.some((key) => key in all) ||
+    placeholders.some((name) => !isPlaceholderValue(all[name]));
+  if (isWrong) throw new GatewayError("invalid_request");
+  return all;
+}
+
 function restCall<T>(request: RestRequest<T>): Call<Changed<T> | Unchanged> {
-  const { purpose, route, repository, parameters, validator, credential, schema } = request;
+  const { purpose, route, repository, validator, credential, schema } = request;
   const headers = validator ? conditionalHeaders(validator) : {};
   return {
     request,
     info: { purpose, resource: "rest", cost: 1, repository },
     route,
-    parameters: {
-      ...parameters,
-      ...(repository && { owner: repository.owner, repo: repository.name }),
-    },
+    parameters: restParameters(request),
     headers,
     isRead: route.startsWith("GET "),
     credential,
     read({ response, data }) {
       const isConditional = Object.keys(headers).length > 0;
       if (response.status === NOT_MODIFIED && isConditional) return { isChanged: false };
-      return {
-        isChanged: true,
-        data: check(schema, response, data),
-        validator: readValidator(response.headers),
-        nextPage: readNextPage(response.headers),
-      };
+      const checked = check(schema, response, data);
+      const nextPage = readNextPage(response.headers);
+      // To go on without the next page would make items look deleted.
+      if (nextPage === undefined) {
+        throw new GatewayError("invalid_response", { status: response.status });
+      }
+      const validator = readValidator(response.headers);
+      return { isChanged: true, data: checked, validator, nextPage };
     },
   };
 }
@@ -443,11 +488,14 @@ function graphqlCall<T>(request: GraphqlRequest<T>): Call<T> {
   };
 }
 
-/** The error of the schema is dropped, because it can quote the answer. */
+/** The error of the schema is dropped, because it can quote the answer. So can one that it throws. */
 function check<T>(schema: z.ZodType<T>, { status }: Response, data: unknown): T {
-  const result = status < REDIRECTION ? schema.safeParse(data) : undefined;
-  if (!result?.success) throw new GatewayError("invalid_response", { status });
-  return result.data;
+  try {
+    if (status < REDIRECTION) return schema.parse(data);
+  } catch {
+    // Fails below.
+  }
+  throw new GatewayError("invalid_response", { status });
 }
 
 /** Sends one request. Never fails: the budget must hear of every request that left. */
@@ -459,8 +507,9 @@ async function send(
 ): Promise<Sent> {
   const { signal } = call.request;
   // Kept here, because Octokit loses the answer if it cannot read its content type.
-  const kept: { response?: Response } = {};
+  const kept: { response?: Response; hasLeft: boolean } = { hasLeft: false };
   const fetch: OutboundFetch = async (url, init) => {
+    kept.hasLeft = true;
     kept.response = await outbound(url, init);
     return kept.response;
   };
@@ -476,22 +525,29 @@ async function send(
     // Octokit throws for every status from 304 on. Its error must not leave this function.
     const { response, cause } = error as { response?: { data?: unknown }; cause?: unknown };
     if (kept.response) return { response: kept.response, data: response?.data };
-    if (signal?.aborted) return { error: signal.reason };
+    const { hasLeft } = kept;
+    // Octokit could not build the request.
+    if (!hasLeft) return { hasLeft, error: new GatewayError("invalid_request") };
+    if (signal?.aborted) return { hasLeft, error: signal.reason };
     // The outbound module fails with nothing else. A text of another error could hold anything.
-    if (!(cause instanceof OutboundError)) return { error: new GatewayError("network") };
-    return { error: new GatewayError(OUTBOUND_CODES[cause.code], { cause }) };
+    if (!(cause instanceof OutboundError)) return { hasLeft, error: new GatewayError("network") };
+    return { hasLeft, error: new GatewayError(OUTBOUND_CODES[cause.code], { cause }) };
   }
 }
 
-function outcomeOf(sent: Sent, resource: RateLimitResource, now: number) {
-  if (!sent.response) return { isSent: true, status: null, numbers: null, hit: null } as const;
+function outcomeOf(sent: Sent, resource: RateLimitResource, now: number): Outcome {
+  if (!sent.response) {
+    return sent.hasLeft
+      ? { isSent: true, status: null, numbers: null, hit: null }
+      : { isSent: false };
+  }
   const { response, data } = sent;
   return {
     isSent: true,
     status: response.status,
-    numbers: readLimitNumbers(response.headers, resource),
+    numbers: readLimitNumbers(response.headers, resource, now),
     hit: readRateLimitHit(response, data, now),
-  } as const;
+  };
 }
 
 /** The checked answer, or the error that the caller gets. */
@@ -551,6 +607,43 @@ function createTokenRefusal(tokens: InstallationTokens): (token: string) => void
   };
 }
 
+/**
+ * Stands for a failed request for a token in a test of the breaker (R-032 rule 10). The test repeats it,
+ * and so asks for a token again. The rest of it is free.
+ */
+const TOKEN_TEST: RestRequest = {
+  route: "GET /rate_limit",
+  purpose: "reconcile",
+  schema: rateLimitSchema,
+};
+
+/**
+ * The failure of a request for a token, if it says nothing about the connection. Everything else is
+ * `undefined`: the caller must see a `TokenError` about the installation or its rights as it is.
+ *
+ * GitHub also answers `403` for a limit, but a `TokenError` does not say so.
+ */
+function tokenFailure(error: unknown): GatewayError | undefined {
+  const isAppFailure = false;
+  if (error instanceof OutboundError) {
+    return new GatewayError(OUTBOUND_CODES[error.code], { cause: error, isAppFailure });
+  }
+  if (!(error instanceof TokenError) || error.status === undefined) return undefined;
+  const { status } = error;
+  if (status === TOO_MANY_REQUESTS) return new GatewayError("rate_limited", { status });
+  if (status < SERVER_ERROR) return undefined;
+  return new GatewayError("server_error", { status, isAppFailure });
+}
+
+/** Only a sync request for a repository can fail for its app (R-032 rules 10 and 11). */
+function withoutApp(error: unknown, { purpose, repository }: GithubRequest): unknown {
+  const isForApp = repository !== undefined && SYNC_PURPOSES.has(purpose);
+  if (isForApp || !(error instanceof GatewayError)) return error;
+  const { code, status, expectedAt, errorTypes } = error;
+  const cause = error.cause as OutboundError | undefined;
+  return new GatewayError(code, { status, expectedAt, errorTypes, cause, isAppFailure: false });
+}
+
 /** The only way to GitHub's API for the worker (ADR-0005). There is one for the whole process. */
 export function createGateway(options: GatewayOptions, parts: GatewayParts = PARTS): GithubGateway {
   const { config, clock, random, log, tokens, fetch } = options;
@@ -560,63 +653,96 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
   const budget = parts.createBudget({ ...options, pauses });
   const probe = parts.createProbe({
     ...options,
-    send: (request) => (isRest(request) ? run(restCall(request)) : run(graphqlCall(request))),
+    send: (request) => {
+      const once = { ...request, purpose: "probe", mayRetry: false } as const;
+      return isRest(once) ? rest(once) : graphql(once);
+    },
   });
   const breaker = parts.createBreaker({ ...options, pauses, probe });
 
   /** One request that leaves, or none. */
   async function attempt<T>(call: Call<T>, token: string): Promise<T> {
-    const reservation = await budget.reserve(call.info);
+    const { signal } = call.request;
+    signal?.throwIfAborted();
+    const reservation = await budget.reserve(call.info, signal);
     if (!reservation.isGranted) {
       const { reason, expectedAt } = reservation;
       throw new GatewayError(reason === "budget" ? "no_budget" : "rate_limited", { expectedAt });
     }
-    if (!breaker.admit(call.info)) {
-      await reservation.settle({ isSent: false });
-      throw new GatewayError("github_unavailable");
+    let outcome: Outcome = { isSent: false };
+    try {
+      signal?.throwIfAborted();
+      if (!breaker.admit(call.info)) throw new GatewayError("github_unavailable");
+      const startedAt = clock.now();
+      const sent = await send(octokit, fetch, call, token);
+      outcome = outcomeOf(sent, call.info.resource, clock.now());
+      const isRefused = sent.response?.status === UNAUTHORIZED;
+      if (isRefused && call.credential === undefined) refuse(token);
+      const result = resultOf(call, sent, outcome.isSent ? outcome.hit : null);
+      logEnd(log, call, sent, result, clock.now() - startedAt);
+      if ("error" in result) throw result.error;
+      return result.value;
+    } finally {
+      await reservation.settle(outcome);
     }
-    const startedAt = clock.now();
-    const sent = await send(octokit, fetch, call, token);
-    const outcome = outcomeOf(sent, call.info.resource, clock.now());
-    const result = resultOf(call, sent, outcome.hit);
-    logEnd(log, call, sent, result, clock.now() - startedAt);
-    if (outcome.status === UNAUTHORIZED && call.credential === undefined) refuse(token);
-    await reservation.settle(outcome);
-    if ("error" in result) throw result.error;
-    return result.value;
+  }
+
+  /** The error that the caller gets. A failure of sync that can be an outage waits for the test. */
+  async function examine(error: unknown, purpose: Purpose, suspicion: Suspicion): Promise<unknown> {
+    if (!isOutageFailure(error) || !SYNC_PURPOSES.has(purpose)) return error;
+    const result = await breaker.test(suspicion);
+    return result === "open" ? new GatewayError("github_unavailable") : error;
+  }
+
+  /** The token for one attempt. It is asked for before the reservation, as a request of its own. */
+  async function tokenFor({ credential, info }: Call<unknown>, failedAt: number): Promise<string> {
+    if (credential !== undefined) return credential;
+    // A sync asks for no token during a pause. A test request does: without one, the pause would never end.
+    if (!breaker.admit(info)) throw new GatewayError("github_unavailable");
+    try {
+      return await tokens.get();
+    } catch (error) {
+      const failure = tokenFailure(error);
+      if (!failure) throw error;
+      throw await examine(failure, info.purpose, { request: TOKEN_TEST, failedAt });
+    }
   }
 
   /** A request with its retries, and with the test of the breaker if all of them fail. */
   async function run<T>(call: Call<T>): Promise<T> {
     const { request, info, isRead } = call;
+    const { mayRetry = true, signal } = request;
     let failedAt: number | undefined;
     for (let retry = 1; ; retry++) {
-      // Asked for before the reservation, because a new token is a request of its own.
-      const token = call.credential ?? (await tokens.get());
       const startedAt = clock.now();
+      const token = await tokenFor(call, failedAt ?? startedAt);
       try {
         return await attempt(call, token);
       } catch (error) {
-        const rule = ruleOf(error);
-        if (!rule) throw error;
         failedAt ??= startedAt;
-        const { mayRetry = true, signal } = request;
-        if (rule.isRetried && isRead && mayRetry && retry <= MAX_RETRIES) {
-          await clock.wait(retryDelay(retry, random()), signal);
-          continue;
-        }
-        const isSuspicious = SYNC_PURPOSES.has(info.purpose);
-        if (isSuspicious && (await breaker.test({ request, failedAt })) === "open") {
-          throw new GatewayError("github_unavailable");
-        }
-        throw error;
+        const isRepeated = ruleOf(error)?.isRetried && isRead && mayRetry && retry <= MAX_RETRIES;
+        if (!isRepeated) throw await examine(error, info.purpose, { request, failedAt });
+        await clock.wait(retryDelay(retry, random()), signal);
       }
     }
   }
 
-  return {
-    // Without a validator, `read` never gives `Unchanged`.
-    rest: <T>(request: RestRequest<T>) => run(restCall(request)) as Promise<Changed<T>>,
-    graphql: (request) => run(graphqlCall(request)),
-  };
+  async function rest<T>(request: RestRequest<T>): Promise<Changed<T>> {
+    try {
+      // Without a validator, `read` never gives `Unchanged`.
+      return (await run(restCall(request))) as Changed<T>;
+    } catch (error) {
+      throw withoutApp(error, request);
+    }
+  }
+
+  async function graphql<T>(request: GraphqlRequest<T>): Promise<T> {
+    try {
+      return await run(graphqlCall(request));
+    } catch (error) {
+      throw withoutApp(error, request);
+    }
+  }
+
+  return { rest, graphql };
 }

@@ -326,7 +326,7 @@ describe("retries", () => {
     const change = { purpose: "revoke", schema: noContentSchema, credential: token } as const;
     await failureOf(gateway().rest({ ...change, route: "DELETE /installation/token" }));
     await failureOf(
-      gateway().rest({ ...change, route: "POST /app/installations/{id}/access_tokens" }),
+      gateway().rest({ ...change, route: "POST /app/installations/1/access_tokens" }),
     );
     expect(sent()).toBe(2);
   });
@@ -370,7 +370,7 @@ describe("retries", () => {
     };
     const request = gateway().rest(readRepository({ signal: controller.signal }));
     await expect(request).rejects.toBe(reason);
-    expect(steps).toEqual(["reserve", "admit", "send", "settle"]);
+    expect(steps).toEqual(["admit", "reserve", "admit", "send", "settle"]);
     expect(outcomes).toEqual([{ isSent: true, status: null, numbers: null, hit: null }]);
   });
 });
@@ -380,7 +380,7 @@ describe("the parts", () => {
     fail({ type: "answer", status: 502 }, 1);
     await gateway().rest(readRepository());
 
-    const once = ["reserve", "admit", "send", "settle"];
+    const once = ["admit", "reserve", "admit", "send", "settle"];
     expect(steps).toEqual([...once, ...once]);
     expect(reserved[0]).toEqual({
       purpose: "scheduled",
@@ -430,15 +430,14 @@ describe("the parts", () => {
     const error = await failureOf(gateway().rest(readRepository()));
 
     expect(error).toMatchObject({ code, expectedAt });
-    expect(steps).toEqual(["reserve"]);
+    expect(steps).toEqual(["admit", "reserve"]);
   });
 
-  test("an open breaker lets nothing out, and the reservation is given back", async () => {
+  test("an open breaker lets nothing out", async () => {
     breaker = { ...breaker, admit: () => false };
     const error = await failureOf(gateway().rest(readRepository()));
     expect(error.code).toBe("github_unavailable");
-    expect(steps).toEqual(["reserve", "admit", "settle"]);
-    expect(outcomes).toEqual([{ isSent: false }]);
+    expect(steps).toEqual(["admit"]);
   });
 
   test("a failure waits for the test, which knows when the first attempt started", async () => {
@@ -473,7 +472,7 @@ describe("the parts", () => {
     gateway();
     await sendProbe({ ...readRepository(), purpose: "probe", mayRetry: false });
     await sendProbe(readByQuery());
-    const once = ["reserve", "admit", "send", "settle"];
+    const once = ["admit", "reserve", "admit", "send", "settle"];
     expect(steps).toEqual([...once, ...once]);
   });
 });
@@ -505,7 +504,7 @@ describe("limits of GitHub", () => {
     expect(error).toMatchObject({ code: "rate_limited", status });
     expect(error.expectedAt?.getTime() ?? null).toBe(retryAt);
     expect(outcomes).toMatchObject([{ isSent: true, status, hit: { kind, retryAt } }]);
-    expect(steps).toEqual(["reserve", "admit", "send", "settle"]);
+    expect(steps).toEqual(["admit", "reserve", "admit", "send", "settle"]);
   });
 
   test("the numbers of the limit reach the budget", async () => {
@@ -657,7 +656,7 @@ describe("a token that GitHub refuses", () => {
     const reason = new Error("no token");
     tokens = { ...tokens, get: () => Promise.reject(reason) };
     await expect(gateway().rest(readRepository())).rejects.toBe(reason);
-    expect(steps).toEqual([]);
+    expect(steps).toEqual(["admit"]);
   });
 });
 

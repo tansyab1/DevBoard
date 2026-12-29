@@ -1,4 +1,4 @@
-# Implementation Report — DevBoard (in progress, 100 of 173 tasks done)
+# Implementation Report — DevBoard (in progress, 103 of 173 tasks done)
 
 Only results that exist are recorded. "Open" means not done yet, "not run" means that the check has no result.
 
@@ -102,7 +102,7 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-103 | R-045, R-037, NR-016, R-039 | done | open | The commits give no RED run | Part of the full run on ee6028b (section 2). Commit 2300e69 (bb798a2) |
 | T-114 | R-042, NR-013 | done | open | Reported by the builder: 40 failed, 9 passed against an empty handler | Part of the full run on ee6028b (section 2). Commits eae1549, 6422f7c, b06ac05 (8223ec0), 54c0798 |
 | T-115 | R-043 | done | open | The commits give no RED run | Part of the full run on ee6028b (section 2). Commits 2f40c5f, 9cae2f7, 0034576, 9ddeefc (10af38d) |
-| T-116 | R-043 | done, **three of the events have no producer yet** | open | The commits give no RED run | Part of the full run on ee6028b (section 2). All 9 queries for the 8 metrics are read from the document and run. Commits 9593090, 0f03635 (779845e) |
+| T-116 | R-043 | done, **two of the events have no producer yet** | open | The commits give no RED run | Part of the full run on ee6028b (section 2). All 9 queries for the 8 metrics are read from the document and run. Commits 9593090, 0f03635 (779845e) |
 | T-119 | NR-020, NR-023 | done, **no real Prometheus has read the worker yet** | open | Reported by the builder: 7 of 8 unit tests and 4 of 4 alert tests failed before the code. The integration test was written after it | Part of the full run on ee6028b (section 2). `promtool check rules` is part of `test:system`. Commits ed05de9, 12697cb, 9d3f94f, 8ffda76, 9964876 (efeea09). **Changed after the run:** 0d5b6a4, 4b97d8d (c3cbfe6) |
 | T-149 | R-010 | done | open | A spike without committed code | Part of the full run on ee6028b (section 2). The note `docs/spikes/overview-table.md` says which way T-073 takes. Commit b1a410c (6364d0b) |
 | T-153 | R-032, R-037, NR-005 | done, **against the fake GitHub only** | open | The commits give no RED run | Part of the full run on ee6028b (section 2). Commits ba96547, a0a7a48, e21c2f6 (bb024bf); d2bddda (060e28d); ad00f71 (ebcb95e); 62822e1 (3a2c971) |
@@ -111,12 +111,15 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-167 | NR-018, R-004, R-018, R-019, R-021, R-024, R-034 | done | open | The commits give no RED run | Part of the full run on ee6028b (section 2). Commit 51f2181 |
 | T-169 | R-039, NR-005 | done, **against the fake GitHub only**; T-109 and T-136 use the real endpoint | open | The commits give no RED run | Part of the full run on ee6028b (section 2). Commits 4a7a65c, 8c156be (d7ec7bc), 3357998, c8f1126 (df70e0f) |
 | T-173 | NR-025, R-001, R-044, NR-001, NR-003 | done | open | The commits give no RED run | Part of the full run on ee6028b (section 2). `/sign-in` 139.58 of 150 kB. The files of the browser tab are the same bytes as in `design/logo/`. Commit b7744e4 |
+| T-056 | R-033, NR-016 | done | open | None: the code existed already. Its proof are 21 planted faults, 20 of them caught, as the builder reports | Part of the full run on 9031c21 (section 2). Two real processes of the built worker, with a real PostgreSQL and the fake GitHub. The builder ran the file 20 times in a row, all passed. Commit 1f547f9 (bdc59c2) |
+| T-064 | R-007 | done, **the API only**; the buttons and messages are T-077 and T-105 | open | The commits give no RED run | Part of the full run on 9031c21 (section 2). Commits f8745a4, da52f2f, 81b0cc9 (c6bdfaf) |
+| T-073 | R-010, NR-004, NR-001, R-042 | done, **the wide and the compact table only**; the cards are T-075, the empty and the failed state T-074 | open | Reported by the builder: new test files failed on import; the tests of the score, the table and the styles of the shell failed on their assertions | Part of the full run on 9031c21 (section 2). The browser tests of the table run in three engines. `/` 264.46 of 300 kB. Commits 91cf70f, 3029386, c35b289, f972f79, 39057b6, 4f2489c (9031c21) |
 
 **Built and merged, but not done:**
 - **T-104** (67518ed, 5eaf9ec, in 47be1fc) was in the full run on ee6028b, but it does not meet its "Done when": two of its scenarios of R-045 ask for the link "Setup guide", and there is no guide (question 10 in section 6). Nothing else is missing, as far as its review and this run show.
-- **T-064** (f8745a4, da52f2f, 81b0cc9, in c6bdfaf) was merged after that run, so it waits for the next one.
+- **T-066** (50e7397, 08b3711, 86b5ab1, ef3f107, 1e547c5, in 06efda0) was in the full run on 9031c21; the p95 of a purge was 15 ms there. One part of a scenario of R-008 is missing: after a failed clean-up of unused people, "the next reconcile repeats the clean-up", and that job does nothing before T-058. Nothing else is missing, as far as its review and this run show.
 
-**Not merged:** T-073 is in review, T-066 is in work. T-150 stopped at its limit, as its text asks: 16 of 143 simulated cases fail with the rules of today (questions 14 and 15). Two finished tasks got later fixes of tests: T-038 (f2c5536) and T-170 (30dd47c, a1519a9, c3bd499).
+**Not merged:** T-058 is built on a branch of its own. T-150 stopped at its limit, as its text asks: 16 of 143 simulated cases failed with the rules of today, and in a larger second round 16 of 158 (questions 14 and 15). Finished tasks with later fixes, mostly of tests: T-038 (f2c5536), T-170 (30dd47c, a1519a9, c3bd499, 0dd2412, and for Lighthouse 52a78e5, 3e4d446), T-116 (19284d5) and T-119 (3a02092).
 
 **After the merge of the four branches (6b017b8), `pnpm check` was red:** the package list of T-002 lacked `@tailwindcss/postcss`, which a test of T-004 imports. The list missed ten development packages, because its test looked in one direction only. Commit 857a447 fixes the list and compares it with `devDependencies` in both directions.
 
@@ -336,11 +339,14 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 | T-053, correctness (1d0d033, d304931) | Approved. None of critical or high. 1 medium: the tick can start two syncs of one app. 5 low. 19 of 21 planted faults were caught | The medium one is fixed in 707b764, as far as the known limits below say. Two failures of one incident count once (5a36795), and a discarded failure is not told (42d08c1). The recheck of dfe424c found nothing that blocks |
 | T-053, security (1d0d033) | It may be merged. None of critical, high or medium. 2 low, 1 note. All 24 planted faults were caught | The first low one, results of another repository that has got the name, is fixed in 9292905. The second, very large repositories, goes to T-065. The note is the limit about T-058 below |
 | T-064 (c443812) | None of critical or high. 1 medium: a refresh during a hide still took the app. 2 low. 10 of 10 planted faults were caught | The medium one and one low one are fixed in 81b0cc9, which the recheck of dfe424c covers. The other low one, a second sync, is a known limit |
-| T-104 (67518ed) | Approved. None of critical or high. 4 medium, 6 low. It ran in jsdom, not in a browser. All 8 planted faults were caught | 5eaf9ec keeps the focus while a request fails, leaves for the sign-in when the session has ended, and drops an old "Retry". The text for a failed request of DevBoard's own is question 12, the "Setup guide" question 10. No recheck is known |
-| T-116 (0f03635) | Accepted. None of critical or high. 1 medium: the wording of "Habit". 3 low | Open. The meaning of "Habit" is question 13. A change of the document is in work |
-| T-119 (12697cb), with a recheck of 9964876 | Security: nothing found. 1 medium: a gap in the measurements starts the waiting time of an alert again. 3 low | Fixed in 8ffda76 and 9964876. The recheck found 1 low; 4b97d8d proves that this case ends by itself, and 0d5b6a4 closes a real gap of the same kind in the migrations. Nobody has reviewed these two |
+| T-104 (67518ed) | Approved. None of critical or high. 4 medium, 6 low. It ran in jsdom, not in a browser. All 8 planted faults were caught | 5eaf9ec keeps the focus while a request fails, leaves for the sign-in when the session has ended, and drops an old "Retry". The text for a failed request of DevBoard's own is question 12, the "Setup guide" question 10. 5eaf9ec is reviewed and accepted, without a new finding |
+| T-116 (0f03635) | Accepted. None of critical or high. 1 medium: the wording of "Habit". 3 low | The text and two gaps of the tests are repaired in 19284d5. The third low one, events that nothing stores yet, belongs to T-122 to T-124. The meaning of "Habit" is question 13 |
+| T-119 (12697cb), with a recheck of 9964876 | Security: nothing found. 1 medium: a gap in the measurements starts the waiting time of an alert again. 3 low | Fixed in 8ffda76 and 9964876. The recheck found 1 low; 4b97d8d proves that this case ends by itself, and 0d5b6a4 closes a real gap of the same kind in the migrations. Both are reviewed and accepted; a wrong time in a comment is corrected in 3a02092 |
+| T-073, three rounds (91cf70f and 3029386; 39057b6; 4f2489c) | First: 1 high, an open breakdown closed and lost its focus while a long list scrolled. Second: 1 high, the page jumped when an app changed its place, and 1 medium, the focus was lost when the code for long lists came late. Third: approved, only low. 9 of 11 planted faults were caught in the last round | All high and medium ones are fixed, the last in 4f2489c. The low ones are known limits (section 6) or gaps of tests |
+| T-066 (ef3f107) | 1 high: after a lost answer to the COMMIT, the people of the purged app were never cleaned up. 1 medium: no task repeated a failed clean-up. 2 low. All 9 planted faults were caught | The high one is fixed in 1e547c5. The medium one is a duty of T-058 now. The low ones are notes in T-121 and T-058. No recheck of 1e547c5 is known |
+| a1519a9 and c3bd499, the network of the browser container | Accepted. 2 low: traffic that does not use the proxy was not noticed, and one test did not ask for refused addresses | 0dd2412 gives the container no network at all, so such traffic cannot leave it |
 
-**No independent review** has covered T-162 and T-170, the network of the browser container (a1519a9, c3bd499) included. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
+**No independent review** has covered T-162, the first part of T-170 (cc23019, fc7c536, 30dd47c), 0dd2412 and the check of Lighthouse (52a78e5, 3e4d446), as far as known. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
 
 **Fixes of the test tools:**
 
@@ -365,26 +371,26 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 All other tasks: open, see `specs/tasks.md`.
 
 ## 2. Checks actually run
-State of ee6028b, in a checkout of its own, run locally by the coordinator on 2026-12-29 on Node 24 with pnpm 10, all in one run except where a row says otherwise.
+State of 9031c21, in a checkout of its own, run locally by the coordinator on 2026-12-29 on Node 24 with pnpm 10, all in one run except where a row says otherwise.
 
 | Check | Command | Result | Output / log |
 |---|---|---|---|
-| Format, lint, typecheck, tokens, unit, component | `pnpm check` | pass | `Test Files 204 passed (204)`, `Tests 5321 passed (5321)` |
-| Integration | `pnpm test:integration` | pass | `Test Files 54 passed (54)`, `Tests 1287 passed (1287)` |
-| Coverage, with integration | `pnpm test:coverage` | pass | `Test Files 258 passed (258)`, `Tests 6608 passed (6608)`. Lines 99.49%, branches 97.01% (4,976 of 5,129) |
-| Changed branches | `pnpm coverage:branches` | pass | 97.01%, minimum 80% |
+| Format, lint, typecheck, tokens, unit, component | `pnpm check` | pass | `Test Files 210 passed (210)`, `Tests 5413 passed (5413)` |
+| Integration | `pnpm test:integration` | pass | `Test Files 57 passed (57)`, `Tests 1400 passed (1400)` |
+| Coverage, with integration | `pnpm test:coverage` | pass | `Test Files 267 passed (267)`, `Tests 6813 passed (6813)`. Lines 99.52%, branches 97.15% (5,223 of 5,376) |
+| Changed branches | `pnpm coverage:branches` | pass | 97.15%, minimum 80% |
 | Changed lines | `pnpm coverage:diff` | **not run** | `diff-cover: not found`. It is not installed on this machine |
-| Critical code | `pnpm coverage:critical` | pass | 86 files, every line and branch. Listed files of later tasks do not exist yet |
+| Critical code | `pnpm coverage:critical` | pass | 88 files, every line and branch. Listed files of later tasks do not exist yet |
 | Build | `pnpm build` | pass | No warning |
-| Migrations | `pnpm db:check` | pass | `Tests 41 passed (41)` |
+| Migrations | `pnpm db:check` | pass | `Tests 43 passed (43)` |
 | Whole stack | `pnpm test:system` | pass | `Test Files 5 passed (5)`, `Tests 87 passed (87)` |
-| E2E | `pnpm test:e2e`, browsers in the container | pass | 134 passed, 34 skipped. All 34 are in `harness.spec.ts`: tests that only one engine or the container can show. The rest tests the harness, the sign-in, the theme and both sign-outs, not a journey |
-| Accessibility (axe) | `pnpm test:a11y`, and part of `pnpm check` | pass | 38 passed in Chromium. In jsdom without contrast and landmark regions. T-170 has repaired the test that was not stable |
+| E2E | `pnpm test:e2e`, browsers in the container | pass | 191 passed, 34 skipped. All 34 are in `harness.spec.ts`: tests that only one engine or the container can show. The rest tests the harness, the sign-in, the theme, both sign-outs and the table of the overview, not a journey |
+| Accessibility (axe) | `pnpm test:a11y`, and part of `pnpm check` | pass | 42 passed in Chromium. In jsdom without contrast and landmark regions. T-170 has repaired the test that was not stable |
 | Visual regression | `pnpm test:visual` | pass | 4 passed, on a seeded page and not on the product |
-| Bundle size | `pnpm size` | pass | JS, gzip: `/sign-in` 139.58 of 150 kB, **`/settings/sync` 278.25**, `/` 261.33 and `/access-denied` 173.88 of 300 kB |
+| Bundle size | `pnpm size` | pass | JS, gzip: `/sign-in` 139.93 of 150 kB, **`/settings/sync` 264.77**, `/` 264.46 and `/access-denied` 157.2 of 300 kB. It counts the first load only: with more than 100 apps, `/` loads about 14 kB more, as the builder of T-073 reports |
 | Tokens, API contract | `tokens:check`, `api:lint`, `api:types:check` | pass | `FAILURES: 0`; 3 warnings of the contract, about redirects without a `2XX` answer |
 | Dependency audit | `pnpm audit --audit-level high` | pass | No high or critical advisory. The moderate one is in section 6 |
-| Web vitals | `pnpm test:lighthouse` | pass at 23467b6 only | `/` with the empty shell of that time, median of 5: performance and accessibility 100, LCP 0.91 s, TBT 14 ms, CLS 0. One of the five had a TBT of 2,099 ms. The author of 5f639f8 ran it again on a branch that holds T-034, T-035 and T-112: exit 0, no values reported |
+| Web vitals | `pnpm test:lighthouse` | pass at 23467b6; not in the full run | `/` with the empty shell of that time, median of 5: performance and accessibility 100, LCP 0.91 s, TBT 14 ms, CLS 0. One of the five had a TBT of 2,099 ms. The author of 5f639f8 ran it again on a branch that holds T-034, T-035 and T-112: exit 0, no values reported. The author of 52a78e5 ran it at abcc1cd, before T-073: exit 0, performance and accessibility 100, LCP 758 to 792 ms |
 | Load | `pnpm test:load` | **exit 1, as expected**, at 23467b6 | No load test exists yet (T-065, T-129). The proof of the harness passed |
 | Leftover stubs, M0 | `pnpm stubs:check M0` | pass | Exit 0 |
 | Leftover stubs, M1 | `pnpm stubs:check M1` | pass | Exit 0. All tasks of M0 and M1 are done, so CI runs it with `M1` |
@@ -432,6 +438,7 @@ State of ee6028b, in a checkout of its own, run locally by the coordinator on 20
 | cb25011 | 5252 | 6317 | 1065 | 41 | **e2e 1 failed**, 124 passed, 34 skipped, all of them in `harness.spec.ts`. `test:system` 83, a11y 27, visual 4. Branches 96.81%, 86 critical files. Build, size (`/` 259.85 of 300 kB), API checks, tokens, stubs of M0 and M1, and audit passed; `coverage:diff` did not run |
 | 16c7027 | 5308 | **1 of 6485 failed** | **1 of 1177 failed**, the same test | 41 | `test:system` 83, e2e 134 (34 skipped), a11y 38, visual 4. `coverage:branches` and `coverage:critical` failed as well, because a failed run writes no coverage; `coverage:diff` did not run. Build, size, API checks, tokens, stubs and audit passed |
 | ee6028b | 5321 | 6608 | 1287 | 41 | **Every check that ran was green;** `coverage:diff` did not run. `test:system` 87, e2e 134 (34 skipped), a11y 38, visual 4. Branches 97.01%, 86 critical files |
+| 9031c21 | 5413 | 6813 | 1400 | 43 | **Every check that ran was green;** `coverage:diff` did not run. `test:system` 87, e2e 191 (34 skipped), a11y 42, visual 4. Branches 97.15%, 88 critical files. Build, size, API checks, tokens, stubs of M0 and M1, and audit passed |
 
 The logs do not name their commit. For the runs from effcb73 to 015ec34, and for b1ccff5 and 564c2de, it comes from the time of the run and of the merge.
 
@@ -441,7 +448,7 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 
 **The failure at 16c7027:** `host-check.test.ts`, "a production page runs without a CSP violation", in both runs that contain it: `net::ERR_NETWORK_CHANGED` at `/sign-in`. This test started its own Chromium on the network of the computer, so it lost the page when a container started or stopped, as at cb25011. It says nothing about the CSP. Fixed in c3bd499: it uses the browser container too. As the builder reports, 2 of 4 runs of 20 repeats failed before the fix, and 60 of 60 repeats passed after it, while networks and containers came and went.
 
-**After the run on ee6028b** came 0d5b6a4 and 4b97d8d (T-119), 707b764 (T-047), 5a36795, 42d08c1, cc0c101 and dfe424c (T-053), and T-064. No full run has them yet; their builders report `pnpm check` with 5321 passed and a part of the integration tests. cc0c101 repairs a test of T-053 that fails by chance in about 4% of the runs, as its builder reports.
+**After the run on ee6028b**, and first in the full run on 9031c21, came 0d5b6a4 and 4b97d8d (T-119), 707b764 (T-047), 5a36795, 42d08c1, cc0c101 and dfe424c (T-053), and T-064. cc0c101 repairs a test of T-053 that fails by chance in about 4% of the runs, as its builder reports.
 
 **The three e2e failures at f892c5e,** fixed in 62a825c:
 - "The owner is signed in through GitHub, once for all tests" failed in Firefox (13 instead of 7) and in WebKit (19 instead of 7), because the sign-out tests sign in themselves and were in the same count.
@@ -460,7 +467,7 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 - ssh between two machines, or on macOS. The `ssh -L` line was tried with a real ssh on one machine.
 - A screen reader, a touch device and a real phone.
 - The product's screens in WebKit, and in Firefox apart from single checks by hand. The committed browser tests of the harness, the theme and both sign-outs run in three engines. The other parts of S0, S0b and the shell, and `InboxItem`, were tried only in Chromium.
-- `test:lighthouse` and the proof of `test:load` on merged code.
+- `test:lighthouse` on merged code with the table of the overview, and the proof of `test:load` on merged code.
 - The owner menu in forced colours, and the back/forward cache with a real cache in Firefox and WebKit.
 - The end of the notice after "Sign out everywhere" by waiting 60 seconds, and two answers that cross in one browser (section 6).
 - `test:sim` on merged code: the simulation of T-150 is on its own branch and is not green. `db:after-restore`: its files come with a later task.
@@ -475,19 +482,22 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 | NR-009 | partly | Body limits, strict input, the rate limits of routes and pages, one trusted proxy, and requests from other sites are tested. So are the `Host` check and the limits of bodies on a production build (T-011), and slow and large bodies at the reference proxy (T-160). Open: the real webhook route (T-102). Requests with `Upgrade: websocket` are fixed at the proxy (90d84b3) and in `web` (bc351d0) |
 | NR-010 | partly | The pipeline passes "XSS fixture set" and "Images" for Markdown, and "Limits" without the YAML case. "A new pipeline version" is tested in the store and in the sync (T-051, T-053) |
 | NR-014, NR-023, NR-017 | partly | The logger, the console guard, the recorder of the eight security events, and the migrations with up, down, up are tested. The log test over all containers (T-120) and the schemas of later tasks are open |
+| R-008 | partly | The purge itself, its errors and its races with a sync are tested (T-066). Open: the repeat of a failed clean-up (T-058), the dialog and the list of purged apps (T-105, T-067) |
+| R-007 | partly | The API is tested (T-064). Open: the buttons and messages (T-077, T-105) |
+| R-010 | partly | The wide and the compact table are tested in three engines (T-073). Open: the cards below 768 px (T-075), the summary strip and the empty and the failed state (T-074) |
 | NR-013, NR-016 | partly | Tables, deletion by foreign keys, planner samples, the order of locks, and jobs that store only IDs and codes are tested. The work of the jobs, the purge and the deletion itself are open |
 | R-039 | partly | "Nothing writes data back" is proven for the lock, a heartbeat, a sign-in and the last use of a session. Each other writer proves its own case |
 | R-036 | partly | The freshness indicator is tested as a component. The screens are open |
 | R-001, R-002 | partly | The sign-in, S0 and S0b are tested against the fake GitHub, also as a round trip in Chromium. So is the request for GitHub's account picker (T-171). Open: the real GitHub |
 | R-003 | partly | `github:register` works against the stand-in. Open: the real GitHub (T-136), and the check of the installation at run time (T-058). Tokens with other permissions than the four are discarded (T-042) |
-| R-011, R-013, R-015 | partly | The rules are tested as functions. So are the query (T-071) and the breakdown of the score (T-072, component only). The table (T-073) is open |
+| R-011, R-013, R-015 | partly | The rules are tested as functions. So are the query (T-071) and the breakdown of the score (T-072, component only). The table is built (T-073). Open: its toolbar (T-076) |
 | R-028 | partly | `InboxItem` meets the 16 px with new skeleton heights, which the approved text does not have yet (section 7). The page (T-095) is open |
-| R-033 | partly | One worker at a time, take-over, shutdown, heartbeat, registered queues and the record of stops of over 10 seconds (T-039) are tested. The work of the jobs is open |
+| R-033 | partly | One worker at a time, take-over, shutdown, heartbeat, registered queues and the record of stops of over 10 seconds (T-039) are tested, the take-over also with two real processes (T-056). Open: the case with 50 apps (T-150) |
 | R-038 | partly | The sign-out from the owner menu is tested in three engines. Open: below 768 px (T-154) |
 | R-041 | partly | Light, Dark and System without a flash, a second tab and refused cookies are tested in three engines. The choice in Settings is built (T-104). Open: the previews in the tiles |
-| R-042 | partly | All nine events can be stored, and the browser route works. The sign-in, the syncs, the imports and the budget store theirs; `github_connected`, `overview_viewed` and `inbox_item_opened` have no producer yet |
+| R-042 | partly | All nine events can be stored, and the browser route works. The sign-in, the syncs, the imports and the budget store theirs; the overview stores `overview_viewed` (T-073). `github_connected` and `inbox_item_opened` have no producer yet |
 | R-044, NR-019 | partly | The shell is tested. The pages behind its links do not exist yet |
-| R-045 | partly | The interval, the budget, the state of the webhooks and the density are in Settings (T-104). Open: the "Setup guide" (question 10), and a table that uses the density (T-073) |
+| R-045 | partly | The interval, the budget, the state of the webhooks and the density are in Settings (T-104). The table of the overview uses the density (T-073). Open: the "Setup guide" (question 10) |
 | R-046 | partly | The endpoint, its races with a sign-in, the notice and the event are tested, with two browsers in three engines. Open: the button and its states (T-154), and the rare case of a new sign-in in the same browser (see "For the user") |
 | NR-002 to NR-004 | partly | The tools for bundle size, web vitals and load work. Only the bundle size covers real pages; T-129 and T-065 measure the rest |
 | NR-011 | partly | TLS at the proxy is tested (T-152), and the CSP with a nonce, the security headers and the `Host` check on a production build (T-011). So are a foreign host and `TRACE` at the reference proxy (T-160) |
@@ -624,14 +634,21 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | `caniuse-lite` 1.0.30001835 | CC-BY-4.0 | `next` directly, and `next` > `styled-jsx` > `@babel/core` > `browserslist` | Yes, browser support data |
 
 **Known limits of the merged code:**
+- **The overview has no list below 768 px until the cards of T-075,** and shows nothing for an empty or a failed list until T-074 (T-073).
+- **A long list can show empty space for up to 3 s (T-073).** With more than 100 apps, the code for long lists loads on demand. Until it is there, only the first 30 and the last 6 rows exist. After 3 s, or if it does not load, all rows show.
+- **Rows can move when the order changes (T-073).** Any change of the order of the apps turns the correction of the scroll position off for that update, also a change far below the reader. A repair is planned with T-077. In a long list, an app that comes or goes above the reader can move the view by up to one row.
+- **After a purge, unused people can stay until T-058 (T-066),** if the clean-up fails 5 times or the process ends right after the purge.
+- **A `failed` purge event may have been committed (T-066):** the events know only `success` and `failed`. The line of the request log with the same `requestId` tells the two apart. T-121 must respect this after a restore.
+- **Migrations and a broken connection (T-119, read and not tried).** After a silent break, PostgreSQL can keep the old session and its lock for a while, so a migration that is repeated too soon fails after 60 s. Run it again later. If the connection is lost during the COMMIT, the run can report a failure although the migration was applied. The next run finds it and skips it.
+- **Lighthouse (T-024):** a run now fails if the page lost a file, or for any other error in the console. If the whole page is lost, Lighthouse loads it again and tells nobody; the scores are then of a complete load.
 - **A public repository that was removed from the access of the App goes on being synced until T-058 (T-053).** GitHub still answers for it, and the job that would notice it does nothing yet. **T-058 must be done before the release.** A private repository gets 404 and stops at once.
 - **One app can still get two syncs (T-053, T-064).** If the job of a refresh, an import or an unhide is already queued or running, the tick starts a scheduled sync of a due app too. It costs at most one extra sync. A manual item can then say "failed" although the app is fine.
 - **A failure that does not count leaves the app due (T-053),** so it is tried every minute while that lasts. This follows R-032.
 - **A sync that kills the worker is never counted (T-053),** because nothing is left to record it. The next worker starts it again without a wait.
 - **An unhide without room in the budget waits for the next slot of the app (T-064),** although the message says "Syncing now".
 - **Alerts (T-119):** by the letter of architecture §8, one failed sync among a few already fires `DevBoardSyncFailures`. A calmer form stands beside it as a comment. After an old app is hidden, `DevBoardSyncOld` can go on for up to 10 minutes.
-- **`metrics.md` (T-116):** nothing stores `github_connected` (T-058), `overview_viewed` (T-073) or `inbox_item_opened` (T-095) yet, so "Activation" and "Overview performance" are always empty, and "Habit" counts only sign-ins.
-- **The browser container (T-170)** works only with one worker of Playwright. WebKit in it cannot open a plain WebSocket to this computer; no test needs one. It was never tried on macOS.
+- **`metrics.md` (T-116):** nothing stores `github_connected` (T-058) or `inbox_item_opened` (T-095) yet, so "Activation" is always empty, and "Habit" does not see opened items of the inbox.
+- **The browser container (T-170)** has no network of its own (0dd2412); the browsers reach this computer only through the proxy of the test. It works only with one worker of Playwright. WebKit in it cannot open a plain WebSocket to this computer; no test needs one. It was never tried on macOS.
 - **The worker can give up its lock without need (T-038).** If its process stands still for over 5 s while a check of the lock is open, it takes the late answer for a lost connection and ends. That is the safe side, and costs one restart.
 - **The budget can show 0 used requests before the first real reading (T-103, T-047).** The tick stores an empty first row, and `GET /v1/rate-limits` shows it like a reading.
 - **A tick that fails before its freshness check leaves this minute out of the totals (T-115).**
@@ -654,7 +671,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - **High, fixed in 83ceb8d and 83aa429: a request with `Upgrade: websocket` to an address without a route was never answered.** `next start` did not answer it, and Caddy waited without a limit. 1,000 at once were all held, without a sign-in. The fault is older than T-160, which built the fix.
 - Low, open: `next start` started by hand, without the file that `pnpm start` and the image load before it (`platform/http/no-upgrades.ts`), still leaves such requests open.
 - Low, fixed in 83ceb8d: other spellings of the webhook path got its large body limit at the proxy (T-160).
-- `sign-out-everywhere.spec.ts` hung once during the build of T-171. In the full runs on cfe73ba, 83538c0 and ee6028b it passed in all three engines; in Firefox it took 1.1 and 1.2 minutes. The cause is unknown.
+- `sign-out-everywhere.spec.ts` hung once during the build of T-171. In the full runs on cfe73ba, 83538c0, ee6028b and 9031c21 it passed in all three engines (4.7 s in Firefox in the last one); in Firefox it once took 1.1 and 1.2 minutes. The cause is unknown.
 - `/sign-in` has about 10 kB left of its 150 kB.
 - After a new database authority, `web` and `worker` must be restarted. A copy of the whole volume `db-data` holds the private keys; `pg_dump` does not.
 - An old worker can go on for up to about 10 s after a pause of its machine before it notices the lost lock (read, not tried).
@@ -663,7 +680,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - One Markdown file can in theory end the whole worker, and then again at each start, so that all syncs stop (F-23). No real Markdown did it in about 270 runs. Files well below 1 MB can reach the 5 s: 250 KB took up to 4.7 s on the loaded machine, and hostile files of 100 KB passed it. Documents wait for each other.
 - No service has a limit for memory or processes (F-17).
 - The image holds the keys that Next.js writes for its preview mode at each build. The author of T-022 knows this from Next.js and did not look at the files (T-138).
-- **`/settings/sync` loads 278.25 of its 300 kB of JavaScript, and `/` 261.33 before the overview table exists.**
+- **`/settings/sync` loads 264.77 of its 300 kB of JavaScript, and `/` 264.46** before its cards, toolbar and menus exist.
 - Alt+T does not reach the toasts while a dialog is open.
 - Ten silent database connections can block the pool for up to 35 s.
 - Every refused request writes one line, so a flood of requests also floods the log.
@@ -759,7 +776,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | T-124 | No size limit is left to set (T-024). Lighthouse cannot measure INP, so NR-002 leaves it to Playwright |
 | T-122 | "Two browsers" can reuse the set-up of `tests/e2e/sign-out-everywhere.spec.ts`. A context from `browser.newContext()` needs its own route for the avatars and `watchPolicy()` |
 | T-128 | `STANDARD_INBOX`, `INBOX_STATES` and `INBOX_TIME` are in `tests/fixtures/inbox-items.ts`. Pictures are made only in the pinned container, which needs Docker with `--network host`. Mask times that `web` writes itself |
-| T-129 | Lighthouse starts its browser on the computer itself, so containers that start or stop can disturb it. This must be fixed before its results count (`tests/load/support/chromium.sh`) |
+| Browser tests of an offline page | In the test container `navigator.onLine` is false, because it has no network. A page that is switched to offline may then get no `offline` event in Chromium and WebKit (not tried). First check that the page counts as online |
 | T-122 to T-124 | Check that each event arrives and that the queries of `docs/operations/metrics.md` give a value |
 | T-096 | Use the rules of the query "Maintainer responsiveness" in `docs/operations/metrics.md` |
 | T-111, T-154 | `app/(owner)/providers.tsx` answers every `401` of a query or a change with `/sign-in`. T-111 needs `/sign-in?deleted=1` and T-154 needs `/`, so both must fit in with it |
@@ -792,7 +809,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | 11 | **How does a freshness check count when no app is visible (T-115)?** Today it counts as passed in all five totals, which makes the value look better. R-043 says that `freshness_checks` counts every check | Do not count it |
 | 12 | **What does Settings say when DevBoard's own request for the budget fails (T-104)?** The approved text is "Budget unavailable. GitHub didn't return a rate limit. …" (ux-spec S5), which blames GitHub | "Couldn't load the rate-limit budget." with "Try again" |
 | 13 | **What does "Habit" count (T-116)?** The PRD (§6) counts the days with a sign-in (`session_started`). One sign-in lasts up to 30 days, so somebody who uses DevBoard every day can show 0 for weeks. The query already gives a second value, `days_with_any_action`: days with a sign-in, a view of the overview or an opened item of the inbox | Make `days_with_any_action` the official value. Nothing new is stored. It still misses a day on which you did none of the three |
-| 14 | **What happens to a sync without room in the budget (T-150)?** ADR-0005 ("No room") says two things: "the app's next slot is at most one period away", and "the app keeps its place". The code moves the app to its next slot, so it loses its turn. In the simulation, apps got 36 to 56 minutes old under heavy load (120 webhooks a minute, "Refresh all" every 5 minutes and a star backfill). The target is 15 minutes | The due time stays as it is, so the app is first when there is room. With that, all these cases passed in a trial. Then a sync of question 1 needs an end of its own, or it would be tried every minute. The case of a very large repository is still being simulated |
+| 14 | **What happens to a sync without room in the budget (T-150)?** ADR-0005 ("No room") says two things: "the app's next slot is at most one period away", and "the app keeps its place". The code moves the app to its next slot, so it loses its turn. In the simulation, apps got 36 to 56 minutes old under heavy load (120 webhooks a minute, "Refresh all" every 5 minutes and a star backfill). The target is 15 minutes | The due time stays as it is, so the app is first when there is room. With that, all these cases passed in a trial. Then a sync of question 1 needs an end of its own, or it would be tried every minute. A very large repository (about 9,900 open issues) is a problem of its own: in the simulation it makes other apps up to 156 minutes old with the rule of today, and up to 28 minutes with this recommendation alone. A second rule, on a branch only, kept them at 14 minutes: a sync that finds no room after 20 or more answers waits for its slot and goes to the end of the order. The large repository itself is then still never synced in quiet runs |
 | 15 | **One cell of the table in ADR-0005 cannot hold (T-150):** 1 app, every 15 minutes, a pause of 3 minutes. It says 14.2 minutes. GitHub can start a pause only in answer to a request, and with one app that is its own sync. So 15.0 to 15.7 minutes cannot be avoided | Leave the pause out there, as you decided for the bold cells (Q-6). Without the pause the age is at most 12.9 minutes |
 
 - **Four assumptions were shown to you in plain words on 2026-12-29, without an answer yet.** Recommended: keep all four.

@@ -9,6 +9,8 @@ import { createSession } from "@/features/auth/infrastructure/sessions";
 import { deleteAppData } from "@/features/portfolio/application";
 import { purgeApp } from "@/features/portfolio/application/purge";
 import { changeSyncInterval, startSyncRun } from "@/features/sync/application";
+import { createResultWriter } from "@/features/sync/application/record-result";
+import { lockApp, readSyncStart } from "@/features/sync/infrastructure/store";
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
 import { deleteWithLock, signInWithLock, writeWithLock } from "@/platform/db/instance-lock";
@@ -543,6 +545,44 @@ describe("at the same time", () => {
     for (const index of [0, 1]) await world.setApp({ nextSyncAt: ago(-HOUR) }, index);
     const [, answer] = await inOrder(apps, newInterval, () => purge());
     await accept(answer);
+    await nothingLeft();
+  });
+
+  const recordFailure = async () => {
+    const start = present(await readSyncStart(db, world.appIdOf()));
+    const end = { kind: "failed", isAppFailure: true, code: "github_error" } as const;
+    return () => createResultWriter(lockApp).recordResult(db, start, end);
+  };
+  test("the result of a sync that waits for a purge is discarded", async () => {
+    const record = await recordFailure();
+    await hidden();
+    const [answer, outcome] = await inOrder(apps, () => purge(), record);
+    await accept(answer);
+    expect(outcome).toEqual({ outcome: "discarded", reason: "app_gone" });
+    await nothingLeft();
+  });
+  test("a result that has its app first is stored, and the purge then deletes it", async () => {
+    const [outcome, answer] = await inOrder(apps, await recordFailure(), hideAndPurge);
+    expect(outcome).toEqual({ outcome: "stored" });
+    await accept(answer);
+    await nothingLeft();
+  });
+
+  test("a purge, a tick, a refresh, an interval, an unhide and another purge all end", async () => {
+    await hidden();
+    await webJobs(db);
+    const work = await whileClosed(apps, async (barrier) => {
+      const purging = track(purge());
+      const purger = await waitBehind(world.owner, barrier, purging, "hold the purge open");
+      const refreshAll = () =>
+        writeWithLock(db, LOCK, (tx) =>
+          startSyncRun(tx, { kind: "refresh_all", appIds: "visible" }),
+        );
+      const behind = [track(newInterval()), track(purge()), track(change("visible"))];
+      for (const one of behind) await waitBehind(world.owner, purger, one, "wait for the purge");
+      return [purging, ...behind, track(runTick()), track(refreshAll())];
+    });
+    for (const { settled } of work) expect(await settled).toMatchObject({ status: "fulfilled" });
     await nothingLeft();
   });
 

@@ -753,6 +753,7 @@ describe("in a browser", () => {
     const title = /<h1[^>]*>([^<]+)</.exec(made)?.[1] ?? "none";
     await page.getByRole("heading", { level: 1, name: title }).waitFor();
     await policy.check();
+    outside?.check();
     await page.setExtraHTTPHeaders({});
 
     // Shows that a violation would be seen: a script in the HTML of the server, without a nonce.

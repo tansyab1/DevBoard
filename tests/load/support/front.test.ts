@@ -193,3 +193,17 @@ describe("where it listens", () => {
     }
   });
 });
+
+test("a measurement in which the page lost a file fails, also if only one of the runs did", () => {
+  const { ci } = JSON.parse(readFileSync("lighthouserc.json", "utf8")) as {
+    ci: {
+      collect: { settings: { onlyAudits?: string[] } };
+      assert: { assertions: Record<string, unknown> };
+    };
+  };
+  expect(ci.collect.settings.onlyAudits).toContain("errors-in-console");
+  expect(ci.assert.assertions["errors-in-console"]).toEqual([
+    "error",
+    { aggregationMethod: "pessimistic", minScore: 1 },
+  ]);
+});

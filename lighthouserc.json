@@ -10,11 +10,13 @@
       "settings": {
         "chromeFlags": "--no-sandbox --ignore-certificate-errors --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE localhost'",
         "onlyCategories": ["performance", "accessibility"],
+        "onlyAudits": ["errors-in-console"],
         "enableErrorReporting": false
       }
     },
     "assert": {
       "assertions": {
+        "errors-in-console": ["error", { "aggregationMethod": "pessimistic", "minScore": 1 }],
         "categories:performance": ["error", { "aggregationMethod": "median", "minScore": 0.9 }],
         "categories:accessibility": ["error", { "aggregationMethod": "median", "minScore": 0.95 }],
         "largest-contentful-paint": [

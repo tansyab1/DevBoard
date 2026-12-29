@@ -16,6 +16,15 @@ const actions = (page: Page, name: string) =>
 const toastText = (page: Page, text: string | RegExp) =>
   page.getByRole("region", { name: "Notifications" }).getByText(text);
 
+/** The answer to the next request that makes an app `visibility`. A reload before it would end the request. */
+const stored = (page: Page, visibility: "visible" | "hidden") =>
+  page.waitForResponse(
+    (answer) =>
+      answer.request().method() === "PATCH" &&
+      answer.request().postData() === JSON.stringify({ visibility }) &&
+      answer.ok(),
+  );
+
 /** The index of the row in the middle of the window. */
 const middle = (page: Page) =>
   page.evaluate(() =>
@@ -56,20 +65,22 @@ for (const width of [768, 1440])
     await page.keyboard.press("Alt+t");
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+    const isBack = stored(page, "visible");
     await page.keyboard.press("Enter");
 
     await expect(nameLink(page, name)).toBeFocused();
     await expect(nameLink(page, name)).toBeInViewport();
     expect(await nameAt(page, 2)).toBe(name);
     await expect(toastText(page, `octo-labs/${name} restored.`)).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    await isBack;
     await page.reload();
     await expect(nameLink(page, name)).toBeVisible();
 
+    const isHidden = stored(page, "hidden");
     await actions(page, name).click();
     await page.getByRole("menuitem", { name: "Hide app" }).click();
     await expect(nameLink(page, name)).toHaveCount(0);
-    await page.waitForLoadState("networkidle");
+    await isHidden;
     await page.reload();
     await expect(nameLink(page, next)).toBeVisible();
     await expect(nameLink(page, name)).toHaveCount(0);

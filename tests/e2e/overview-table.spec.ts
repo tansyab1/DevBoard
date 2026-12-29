@@ -27,11 +27,17 @@ const table = (page: Page) => page.getByRole("table");
 const headers = async (page: Page) =>
   (await page.getByRole("columnheader").allInnerTexts()).slice(0, -1);
 
-/** The first row that is whole below the bars: its app, and where it is. */
+/**
+ * The first row that is whole below the bars: its app, and where it is. For a moment after a jump, a long
+ * list has no row in the window yet. The index is NaN then.
+ */
 const firstWholeRow = (page: Page) =>
   page.evaluate((bars) => {
     const rows = [...document.querySelectorAll<HTMLElement>("tr[data-index]")];
-    const row = rows.find((each) => each.getBoundingClientRect().top >= bars);
+    const row = rows.find((each) => {
+      const { top } = each.getBoundingClientRect();
+      return top >= bars && top < window.innerHeight;
+    });
     return { index: Number(row?.dataset.index), top: row?.getBoundingClientRect().top ?? -1 };
   }, BARS);
 const topOf = (page: Page, index: number) =>

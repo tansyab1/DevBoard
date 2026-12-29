@@ -103,15 +103,30 @@ const failureOf = async (reading: Promise<unknown>): Promise<GatewayError> => {
   return error;
 };
 /** Puts files on the default branch and gives them as the read should. */
-function push(files: Record<string, string>, more: { commits?: number } = {}) {
+function push(
+  files: Record<string, string>,
+  more: { commits?: number; links?: Record<string, string> } = {},
+) {
   fake.control.putContent({ repository: repositoryId, files, commits: 3, ...more });
   fake.control.updateRepository({ id: repositoryId, pushedAt: PUSHED });
   const found = fake.control.files({ repository: repositoryId });
-  return Object.fromEntries(found.map(({ path, sha, size }) => [path, { sha, byteSize: size }]));
+  return Object.fromEntries(
+    found.map(({ path, sha, size }) => [path, { sha, byteSize: size, isText: true }]),
+  );
 }
 /** The paths of the files that were found. */
 const foundIn = ({ files }: DefaultBranch) => KNOWN_PATHS.filter((path) => files[path] !== null);
 
+const REGULAR = 0o100644;
+const blob = (more: object = {}) => ({
+  __typename: "Blob",
+  oid: SHA,
+  byteSize: 1,
+  isBinary: false,
+  ...more,
+});
+const files = (file: unknown) =>
+  Object.fromEntries(ADR_PATHS.map((_, index) => [`file${index}`, index === 0 ? file : null]));
 /** An answer of GitHub, built by hand. The first known path gives the value `file`. */
 const answer = (file: unknown = null, more: object = {}) => ({
   data: {
@@ -124,11 +139,9 @@ const answer = (file: unknown = null, more: object = {}) => ({
           oid: SHA,
           committedDate: PUSHED,
           history: { totalCount: 1 },
+          ...files(file),
         },
       },
-      ...Object.fromEntries(
-        ADR_PATHS.map((_, index) => [`file${index}`, index === 0 ? file : null]),
-      ),
       ...more,
     },
   },
@@ -169,7 +182,9 @@ describe("the default branch", () => {
     expect(KNOWN_PATHS).toEqual(ADR_PATHS);
     expect(Object.keys(branch.files)).toEqual(ADR_PATHS);
     expect(foundIn(branch)).toEqual(["ROADMAP.md"]);
-    const asked = [...(bodies[0]?.query.matchAll(/"HEAD:([^"]*)"/g) ?? [])].map(([, path]) => path);
+    const asked = [...(bodies[0]?.query.matchAll(/file\(path: "([^"]*)"\)/g) ?? [])].map(
+      ([, path]) => path,
+    );
     expect(asked).toEqual(ADR_PATHS);
   });
 
@@ -183,9 +198,12 @@ describe("the default branch", () => {
 
     // The fake refuses to show a folder, so these answers are built by hand. A submodule names a commit.
     for (const typename of ["Tree", "Commit", "Tag"]) {
-      answerWith(answer({ __typename: typename }));
+      answerWith(answer({ mode: 0o040000, object: { __typename: typename } }));
       expect(foundIn(await read())).toEqual([]);
     }
+    // GitHub does not have the commit of another repository.
+    answerWith(answer({ mode: 0o160000, object: null }));
+    expect(foundIn(await read())).toEqual([]);
   });
 
   test("a file over 1 MB gives its size and is not downloaded", async () => {
@@ -200,9 +218,30 @@ describe("the default branch", () => {
     expect(bodies[0]?.query).not.toMatch(/\btext\b|isTruncated/);
   });
 
-  test("a binary file gives its ID and size like any other", async () => {
-    const files = push({ "ROADMAP.md": "\0\u0001\u0002" });
-    expect((await read()).files["ROADMAP.md"]).toEqual(files["ROADMAP.md"]);
+  test("a binary file and a symbolic link are no text", async () => {
+    const files = push(
+      { "ROADMAP.md": "\0\u0001\u0002", "package.json": "{}" },
+      { links: { "docs/roadmap.md": "../ROADMAP.md" } },
+    );
+    const found = (await read()).files;
+    expect(found["ROADMAP.md"]).toEqual({ ...files["ROADMAP.md"], isText: false });
+    expect(found["docs/roadmap.md"]).toEqual({ ...files["docs/roadmap.md"], isText: false });
+    expect(found["package.json"]).toEqual(files["package.json"]);
+  });
+
+  test.each([
+    ["a file", REGULAR, false, true],
+    ["a program", 0o100755, false, true],
+    ["a file of which GitHub cannot tell", REGULAR, null, true],
+    ["a binary file", REGULAR, true, false],
+    ["a link", 0o120000, false, false],
+    // GitHub documents the mode as `Int` and gives no example. These would be the digits of Git.
+    ["a file, by digits", 100_644, false, true],
+    ["a program, by digits", 100_755, false, true],
+    ["a link, by digits", 120_000, false, false],
+  ])("%s: mode %i, binary %s, is text: %s", async (_, mode, isBinary, isText) => {
+    answerWith(answer({ mode, object: blob({ isBinary }) }));
+    expect((await read()).files[".devboard.yml"]).toEqual({ sha: SHA, byteSize: 1, isText });
   });
 
   test("an empty repository has no commit and no file", async () => {
@@ -247,6 +286,7 @@ describe("the default branch", () => {
       committedDate: "2026-12-20T12:00:00+02:00",
       author: null,
       history: { totalCount: 2 },
+      ...files(null),
     };
     answerWith(answer(null, { defaultBranchRef: { target } }));
     const { lastCommit } = await read();
@@ -276,6 +316,7 @@ describe("what fails the read", () => {
         oid: SHA,
         committedDate: PUSHED,
         history: { totalCount: 1 },
+        ...files(null),
         ...more,
       },
     },
@@ -287,10 +328,15 @@ describe("what fails the read", () => {
     ["a commit without a time", () => answer(null, commit({ committedDate: MARKER }))],
     ["no number of commits", () => answer(null, commit({ history: null }))],
     ["no number of issues", () => answer(null, { openIssues: null })],
-    ["a file that the answer leaves out", () => answer(null, { file3: undefined })],
-    ["a file ID of another form", () => answer({ __typename: "Blob", oid: MARKER, byteSize: 1 })],
-    ["a file without a size", () => answer({ __typename: "Blob", oid: SHA, byteSize: null })],
-    ["a size below 0", () => answer({ __typename: "Blob", oid: SHA, byteSize: -1 })],
+    ["a file that the answer leaves out", () => answer(null, commit({ file3: undefined }))],
+    ["a file ID of another form", () => answer({ mode: REGULAR, object: blob({ oid: MARKER }) })],
+    ["a file without a size", () => answer({ mode: REGULAR, object: blob({ byteSize: null }) })],
+    ["a size below 0", () => answer({ mode: REGULAR, object: blob({ byteSize: -1 }) })],
+    ["a file without a mode", () => answer({ mode: null, object: blob() })],
+    [
+      "no word on whether it is binary",
+      () => answer({ mode: 1, object: blob({ isBinary: undefined }) }),
+    ],
     ["no repository", () => ({ data: { repository: null } })],
   ])("%s", async (_, body) => {
     answerWith(body());

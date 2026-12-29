@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { inspect } from "node:util";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   prepareDocuments,
@@ -41,6 +42,7 @@ async function connect() {
   onTestFinished(() => fake.close());
   const { api, web } = fake.urls;
   const token = fake.installationToken();
+  const lines: string[] = [];
   const settle = () => Promise.resolve();
   const gateway = createGateway(
     {
@@ -50,7 +52,7 @@ async function connect() {
       database: {} as Database,
       clock: { now: () => Date.now(), wait: settle },
       random: () => 0.5,
-      log: createLogger(() => {}),
+      log: createLogger((line) => lines.push(line)),
       onResume: () => {},
     },
     {
@@ -60,12 +62,16 @@ async function connect() {
       createBreaker: () => ({ admit: () => true, test: () => Promise.resolve("closed") }),
     },
   );
-  return { fake, gateway };
+  return { fake, gateway, lines };
 }
 
 /** An app with its repository at the fake GitHub, and the two steps of a sync that concern its files. */
-async function setUp(files: Record<string, string> = {}) {
-  const [{ fake, gateway }, database] = await Promise.all([connect(), postgres.createDatabase()]);
+type Files = Record<string, string>;
+async function setUp(files: Files = {}, links: Files = {}) {
+  const [{ fake, gateway, lines }, database] = await Promise.all([
+    connect(),
+    postgres.createDatabase(),
+  ]);
   const { app, owner } = database;
   await owner.update(instanceState).set({ status: "active", dataGeneration: GENERATION });
   const { id: repositoryId, name } = present(fake.control.state().repositories[0]);
@@ -73,8 +79,13 @@ async function setUp(files: Record<string, string> = {}) {
   const repository = { owner: LOGIN, name };
   const target = { repository, repositoryId, purpose: "scheduled" } as const;
 
-  const push = (now: Record<string, string>) =>
-    fake.control.putContent({ repository: repositoryId, commits: 1, files: now });
+  const push = (now: Files, linked: Files = {}) =>
+    fake.control.putContent({
+      repository: repositoryId,
+      commits: 1,
+      files: now,
+      links: linked,
+    });
   const readBranch = () => readDefaultBranch(gateway, target);
   type Branch = Awaited<ReturnType<typeof readBranch>> | null;
   const prepare = (branch: Branch) => prepareDocuments(app, gateway, { ...target, appId, branch });
@@ -96,9 +107,9 @@ async function setUp(files: Record<string, string> = {}) {
   const makeOld = () =>
     owner.update(repoDocuments).set({ rendererVersion: OLD_VERSION, html: "<p>old</p>" });
 
-  push(files);
+  push(files, links);
   const steps = { push, readBranch, prepare, store, sync, rows, row, requests, downloads, makeOld };
-  return { fake, database, app, owner, appId, repositoryId, name, ...steps };
+  return { fake, lines, database, app, owner, appId, repositoryId, name, ...steps };
 }
 /** Forgets what was sent and rendered up to now. */
 function forget(fake: Awaited<ReturnType<typeof setUp>>["fake"]) {
@@ -109,7 +120,7 @@ const byteLength = (text: string) => Buffer.byteLength(text);
 const OVER_LIMIT = "x".repeat(MAX_SOURCE_BYTES + 1);
 
 describe("the files of a repository", () => {
-  test("source and HTML are stored, and other files keep only their text", async () => {
+  test("source and HTML are stored, and of package.json only the known fields", async () => {
     const manifest = '{ "name": "demo" }';
     const roadmap = "# Next\n\n[Notes](docs/notes.md) <script>alert(1)</script>";
     const { sync, rows, readBranch, name, appId, app } = await setUp({
@@ -141,10 +152,10 @@ describe("the files of a repository", () => {
         path: "package.json",
         blobSha: files["package.json"]?.sha,
         byteSize: byteLength(manifest),
-        source: manifest,
+        source: '{"name":"demo"}',
         html: null,
         parsed: null,
-        rendererVersion: null,
+        rendererVersion: 1,
         warningCode: null,
       },
     ]);
@@ -238,24 +249,64 @@ describe("a file that cannot be shown", () => {
 
   test("a file whose text is over 1 MB only as it would be stored is fetched once", async () => {
     // PostgreSQL cannot store the character 0. What replaces it has 3 bytes.
-    const { sync, row, downloads } = await setUp({ [ROADMAP]: "\0".repeat(400_000) });
-    expect(await sync()).toBe(1);
+    const opened = await setUp({ [ROADMAP]: "\0".repeat(400_000) });
+    const { sync, row, downloads, readBranch } = opened;
+    const read = await readBranch();
+    // GitHub cannot always tell that a file is binary.
+    const file = { ...present(read.files[ROADMAP]), isText: true };
+    const branch = { ...read, files: { ...read.files, [ROADMAP]: file } };
+    expect(await sync(branch)).toBe(1);
     expect(await row()).toMatchObject({
       byteSize: 400_000,
       source: null,
       warningCode: "too_large",
     });
-    expect(await sync()).toBe(0);
+    expect(await sync(branch)).toBe(0);
     expect(downloads()).toBe(1);
   });
 
+  test("a symbolic link and a binary file give a warning code, and nothing is fetched", async () => {
+    const { fake, sync, rows, push, row, downloads } = await setUp(
+      {
+        "docs/product/prd.md": "\0PNG",
+        "docs/roadmap.md": "Good",
+        "docs/secret.md": "Not followed",
+        "workflow/state.json": "\0".repeat(MAX_SOURCE_BYTES + 1),
+      },
+      { [ROADMAP]: "docs/secret.md" },
+    );
+
+    expect(await sync()).toBe(4);
+
+    const none = { source: null, html: null, rendererVersion: null };
+    expect(await rows()).toMatchObject([
+      { path: ROADMAP, ...none, warningCode: "failed" },
+      { path: "docs/product/prd.md", ...none, warningCode: "failed" },
+      { path: "docs/roadmap.md", html: "<p>Good</p>", warningCode: null },
+      { path: "workflow/state.json", ...none, warningCode: "too_large" },
+    ]);
+    expect(downloads()).toBe(1);
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(downloads()).toBe(0);
+
+    // The same text has the same SHA, as a file and as a link.
+    push({ [ROADMAP]: "docs/secret.md" });
+    await sync();
+    expect(await row()).toMatchObject({ source: "docs/secret.md", warningCode: null });
+    push({}, { [ROADMAP]: "docs/secret.md" });
+    await sync();
+    expect(await row()).toMatchObject({ ...none, warningCode: "failed" });
+  });
+
   test("a file without HTML loses its warning once it can be read", async () => {
-    const { fake, sync, row } = await setUp({ "package.json": "{}" });
+    const path = ".devboard.yml";
+    const { fake, sync, row } = await setUp({ [path]: "a: 1" });
     fake.control.addFault({ ...blobAnswers(422), times: 1 });
     await sync();
-    expect(await row("package.json")).toMatchObject({ source: null, warningCode: "failed" });
+    expect(await row(path)).toMatchObject({ source: null, warningCode: "failed" });
     expect(await sync()).toBe(1);
-    expect(await row("package.json")).toMatchObject({ source: "{}", warningCode: null });
+    expect(await row(path)).toMatchObject({ source: "a: 1", warningCode: null });
   });
 
   test.each(["too_slow", "failed"] as const)(
@@ -318,6 +369,110 @@ describe("a file that cannot be shown", () => {
     fake.control.removeRepository({ id: repositoryId });
     await expect(prepare(branch)).rejects.toMatchObject({ code: "not_found" });
     expect(await rows()).toEqual(before);
+  });
+});
+
+describe("package.json", () => {
+  const PATH = "package.json";
+  const MARKER = "never stored";
+  const more = { scripts: { build: MARKER }, dependencies: { [MARKER]: "1" }, author: MARKER };
+
+  test.each([
+    [
+      { ...more, name: "@demo/app", private: true },
+      { name: "@demo/app", private: true },
+    ],
+    [{ ...more, private: false }, { private: false }],
+    // T-085 decides which names a registry can have.
+    [{ ...more, name: "Not A Name" }, { name: "Not A Name" }],
+    [more, {}],
+  ])("only the fields that DevBoard needs are stored: %j", async (manifest, kept) => {
+    const { sync, row, fake, downloads } = await setUp({ [PATH]: JSON.stringify(manifest) });
+    await sync();
+    const { source, warningCode } = present(await row(PATH));
+    expect(JSON.parse(present(source))).toEqual(kept);
+    expect(warningCode).toBeNull();
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(await sync(null)).toBe(0);
+    expect(downloads()).toBe(0);
+  });
+
+  const nested = (depth: number) => "[".repeat(depth) + "]".repeat(depth);
+
+  test.each([
+    ["no JSON", `{ "name": "${MARKER}" `],
+    ["a list", `["${MARKER}"]`],
+    ["null", "null"],
+    ["a name that is no text", `{ "name": ["${MARKER}"] }`],
+    ["`private` that is neither true nor false", `{ "name": "${MARKER}", "private": "yes" }`],
+    ["10,000 nested lists", `{ "name": "${MARKER}", "x": ${nested(10_000)} }`],
+    ["lists as deep as a file of 1 MB can have them", nested(MAX_SOURCE_BYTES / 2)],
+  ])("%s gives a warning code, and nothing of the text gets out", async (_, text) => {
+    const { sync, row, fake, downloads, prepare, readBranch, lines } = await setUp({
+      [PATH]: text,
+      [ROADMAP]: "Good",
+    });
+    expect(inspect(await prepare(await readBranch()), { depth: null })).not.toContain(MARKER);
+
+    expect(await sync()).toBe(2);
+
+    expect(await row(PATH)).toMatchObject({ source: null, warningCode: "failed" });
+    expect(await row()).toMatchObject({ html: "<p>Good</p>" });
+    expect(lines.join()).not.toContain(MARKER);
+    // The answer is known for this text, so it is not fetched again.
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(downloads()).toBe(0);
+  });
+
+  test("lists that are not very deep are no reason for a warning", async () => {
+    const { sync, row } = await setUp({ [PATH]: `{ "name": "demo", "x": ${nested(50)} }` });
+    await sync();
+    expect(await row(PATH)).toMatchObject({ source: '{"name":"demo"}', warningCode: null });
+  });
+
+  /** As the first version of this code stored it: the whole text, without a version. */
+  async function withWholeText(text = JSON.stringify({ ...more, name: "demo" })) {
+    const opened = await setUp({ [PATH]: text });
+    await opened.sync();
+    await opened.owner
+      .update(repoDocuments)
+      .set({ source: text, rendererVersion: null, warningCode: null });
+    forget(opened.fake);
+    return opened;
+  }
+
+  test.each(["with", "without"])(
+    "a row that holds more fields is replaced without a request, %s a push of other files",
+    async (push) => {
+      const { sync, row, requests, downloads, readBranch, fake } = await withWholeText();
+      const branch = push === "with" ? await readBranch() : null;
+      forget(fake);
+      expect(await sync(branch)).toBe(1);
+      expect(await row(PATH)).toMatchObject({ source: '{"name":"demo"}', warningCode: null });
+      expect(downloads()).toBe(0);
+      expect(requests()).toEqual([]);
+      expect(await sync(branch)).toBe(0);
+    },
+  );
+
+  test("an old text that is not valid is removed too", async () => {
+    const { sync, row } = await withWholeText(`{ "name": "${MARKER}" `);
+    expect(await sync(null)).toBe(1);
+    expect(await row(PATH)).toMatchObject({ source: null, warningCode: "failed" });
+    expect(await sync(null)).toBe(0);
+  });
+
+  test("with another list of fields the file is fetched again, because the text lacks them", async () => {
+    const { sync, row, owner, downloads, fake } = await setUp({ [PATH]: '{ "name": "demo" }' });
+    await sync();
+    await owner.update(repoDocuments).set({ source: "{}", rendererVersion: 0 });
+    forget(fake);
+    expect(await sync(null)).toBe(0);
+    expect(await sync()).toBe(1);
+    expect(downloads()).toBe(1);
+    expect(await row(PATH)).toMatchObject({ source: '{"name":"demo"}', rendererVersion: 1 });
   });
 });
 

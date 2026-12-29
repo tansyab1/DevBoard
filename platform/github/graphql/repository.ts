@@ -129,11 +129,10 @@ export const KNOWN_PATHS = [
 export type KnownPath = (typeof KNOWN_PATHS)[number];
 
 const alias = (index: number): string => `file${index}`;
-/** `HEAD` is the default branch, whatever its name is. */
 const FILES_FIELDS = KNOWN_PATHS.map(
   (path, index) =>
-    `${alias(index)}: object(expression: "HEAD:${path}") { __typename ... on Blob { oid byteSize } }`,
-).join("\n    ");
+    `${alias(index)}: file(path: "${path}") { mode object { __typename ... on Blob { oid byteSize isBinary } } }`,
+).join("\n          ");
 /** GitHub counts 2 connections here, so it costs 1 point. A connection needs `first`, also for its count. */
 const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -142,10 +141,14 @@ const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String
     defaultBranchRef {
       target {
         __typename
-        ... on Commit { oid committedDate history(first: 1) { totalCount } }
+        ... on Commit {
+          oid
+          committedDate
+          history(first: 1) { totalCount }
+          ${FILES_FIELDS}
+        }
       }
     }
-    ${FILES_FIELDS}
   }
 }`;
 
@@ -153,31 +156,56 @@ const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String
 const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const total = z.looseObject({ totalCount: count }).transform(({ totalCount }) => totalCount);
 
-/** A folder and a submodule are no files. */
+/** The bits of a mode of Git that name the kind of a file, and those of a regular one. */
+const KIND = 0o170000;
+const REGULAR = 0o100000;
+/**
+ * A folder and a submodule are no files. GitHub does not have the object of a submodule.
+ *
+ * `mode` is documented only as `Int`. Git's `120000` for a link can come as the number that it means, 40960,
+ * or as 120,000. Neither has the bits of a regular file, and both forms of `100644` and `100755` have them.
+ */
 const file = z
-  .union([
-    z
-      .looseObject({ __typename: z.literal("Blob"), oid: sha, byteSize: count })
-      .transform(({ oid, byteSize }) => ({ sha: oid, byteSize })),
-    z.looseObject({ __typename: z.string().regex(/^(?!Blob$)/) }).transform(() => null),
-  ])
+  .looseObject({
+    mode: count,
+    object: z
+      .union([
+        z.looseObject({
+          __typename: z.literal("Blob"),
+          oid: sha,
+          byteSize: count,
+          isBinary: z.boolean().nullable(),
+        }),
+        z.looseObject({ __typename: z.string().regex(/^(?!Blob$)/) }).transform(() => null),
+      ])
+      .nullable(),
+  })
+  .transform(({ mode, object }) =>
+    object === null
+      ? null
+      : {
+          sha: object.oid,
+          byteSize: object.byteSize,
+          /**
+           * `false` for a symbolic link, whose text is the path that it leads to, and for a binary file. A file
+           * of which GitHub cannot tell counts as text.
+           */
+          isText: (mode & KIND) === REGULAR && object.isBinary !== true,
+        },
+  )
   .nullable();
 export type KnownFile = Readonly<NonNullable<z.infer<typeof file>>>;
 
 const branch = z.looseObject({
-  target: z.looseObject({
-    __typename: z.literal("Commit"),
-    oid: sha,
-    committedDate: time,
-    history: total,
-  }),
+  target: z
+    .object({ __typename: z.literal("Commit"), oid: sha, committedDate: time, history: total })
+    .and(z.object(Object.fromEntries(KNOWN_PATHS.map((_, index) => [alias(index), file])))),
 });
 const defaultBranchFields = z
   .object({ openIssues: total, defaultBranchRef: branch.nullable() })
-  .and(z.object(Object.fromEntries(KNOWN_PATHS.map((_, index) => [alias(index), file]))))
   .transform((body) => {
     const commit = body.defaultBranchRef?.target;
-    const files = KNOWN_PATHS.map((path, index) => [path, body[alias(index)]]);
+    const files = KNOWN_PATHS.map((path, index) => [path, commit?.[alias(index)] ?? null]);
     return {
       /** `null` if the repository is empty. */
       lastCommit: commit ? { sha: commit.oid, at: commit.committedDate } : null,
@@ -193,8 +221,6 @@ export type DefaultBranch = Readonly<z.infer<typeof defaultBranchFields>>;
 /**
  * What a push can change, and the number of open issues, in one request. No file is downloaded: `readBlob()`
  * does that with the ID and the size, and refuses one over 1 MB.
- *
- * A symbolic link cannot be told from a file here. Its text is the path that it leads to.
  */
 export async function readDefaultBranch(
   gateway: GithubGateway,

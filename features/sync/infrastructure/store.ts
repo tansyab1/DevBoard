@@ -185,7 +185,11 @@ async function lockApp(transaction: Transaction, start: SyncStart) {
   if (app.visibility === "hidden" || app.syncGeneration !== start.syncGeneration) {
     return "app_hidden";
   }
-  return app.lastSyncedAt && app.lastSyncedAt > start.startedAt ? "newer_sync" : null;
+  // A time after the start is of a newer sync only if it was stored since the start. If it was there before,
+  // the clock of the database was set back.
+  const isStoredSince = app.lastSyncedAt?.getTime() !== start.lastSyncedAt?.getTime();
+  const isNewer = app.lastSyncedAt !== null && app.lastSyncedAt > start.startedAt;
+  return isStoredSince && isNewer ? "newer_sync" : null;
 }
 
 async function storeApp(

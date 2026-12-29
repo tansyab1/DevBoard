@@ -546,6 +546,20 @@ describe("at the same time", () => {
     await nothingLeft();
   });
 
+  test("a reconcile that waits for a purge finds the exclusion", async () => {
+    await hidden();
+    const readExclusions = () =>
+      writeWithLock(db, { ...LOCK, lock: "no key update" }, (tx) =>
+        tx.select().from(excludedRepositories),
+      );
+    const [answer, found] = await inOrder(apps, () => purge(), readExclusions);
+    await accept(answer);
+    expect(found).toEqual({
+      outcome: "written",
+      value: [{ githubRepoId: world.repositoryOf() }],
+    });
+  });
+
   test("a refresh whose app is purged ends with the next tick", async () => {
     const start = () =>
       writeWithLock(db, LOCK, (tx) =>

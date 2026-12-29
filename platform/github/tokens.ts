@@ -73,10 +73,10 @@ export interface InstallationTokens {
    * No token from before the call is given out or kept afterwards.
    *
    * The promise gives the forgotten tokens, so that the caller can revoke them: those in memory, with the
-   * ones that a renewal has replaced and that have not ended, and those of all requests still in flight. It
-   * waits for these requests, so up to the time limit of `fetch`, and never rejects: a request that fails
-   * gives no token. A token can be named more than once, for example by two calls during one request, so
-   * whoever revokes them must accept that a token is revoked already.
+   * ones that a renewal has replaced, and those of all requests still in flight. It waits for these requests,
+   * so up to the time limit of `fetch`, and never rejects: a request that fails gives no token. A token can
+   * be named after its end, or more than once, for example by two calls during one request. So whoever
+   * revokes them must accept that GitHub does not know a token any more.
    *
    * Not handed back: a token that was refused for wrong permissions, or that came in an invalid answer. The
    * first is discarded when it arrives (ADR-0002), and in the second there may be no token to read. Neither
@@ -110,6 +110,12 @@ const RENEW_BEFORE_END_MS = 5 * MINUTE;
  * not refused: a clock that is some minutes slow must not stop the sync, and to renew early is always safe.
  */
 const LONGEST_LIFE_MS = 65 * MINUTE;
+/**
+ * How long a token stays after its end, only for `drop()`. By a clock that runs ahead a token ends too
+ * early, and GitHub still accepts it. A clock more than about a minute ahead gets no tokens at all, because
+ * GitHub refuses its JWT; the rest is room for a clock that jumps.
+ */
+const FORGET_AFTER_END_MS = 5 * MINUTE;
 /** Of one call. One is normal, and two if the App was installed anew or `drop()` was called meanwhile. */
 const MAX_ATTEMPTS = 3;
 
@@ -130,8 +136,8 @@ export function createInstallationTokens(options: TokenOptions): InstallationTok
   let drops = 0;
 
   function keep(token: Token): void {
-    const time = now();
-    held = [...held.filter(({ expiresAt }) => expiresAt > time), token];
+    const oldestEnd = now() - FORGET_AFTER_END_MS;
+    held = [...held.filter(({ expiresAt }) => expiresAt > oldestEnd), token];
   }
 
   function request(installationId: number): Promise<Token> {

@@ -14,6 +14,8 @@ export interface TestOptions {
   readonly probe: Probe;
   /** From 0 to below 1. */
   readonly random: () => number;
+  /** Gets the error of a request that could not be made, if the test has a result all the same. */
+  readonly onProblem: (error: unknown) => void;
 }
 
 const FIRST_STEP = 2;
@@ -43,32 +45,47 @@ async function askAll(
   }
 }
 
+interface Plan {
+  /** How many apps each step asks. */
+  readonly steps: readonly number[];
+  /** Asked again before each step. */
+  readonly isLeftOut: (app: ProbeApp) => boolean;
+  readonly isDuringPause: boolean;
+}
+
 /**
- * Sends the request to healthy apps, one step after the other, and none twice. `isLeftOut` is asked again
- * before each step. Fails if there is no answer and the apps could not be read or a request not be made.
+ * Sends the request to healthy apps, one step after the other, and none twice. Fails if the apps cannot be
+ * read, or if nobody answers and not everybody could be asked. During a pause there are two exceptions:
+ * - One app that was asked and gave no answer is enough for a failed test (rule 5).
+ * - With fewer than 2 healthy apps `GET /rate_limit` decides (rule 4), or one app that cannot be asked
+ *   would keep the pause for ever.
  */
 async function testApps(
-  { probe, random }: TestOptions,
+  { probe, random, onProblem }: TestOptions,
   request: GithubRequest,
-  steps: readonly number[],
-  isLeftOut: (app: ProbeApp) => boolean,
+  { steps, isLeftOut, isDuringPause }: Plan,
 ): Promise<TestResult> {
   const healthy = (await probe.apps()).filter(isHealthy);
   let unasked = healthy;
   let problems: readonly unknown[] = [];
+  let tried = 0;
   for (const count of steps) {
     const candidates = unasked.filter((app) => !isLeftOut(app));
     const chosen = chooseApps(candidates, count, random);
     unasked = unasked.filter((app) => !chosen.includes(app));
     const step = await askAll(chosen.map((app) => probe.ask(request, app)));
     if (step.isAnswered) return ANSWERED;
+    tried += chosen.length;
     problems = [...problems, ...step.problems];
   }
-  if (problems.length > 0) throw problems[0];
-  if (healthy.length >= ENOUGH_HEALTHY_APPS) return NOT_ANSWERED;
-  return (await probe.askRateLimit())
-    ? ANSWERED
-    : { isAnswered: false, isRateLimitAnswered: false };
+  const hasEnough = healthy.length >= ENOUGH_HEALTHY_APPS;
+  const hasProblem = problems.length > 0;
+  const isNobodyAsked = tried === problems.length;
+  if (hasProblem && (!isDuringPause || (hasEnough && isNobodyAsked))) throw problems[0];
+  if (!hasEnough && (await probe.askRateLimit())) return ANSWERED;
+  if (hasProblem) onProblem(problems[0]);
+  if (hasEnough) return NOT_ANSWERED;
+  return { isAnswered: false, isRateLimitAnswered: false };
 }
 
 const repeatRequest = async (
@@ -86,9 +103,11 @@ export const testFirst = (
   waiting: () => readonly Repository[],
 ): Promise<TestResult> =>
   request.repository
-    ? testApps(options, request, [FIRST_STEP, SECOND_STEP], (app) =>
-        waiting().some((repository) => isSameApp(app, repository)),
-      )
+    ? testApps(options, request, {
+        steps: [FIRST_STEP, SECOND_STEP],
+        isLeftOut: (app) => waiting().some((repository) => isSameApp(app, repository)),
+        isDuringPause: false,
+      })
     : repeatRequest(options, request);
 
 /**
@@ -97,5 +116,9 @@ export const testFirst = (
  */
 export const testAgain = (options: TestOptions, request: GithubRequest): Promise<TestResult> =>
   request.repository
-    ? testApps(options, request, [REPEATED_STEP], () => false)
+    ? testApps(options, request, {
+        steps: [REPEATED_STEP],
+        isLeftOut: () => false,
+        isDuringPause: true,
+      })
     : repeatRequest(options, request);

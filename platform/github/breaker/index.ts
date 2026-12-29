@@ -39,7 +39,8 @@ const kindOf = (request: GithubRequest): string =>
 export const createBreaker: CreateBreaker = (options) => {
   const { clock, log, onResume, pauses } = options;
   const probe = withDeadline(options.probe, clock);
-  const testOptions = { probe, random: options.random };
+  const onProblem = (error: unknown) => log.error("A test of GitHub could not be made", {}, error);
+  const testOptions = { probe, random: options.random, onProblem };
   const store = createWrites(options);
   /** By kind of request, because an answer to another kind says nothing. */
   const firstTests = new Map<string, FirstTest>();
@@ -52,7 +53,7 @@ export const createBreaker: CreateBreaker = (options) => {
     try {
       return await test();
     } catch (error) {
-      log.error("A test of GitHub could not be made", {}, error);
+      onProblem(error);
       return undefined;
     }
   }
@@ -71,7 +72,8 @@ export const createBreaker: CreateBreaker = (options) => {
     while (!result?.isAnswered) {
       // Runs beside the next question, and needs no wall clock, which can jump.
       const pauseEnd = hasWaited(PAUSE_MS);
-      // A test that could not be made says nothing about GitHub, so it does not make the pause partial.
+      // Only a failed test asks for the kind (rule 5). If nobody could be asked, GitHub may work, and a
+      // pause that is partial stays partial.
       const isPartial =
         result && (result.isRateLimitAnswered ?? (await tryTest(() => probe.askRateLimit())));
       if (kind === undefined) {
@@ -116,7 +118,10 @@ export const createBreaker: CreateBreaker = (options) => {
     isOpen = true;
     openings++;
     log.warn("GitHub does not answer, and the sync pauses", { kind: kindOf(request) });
-    void pause(request, Math.max(getOwn().failedAt, lastEndedAt), result);
+    // Rows do not overlap. An end that is still to come is from before the clock was set back.
+    const { failedAt } = getOwn();
+    const hasEndPassed = lastEndedAt <= clock.now();
+    void pause(request, hasEndPassed ? Math.max(failedAt, lastEndedAt) : failedAt, result);
     return "open";
   }
 

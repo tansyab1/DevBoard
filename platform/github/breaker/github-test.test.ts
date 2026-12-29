@@ -1,32 +1,97 @@
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import type { GithubRequest, Probe, ProbeApp } from "../gateway";
-import { testFirst } from "./github-test";
+import { testAgain, testFirst } from "./github-test";
+
+const appOf = (number: number): ProbeApp => ({
+  appId: `id-${number}`,
+  owner: "octo",
+  name: `app-${number}`,
+  visibility: "visible",
+  lastSyncedAt: new Date(0),
+  consecutiveFailures: 0,
+});
+const request: GithubRequest = {
+  route: "GET /repos/{owner}/{repo}/issues",
+  repository: appOf(1),
+  purpose: "scheduled",
+  schema: z.unknown(),
+};
+const problem = new Error("no budget");
+
+let apps: readonly ProbeApp[];
+const ask = vi.fn<Probe["ask"]>();
+const askRateLimit = vi.fn<Probe["askRateLimit"]>();
+const onProblem = vi.fn<(error: unknown) => void>();
+const probe: Probe = { apps: () => Promise.resolve(apps), ask, askRateLimit };
+const options = { probe, random: () => 0, onProblem };
+
+beforeEach(() => {
+  apps = [appOf(1), appOf(2)];
+  for (const mock of [ask, askRateLimit, onProblem]) mock.mockReset();
+  ask.mockRejectedValue(problem);
+});
 
 test("if every healthy app waits for the test itself, their own failures decide", async () => {
-  const apps = [1, 2].map((number): ProbeApp => ({
-    appId: `id-${number}`,
-    owner: "octo",
-    name: `app-${number}`,
-    visibility: "visible",
-    lastSyncedAt: new Date(0),
-    consecutiveFailures: 0,
-  }));
-  const probe = {
-    apps: () => Promise.resolve(apps),
-    ask: vi.fn<Probe["ask"]>(),
-    askRateLimit: vi.fn<Probe["askRateLimit"]>(),
-  };
-  const request: GithubRequest = {
-    route: "GET /repos/{owner}/{repo}/issues",
-    repository: apps[0] as ProbeApp,
-    purpose: "scheduled",
-    schema: z.unknown(),
-  };
-
-  const result = await testFirst({ probe, random: () => 0 }, request, () => apps);
-
+  const result = await testFirst(options, request, () => apps);
   expect(result.isAnswered).toBe(false);
-  expect(probe.ask).not.toHaveBeenCalled();
-  expect(probe.askRateLimit).not.toHaveBeenCalled();
+  expect(ask).not.toHaveBeenCalled();
+  expect(askRateLimit).not.toHaveBeenCalled();
+});
+
+test("during a pause, rate_limit decides when the only healthy app cannot be asked", async () => {
+  apps = [appOf(1)];
+  askRateLimit.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+  await expect(testAgain(options, request)).resolves.toEqual({ isAnswered: true });
+  expect(onProblem).not.toHaveBeenCalled();
+
+  await expect(testAgain(options, request)).resolves.toEqual({
+    isAnswered: false,
+    isRateLimitAnswered: false,
+  });
+  expect(onProblem).toHaveBeenCalledExactlyOnceWith(problem);
+});
+
+test("during a pause, one app that gave no answer makes the test a failed one", async () => {
+  ask.mockResolvedValueOnce(false);
+  // Not asked yet, so the breaker asks for the kind of the pause.
+  await expect(testAgain(options, request)).resolves.toEqual({
+    isAnswered: false,
+    isRateLimitAnswered: undefined,
+  });
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(onProblem).toHaveBeenCalledExactlyOnceWith(problem);
+});
+
+test("if the apps cannot be read, rate_limit does not stand for them", async () => {
+  const unread = { ...options, probe: { ...probe, apps: () => Promise.reject(problem) } };
+  askRateLimit.mockResolvedValue(true);
+  await expect(testAgain(unread, request)).rejects.toBe(problem);
+  expect(askRateLimit).not.toHaveBeenCalled();
+});
+
+test("with 2 healthy apps rate_limit does not stand for one that cannot be asked", async () => {
+  await expect(testAgain(options, request)).rejects.toBe(problem);
+  expect(askRateLimit).not.toHaveBeenCalled();
+});
+
+test("a first test with an app that cannot be asked has no result, also if another gave no answer", async () => {
+  apps = [appOf(1), appOf(2), appOf(3)];
+  ask.mockResolvedValueOnce(false);
+  await expect(testFirst(options, request, () => [appOf(1)])).rejects.toBe(problem);
+});
+
+test("a first test does not ask rate_limit for an app that cannot be asked", async () => {
+  await expect(testFirst(options, request, () => [appOf(1)])).rejects.toBe(problem);
+  apps = [appOf(2)];
+  await expect(testFirst(options, request, () => [appOf(1)])).rejects.toBe(problem);
+  expect(askRateLimit).not.toHaveBeenCalled();
+});
+
+test("a repository that has no ID yet is known by its name", async () => {
+  apps = [appOf(1), appOf(2), { ...appOf(3), owner: "other", name: "app-1" }];
+  ask.mockResolvedValue(false);
+  await testFirst(options, request, () => [{ owner: "Octo", name: "App-1" }]);
+  expect(ask.mock.calls.map(([, repository]) => repository)).toEqual([apps[1], apps[2]]);
 });

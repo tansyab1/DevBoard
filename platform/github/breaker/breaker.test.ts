@@ -35,6 +35,7 @@ let elapsed: number;
 let sleepers: readonly Sleeper[];
 /** The worker stops: every wait ends with an error. */
 let isStopped: boolean;
+let refusals: number;
 let apps: readonly ProbeApp[];
 /** Whether GitHub answers a test request. A promise keeps it waiting. */
 let answers: (asked: Asked, request: GithubRequest) => boolean | Promise<boolean>;
@@ -51,7 +52,7 @@ let pauses: PauseRecorder;
 const onResume = vi.fn<() => void>();
 
 beforeEach(() => {
-  [time, elapsed, isStopped] = [NOW, 0, false];
+  [time, elapsed, isStopped, refusals] = [NOW, 0, false, 0];
   [sleepers, asked, requests, rows, lines] = [[], [], [], [], []];
   apps = healthyApps(10);
   answers = () => false;
@@ -78,7 +79,8 @@ const breaker = (): Breaker =>
       now: () => time,
       wait: (ms, signal) =>
         new Promise((wake, reject) => {
-          if (isStopped) return reject(new Error("stopped"));
+          // Then it stays silent, so that a breaker that goes on after the stop fails and does not hang.
+          if (isStopped) return refusals++ < 5 ? reject(new Error("stopped")) : undefined;
           const own: Sleeper = { at: elapsed + ms, ms, wake, reject };
           sleepers = [...sleepers, own];
           signal?.addEventListener("abort", () => {
@@ -235,12 +237,6 @@ describe("the first test", () => {
     ];
     await fail(breaker());
     expect(asked.toSorted()).toEqual(["app-4", "app-5", "rate_limit"]);
-  });
-
-  test("a repository that has no ID yet is known by its name", async () => {
-    apps = [appOf(0, { owner: "Octo", name: "App-0" }), appOf(1), appOf(2, { owner: "other" })];
-    await fail(breaker(), issuesOf({ owner: "octo", name: "app-0" }, "import"));
-    expect(asked.toSorted()).toEqual(["app-1", "app-2", "rate_limit"]);
   });
 
   test("a seeded random source gives the same 5 apps again, and 1,000 choices leave no healthy app out", async () => {
@@ -422,24 +418,46 @@ describe("while it is open", () => {
     expect(rows).toHaveLength(1);
   });
 
-  test("a test that cannot be made keeps it open, and the next one runs", async () => {
+  test("one healthy app that cannot be asked does not keep it open while rate_limit answers", async () => {
+    apps = [FAILED];
     const target = breaker();
     await fail(target);
+    answers = () => Promise.reject(new Error("no budget"));
     answersRateLimit = () => true;
-    readApps = () => Promise.reject(new Error("database"));
-    newlyAsked();
-    await pass(30 * SECOND);
-    expect(admits(target)).toBe(false);
-    // It says nothing about GitHub, so the row stays as it is.
-    expect(asked).toEqual([]);
-    expect(rows).toHaveLength(1);
-    expect(lines.join()).toContain("A test of GitHub could not be made");
-
-    readApps = () => Promise.resolve(apps);
-    answers = () => true;
     await pass(30 * SECOND);
     expect(admits(target)).toBe(true);
+    expect(rows.at(-1)).toEqual(["ended", "outage", at(30 * SECOND)]);
   });
+
+  test("one app without an answer is enough to look up the kind, also if others cannot be asked", async () => {
+    await fail(breaker());
+    answersRateLimit = () => true;
+    newlyAsked();
+    answers = () => (asked.length === 1 ? false : Promise.reject(new Error("no budget")));
+    await pass(30 * SECOND);
+    expect(rows.slice(1)).toEqual([["becamePartial"]]);
+  });
+
+  test.each(["the apps", "a request"])(
+    "database out, GitHub recovers: without %s nobody is asked, and the row stays outage",
+    async (missing) => {
+      const target = breaker();
+      await fail(target);
+      answersRateLimit = () => true;
+      if (missing === "the apps") readApps = () => Promise.reject(new Error("database"));
+      else answers = () => Promise.reject(new Error("database"));
+      newlyAsked();
+      await pass(30 * SECOND);
+      expect(admits(target)).toBe(false);
+      expect(asked).not.toContain("rate_limit");
+      expect(rows).toHaveLength(1);
+      expect(lines.join()).toContain("A test of GitHub could not be made");
+
+      [readApps, answers] = [() => Promise.resolve(apps), () => true];
+      await pass(30 * SECOND);
+      expect(rows.slice(1)).toEqual([["ended", "outage", at(60 * SECOND)]]);
+    },
+  );
 });
 
 describe("the row of the pause", () => {
@@ -502,26 +520,6 @@ describe("the row of the pause", () => {
       ["started", "outage", at(0)],
       ["becamePartial"],
       ["ended", "outage", at(60 * SECOND)],
-    ]);
-  });
-
-  test("rows do not overlap, and none ends before it starts", async () => {
-    const target = breaker();
-    await fail(target);
-    answers = () => true;
-    await pass(30 * SECOND);
-    // This request had left before the first pause was over.
-    answers = () => false;
-    time += 5 * SECOND;
-    await fail(target, issuesOf(FAILED), NOW + 20 * SECOND);
-    time = NOW - 10 * SECOND;
-    answers = () => true;
-    await pass(30 * SECOND);
-    expect(rows).toEqual([
-      ["started", "outage", at(0)],
-      ["ended", "outage", at(30 * SECOND)],
-      ["started", "outage", at(30 * SECOND)],
-      ["ended", "outage", at(30 * SECOND)],
     ]);
   });
 

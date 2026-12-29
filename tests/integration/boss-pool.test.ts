@@ -1,9 +1,11 @@
 import { Client, type Pool } from "pg";
 import { expect, onTestFinished, test, vi } from "vitest";
+import { openJobsPool } from "@/platform/db";
 import type * as JobsModule from "@/platform/jobs";
 import { startJobs } from "@/platform/jobs";
 import { activeInstance } from "./support/jobs";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
+import { proxyTo, type CleanUps } from "./support/proxy";
 import {
   PLAIN_KEY,
   runInProcess,
@@ -161,4 +163,37 @@ test("both pools are closed at the stop", async () => {
   expect(worker.exit.mock.calls).toEqual([[0]]);
   expect([bossPool.ended, worker.database.$client.ended]).toEqual([true, true]);
   expect([bossPool.totalCount, worker.database.$client.totalCount]).toEqual([0, 0]);
+});
+
+test("a statement whose worker has died is over before the next worker works, and writes nothing", async () => {
+  const database = await activeInstance(postgres);
+  const cleanUps: CleanUps = [];
+  onTestFinished(async () => {
+    for (const cleanUp of cleanUps.toReversed()) await cleanUp();
+  });
+  const proxy = await proxyTo(database.appUrl, cleanUps);
+  const pool = openJobsPool({ environment: "test", databaseUrl: proxy.url });
+  cleanUps.push(() => pool.end());
+  const holder = await openTransaction(database, "LOCK TABLE pgboss.job IN ACCESS EXCLUSIVE MODE");
+  const insert = pool.query("INSERT INTO pgboss.job (name) VALUES ('maintenance')");
+  insert.catch(() => {}); // Awaited below.
+  await vi.waitFor(async () => {
+    expect(await waitingFor(database, holder.pid)).toMatchObject({ count: 1 });
+  }, UNTIL);
+
+  // What the kernel does for a killed process: it closes the socket.
+  proxy.disconnect();
+  await expect(insert).rejects.toThrow();
+  const { $client: app } = database.app;
+  await vi.waitFor(
+    async () => {
+      const others = `SELECT state, wait_event_type FROM pg_stat_activity
+        WHERE datname = current_database() AND query LIKE 'INSERT INTO pgboss.job%'`;
+      expect((await app.query(others)).rows).toEqual([]);
+    },
+    { timeout: TAKEOVER_MS, interval: 200 },
+  );
+
+  await holder.rollback();
+  expect((await app.query("SELECT 1 FROM pgboss.job")).rowCount).toBe(0);
 });

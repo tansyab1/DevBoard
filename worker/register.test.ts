@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 import { readInstanceState, writeWithLock } from "@/platform/db/instance-lock";
 import { JOBS, type JobContext, type JobHandler, type Jobs } from "@/platform/jobs";
@@ -72,7 +71,7 @@ async function register(minutes: number | null = 15, log: Partial<Logger> = {}) 
   let isRegistering = true;
   const database = {
     select: () => {
-      if (!isRegistering) throw new Error("a stub read from the database");
+      if (!isRegistering) throw new Error("a job read from the database");
       return { from: () => Promise.resolve(rows) };
     },
   };
@@ -100,31 +99,10 @@ test("every queue of ADR-0004 is registered with its policy", async () => {
   expect(stop()).toBeUndefined();
 });
 
-test("each stub ends its job without work", async () => {
+test("every queue in JOBS has exactly one registered handler", async () => {
   await register();
-  const write = vi.fn(writeWithLock);
-  const context: JobContext = {
-    jobId: "",
-    signal: new AbortController().signal,
-    write: write as never,
-  };
-  vi.mocked(writeWithLock).mockClear();
-  const finished = [
-    "schedule-tick",
-    "installation-reconcile",
-    "app-sync-scheduled",
-    "app-sync",
-    "app-enrich",
-    "daily-snapshot",
-    "maintenance",
-  ];
-  const stubs = handlers.filter(({ job }) => !finished.includes(job.queue));
-  for (const { job, run } of stubs) {
-    await expect(run({ appId: randomUUID() }, context), job.queue).resolves.toBeUndefined();
-  }
-  expect(stubs).toHaveLength(QUEUES.length - finished.length);
-  expect(write).not.toHaveBeenCalled();
-  expect(writeWithLock).not.toHaveBeenCalled();
+  const queues = Object.values(JOBS).map(({ queue }) => queue);
+  expect(handlers.map(({ job }) => job.queue).sort()).toEqual(queues.sort());
 });
 
 test("only a tick that has ended keeps /healthz from failing", async () => {
@@ -135,13 +113,15 @@ test("only a tick that has ended keeps /healthz from failing", async () => {
   const run = (queue: string) =>
     handlers
       .find(({ job }) => job.queue === queue)
-      ?.run(queue === "star-backfill" ? { appId: randomUUID() } : null, {
+      ?.run(null, {
         jobId: "",
         signal: new AbortController().signal,
         write,
       });
   now = 180_000;
-  await run("star-backfill");
+  // A job that ends well: without a setup there is nothing to write.
+  vi.mocked(readInstanceState).mockResolvedValue({ status: "unconfigured", dataGeneration: 7 });
+  await run("daily-snapshot");
   expect(ticks.isLate()).toBe(true);
   await run("schedule-tick");
   expect(ticks.isLate()).toBe(false);

@@ -56,6 +56,14 @@ export interface PrepareOptions extends RepositoryOptions {
 
 const isMarkdown = (path: string): boolean => path.endsWith(".md");
 
+/** The limit of npm. PyPI documents none. `features/packages` checks the whole form of a name. */
+const MAX_NAME = 214;
+const packageName = z
+  .string()
+  .max(MAX_NAME)
+  .regex(/^\P{Cc}*$/u)
+  .optional();
+
 interface Manifest {
   readonly version: number;
   /** Throws if the text is not in the format. */
@@ -72,16 +80,16 @@ interface Manifest {
 const MANIFESTS: Partial<Record<KnownPath, Manifest>> = {
   // FR-16: the name of the npm package, unless it is private.
   "package.json": {
-    version: 1,
+    version: 2,
     parse: (text) => JSON.parse(text) as unknown,
-    fields: z.object({ name: z.string().optional(), private: z.boolean().optional() }),
+    fields: z.object({ name: packageName, private: z.boolean().optional() }),
   },
   // FR-16: the name of the PyPI package.
   "pyproject.toml": {
     version: 1,
     // Without the option, one number over 2^53 anywhere in the file would be an error.
     parse: (text) => parseToml(text, { integersAsBigInt: "asNeeded" }),
-    fields: z.object({ project: z.object({ name: z.string().optional() }).optional() }),
+    fields: z.object({ project: z.object({ name: packageName }).optional() }),
   },
 };
 /** NR-010 asks for a warning at 10,000 nested lists. A manifest needs fewer than ten levels. */

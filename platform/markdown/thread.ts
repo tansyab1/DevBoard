@@ -1,26 +1,20 @@
-import { Worker } from "node:worker_threads";
+import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type { SanitisedHtml } from "@/lib/sanitised-html";
 import type { RepositoryFile } from "./links";
-import type { ThreadInput } from "./render.worker";
+import type { ChildInput } from "./render.worker";
 import type { MarkdownResult, MarkdownWarning } from "./result";
 
 const SECOND_MS = 1_000;
-/** ADR-0006 and NR-010: 5 seconds for each parse, from the start of its thread, and a memory cap. */
+/**
+ * ADR-0006 and NR-010: 5 seconds for each parse, from the start of its process, and a limit for its
+ * heap. Memory outside the heap does not count, and only a limit of the container can catch that.
+ */
 export const LIMITS = { timeMs: 5 * SECOND_MS, memoryMb: 512 };
 
 const MB = 1_024 * 1_024;
-/**
- * Node's own limit is not safe as the memory cap: when one large array reaches it, as the parser's
- * list of events does, V8 ends the whole process and not only the thread. So this process watches the
- * heap of the thread, and Node's limit stays far above what the parser can fill in 5 seconds.
- *
- * Neither limit is a guarantee. The time and the heap are checked in the event loop of this process,
- * and the heap only while the thread answers. If this process is blocked for seconds, or the thread
- * does not answer, only Node's limit is left, and reaching it can end the process. No Markdown in our
- * tests did that. Only a process of its own would be certain.
- */
-const FATAL_LIMIT_MB = 4_096;
-const WATCH_INTERVAL_MS = 25;
+/** The largest HTML, for which JSON needs up to six bytes for each of its own, and 1 MB to spare. */
+export const MAX_ANSWER_BYTES = 6 * 5 * MB + MB;
 
 interface ThreadFile {
   readonly url: URL;
@@ -29,7 +23,7 @@ interface ThreadFile {
 
 /**
  * `pnpm build:worker` puts every `*.worker.ts` beside `main.js`. In development and in tests the
- * source runs, and a thread does not inherit the loader for TypeScript.
+ * source runs, and the child does not inherit the loader for TypeScript.
  */
 export function threadFile(moduleUrl: string): ThreadFile {
   return moduleUrl.endsWith(".ts")
@@ -42,61 +36,100 @@ const CODES: readonly unknown[] = [
   "too_slow",
   "failed",
 ] satisfies readonly MarkdownWarning[];
+const FAILED: MarkdownResult = { ok: false, code: "failed" };
 
 /**
- * The thread is not trusted more than the file that it read, so its answer has one of the two known
+ * The child is not trusted more than the file that it read, so its answer has one of the two known
  * shapes or counts as a failure. This cannot tell whether the HTML is sanitised.
  */
-function toResult(answer: unknown): MarkdownResult {
+function toResult(text: string): MarkdownResult {
+  let answer: unknown;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    // The error is dropped on purpose, here and below: its text could quote the source.
+    return FAILED;
+  }
   if (typeof answer === "object" && answer !== null) {
     const { ok, html, code } = answer as Record<string, unknown>;
     if (ok === true && typeof html === "string") return { ok, html: html as SanitisedHtml };
     if (ok === false && CODES.includes(code)) return { ok, code: code as MarkdownWarning };
   }
-  return { ok: false, code: "failed" };
+  return FAILED;
 }
 
-/** One thread for one document, so nothing of a hostile file is left for the next one. */
+/** `undefined` when the system gives no process, for example because it has no memory for one. */
+function start({ url, execArgv }: ThreadFile, memoryMb: number) {
+  try {
+    const child = spawn(
+      process.execPath,
+      [`--max-old-space-size=${memoryMb}`, ...execArgv, fileURLToPath(url)],
+      {
+        // The parser needs none, and those of this process hold secrets. The types of Next.js ask for
+        // NODE_ENV in each environment.
+        env: {} as NodeJS.ProcessEnv,
+        // Its errors are not read, because they could quote the source. The last one is a pipe that
+        // only closes when this process ends, which `render.worker.ts` waits for.
+        stdio: ["pipe", "pipe", "ignore", "pipe"],
+        // A group of its own, so that Ctrl+C in a terminal does not turn a good file into a failure.
+        detached: true,
+      },
+    );
+    child.on("error", () => {});
+    return child.pid === undefined ? undefined : child;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Gives the answer of a child that ended well. Anything else is a failure. */
+function answerOf(child: ChildProcess): Promise<MarkdownResult> {
+  const { promise, resolve } = Promise.withResolvers<MarkdownResult>();
+  const parts: Buffer[] = [];
+  let size = 0;
+  child.stdout?.on("data", (part: Buffer) => {
+    size += part.length;
+    if (size > MAX_ANSWER_BYTES) resolve(FAILED);
+    else parts.push(part);
+  });
+  child.once("close", (code) => {
+    resolve(code === 0 ? toResult(Buffer.concat(parts).toString()) : FAILED);
+  });
+  return promise;
+}
+
+/**
+ * One process for one document, so nothing of a hostile file is left for the next one, and no file can
+ * end this process. V8 ends a whole process when one large array reaches the heap limit, as the
+ * parser's list of events does. A thread would take the worker with it.
+ *
+ * The process has ended when the result is there, so two of them never use memory at the same time.
+ */
 export async function renderInThread(
   markdown: string,
   file: RepositoryFile,
   limits = LIMITS,
   thread = threadFile(import.meta.url),
 ): Promise<MarkdownResult> {
-  const input: ThreadInput = { markdown, file };
-  const worker = new Worker(thread.url, {
-    name: "markdown",
-    workerData: input,
-    execArgv: thread.execArgv,
-    // The parser needs none. This hides no secret from hostile code in the thread, which could still
-    // read the variables of the process, its files and the network.
-    env: {},
-    resourceLimits: { maxOldGenerationSizeMb: FATAL_LIMIT_MB },
-    // Kept from the log, because it could quote the source.
-    stdout: true,
-    stderr: true,
-  });
-  const { promise, resolve } = Promise.withResolvers<MarkdownResult>();
+  const { promise: tooSlow, resolve } = Promise.withResolvers<MarkdownResult>();
   const timer = setTimeout(() => resolve({ ok: false, code: "too_slow" }), limits.timeMs);
-  const watch = setInterval(() => {
-    worker.getHeapStatistics().then(
-      ({ used_heap_size: used }) => {
-        if (used > limits.memoryMb * MB) resolve({ ok: false, code: "failed" });
-      },
-      // The thread does not run yet or any more, and its events below decide.
-      () => {},
-    );
-  }, WATCH_INTERVAL_MS);
-  worker.once("message", (answer) => resolve(toResult(answer)));
-  // The error is dropped on purpose: its text could quote the source.
-  worker.once("error", () => resolve({ ok: false, code: "failed" }));
-  worker.once("exit", () => resolve({ ok: false, code: "failed" }));
+  const child = start(thread, limits.memoryMb);
+  if (!child) {
+    clearTimeout(timer);
+    return FAILED;
+  }
+  const ended = new Promise((done) => child.once("exit", done));
+  // A child that ends early breaks its pipes. How it ended decides, not the pipe.
+  for (const stream of child.stdio) stream?.on("error", () => {});
+  const input: ChildInput = { markdown, file };
+  child.stdin?.end(JSON.stringify(input));
   try {
-    return await promise;
+    return await Promise.race([answerOf(child), tooSlow]);
   } finally {
     clearTimeout(timer);
-    clearInterval(watch);
-    // Not awaited: the caller gets its answer in time, also when the thread takes long to stop.
-    void worker.terminate();
+    // No process can ignore this signal. For one that has ended it does nothing.
+    child.kill("SIGKILL");
+    for (const stream of child.stdio) stream?.destroy();
+    await ended;
   }
 }

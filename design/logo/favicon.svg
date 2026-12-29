@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="DevBoard">
+  <title>DevBoard</title>
+  <!-- Small-size drawing on the 16 px grid. Tile: primary light (color.indigo.600); mark: primary-foreground light (color.indigo.50). -->
+  <rect width="16" height="16" rx="3" fill="#3453d3"/>
+  <g fill="#f8fafe">
+    <path d="M3 2H7A6 6 0 0 1 12.2 5H3Z"/>
+    <path d="M3 6H8V10H3Z"/>
+    <path d="M3 11H12.2A6 6 0 0 1 7 14H3Z"/>
+    <circle cx="11" cy="8" r="2"/>
+  </g>
+</svg>

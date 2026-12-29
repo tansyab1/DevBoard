@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="DevBoard">
+  <title>DevBoard</title>
+  <!-- Symbol: primary light. -->
+  <g id="symbol" fill="#3453d3">
+    <path d="M48 16H208A32 32 0 0 1 240 48V104H224V120H171.3L112 60.7L89.4 83.3L126.1 120H32V104H16V48A32 32 0 0 1 48 16Z"/>
+    <path d="M32 136H126.1L89.4 172.7L112 195.3L171.3 136H224V152H240V208A32 32 0 0 1 208 240H48A32 32 0 0 1 16 208V152H32Z"/>
+  </g>
+</svg>

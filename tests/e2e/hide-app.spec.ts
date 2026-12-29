@@ -1,8 +1,9 @@
 import type { Page } from "@playwright/test";
-import { removeApps, storeApps } from "./support/apps";
+import { answerVisits, removeApps, storeApps } from "./support/apps";
 import { expect, test } from "./support/test";
 
 test.use({ app: "signed-in" });
+test.beforeEach(({ page }) => answerVisits(page));
 test.afterEach(({ stack }) => removeApps(stack));
 
 const row = (page: Page, index: number) =>
@@ -12,7 +13,7 @@ const nameLink = (page: Page, name: string) =>
 const nameAt = async (page: Page, index: number) =>
   (await row(page, index).locator("[data-slot=app-link]").innerText()).split(/\s/)[0] ?? "";
 const actions = (page: Page, name: string) =>
-  page.getByRole("button", { name: `Actions for octo-labs/${name}` });
+  page.getByRole("button", { name: `Actions for octo-labs/${name}`, exact: true });
 const toastText = (page: Page, text: string | RegExp) =>
   page.getByRole("region", { name: "Notifications" }).getByText(text);
 

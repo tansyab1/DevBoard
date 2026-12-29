@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
-import { removeApps, storeApps } from "./support/apps";
+import { answerVisits, removeApps, storeApps } from "./support/apps";
 import { expect, test } from "./support/test";
 import { expectNoOverflow } from "./support/widths";
 
 test.use({ app: "signed-in" });
+test.beforeEach(({ page }) => answerVisits(page));
 
 const HEIGHT = 900;
 /** Everything but the scripts and styles that load on demand. */

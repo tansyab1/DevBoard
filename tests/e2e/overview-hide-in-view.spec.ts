@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { removeApps, storeApps } from "./support/apps";
+import { answerVisits, removeApps, storeApps } from "./support/apps";
 import { expect, test } from "./support/test";
 
 /* Hide and Undo (T-077) in a list that the toolbar (T-076) has searched, filtered and sorted. */
@@ -38,6 +38,7 @@ async function undo(page: Page) {
 }
 
 test.beforeEach(async ({ page, stack }) => {
+  await answerVisits(page);
   await storeApps(stack, 60);
   await page.setViewportSize({ width: 1440, height: 900 });
 });

@@ -183,17 +183,23 @@ describe("a route handler", () => {
     expect(problemsOf(file, source("DELETE"))).not.toEqual([]);
   });
 
-  test("only the sign-in callback may read its query without the check of the kit", () => {
+  test("only the two routes of the sign-in may read their query without the check of the kit", () => {
     const source = (path: string, field: string) =>
       `${KIT}export const GET = defineRoute({ route: "${path}", access: "public", ${field}, handler });`;
-    const callback = "app/auth/github/callback/route.ts";
-    const start = "app/auth/github/start/route.ts";
+    const refusal = "GET reads its query without a check, which only a listed route may";
 
-    expect(problemsOf(callback, source("/auth/github/callback", "rawQuery: true"))).toEqual([]);
     for (const field of ["rawQuery: true", '"rawQuery": true', "rawQuery", "rawQuery: isRaw"]) {
-      expect(problemsOf(start, source("/auth/github/start", field))).toEqual([
-        `${start}: GET reads its query without a check, which only a listed route may`,
-      ]);
+      for (const url of ["/auth/github/start", "/auth/github/callback"]) {
+        expect(problemsOf(`app${url}/route.ts`, source(url, field))).toEqual([]);
+      }
+      // Neighbours of the two are not on the list. Not being public is a problem of its own.
+      for (const url of ["/auth/github/other", "/auth/github", "/auth/github/start/other"]) {
+        const file = `app${url}/route.ts`;
+        expect(problemsOf(file, source(url, field))).toContain(`${file}: ${refusal}`);
+      }
+      // A public route that is not on the list.
+      const health = "app/healthz/route.ts";
+      expect(problemsOf(health, source("/healthz", field))).toEqual([`${health}: ${refusal}`]);
       expect(problemsOf(EVENTS, event(`${owned}, ${field}`))).toHaveLength(1);
     }
   });

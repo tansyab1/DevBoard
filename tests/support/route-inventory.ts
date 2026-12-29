@@ -39,7 +39,7 @@ export const PUBLIC_ROUTES: ReadonlyMap<string, "public" | "signature"> = new Ma
  * Routes that may read their query without the check of the kit, because their contract has no 422 for a
  * wrong one. They check it themselves, so each one needs its own tests for repeated and unknown parameters.
  */
-const RAW_QUERY_ROUTES: readonly string[] = ["/auth/github/callback"];
+const RAW_QUERY_ROUTES: readonly string[] = ["/auth/github/start", "/auth/github/callback"];
 /**
  * Files around every page, also the public ones, with what each may import beside `VIEW_ONLY`. They must
  * show nothing of the owner.

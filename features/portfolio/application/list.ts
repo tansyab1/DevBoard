@@ -181,12 +181,13 @@ function startAfter(ranked: readonly RankedApp[], [score, waiting, commit, id]: 
   return start === -1 ? ranked.length : start;
 }
 
-function evaluate(
+/** The status that counts, the sync error state and the score of an app, for the list and the breakdown. */
+function assess(
   app: StoredApp,
   settings: AppSettings | undefined,
   { serverTime: now, longPartialOutage }: Overview,
-  { syncErrorState, describeWait, linkLabels }: ListAppsParts,
-): RankedApp {
+  syncErrorState: ListAppsParts["syncErrorState"],
+) {
   const { lastCommitAt, latestRelease, unansweredItems: items } = app;
   const latestPublishedAt = latestRelease?.publishedAt ?? null;
   const syncError = syncErrorState(app, longPartialOutage ? [longPartialOutage] : [], now);
@@ -195,6 +196,36 @@ function evaluate(
     { status, items, hasSyncError: syncError !== null, latestPublishedAt, lastCommitAt },
     now,
   );
+  return { status, syncError, attention };
+}
+
+/** The score breakdown (R-014) of a visible app, or `null` if there is no such app. */
+export async function explainAttention(
+  appId: string,
+  { readOverview, syncErrorState }: Pick<ListAppsParts, "readOverview" | "syncErrorState">,
+): Promise<{
+  breakdown: Pick<Attention, "score" | "isArchived" | "lines">;
+  serverTime: Date;
+} | null> {
+  const overview = await readOverview("visible");
+  const app = overview.apps.find(({ id }) => id === appId);
+  if (!app) return null;
+
+  const settings = await readAppSettings([appId]);
+  const { attention } = assess(app, settings.get(appId), overview, syncErrorState);
+  const { score, isArchived, lines } = attention;
+  return { breakdown: { score, isArchived, lines }, serverTime: overview.serverTime };
+}
+
+function evaluate(
+  app: StoredApp,
+  settings: AppSettings | undefined,
+  overview: Overview,
+  { syncErrorState, describeWait, linkLabels }: ListAppsParts,
+): RankedApp {
+  const { status, syncError, attention } = assess(app, settings, overview, syncErrorState);
+  const { serverTime: now } = overview;
+  const { lastCommitAt, latestRelease, unansweredItems: items } = app;
   const { score, oldestWaitingSince } = attention;
   const { id, name } = app;
   const waitingItems = (kind: AttentionItem["kind"]) =>

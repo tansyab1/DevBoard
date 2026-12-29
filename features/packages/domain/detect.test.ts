@@ -56,14 +56,27 @@ describe("the name rules", () => {
   const isNpm = (name: string) => hasValidName({ registry: "npm", name });
   const isPypi = (name: string) => hasValidName({ registry: "pypi", name });
 
-  test.each(["a", "7zip-min", "lodash.merge", "a_b-c.d", "@demo/kit", "@demo/_x", "x".repeat(214)])(
-    "npm can have %s",
-    (name) => expect(isNpm(name)).toBe(true),
-  );
+  test.each([
+    "a",
+    "JSONStream",
+    "aB",
+    "X".repeat(214),
+    "7zip-min",
+    "lodash.merge",
+    "a_b-c.d",
+    "@demo/kit",
+    "@demo/_x",
+    "x".repeat(214),
+  ])("npm can have %s", (name) => expect(isNpm(name)).toBe(true));
 
   test.each([
     "",
-    "Demo",
+    "@Demo/kit",
+    "@demo/Kit",
+    "@demo/kiT",
+    "Demo kit",
+    "\u212A",
+    "Node_Modules",
     ".demo",
     "_demo",
     "-",

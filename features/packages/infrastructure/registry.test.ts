@@ -70,6 +70,14 @@ test("a name with a scope is one part of the path, and PyPI is asked for the nor
   ]);
 });
 
+test("npm is asked for a name with capitals as it is written", async () => {
+  const old = { registry: "npm", name: "JSONStream" } as const;
+  fake.control.putPackage({ ...old, versions: ["1.3.5"] });
+  fake.control.putPackage({ registry: "npm", name: "jsonstream", versions: ["1.0.3"] });
+  expect(await lookUp(old)).toEqual({ status: "found", version: "1.3.5" });
+  expect(requests()).toEqual(["npm /JSONStream/latest"]);
+});
+
 test("requests go only to the two registry hosts", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.reject(new Error()));
   const config = {

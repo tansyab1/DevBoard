@@ -1,4 +1,4 @@
-# Implementation Report — DevBoard (in progress, 65 of 171 tasks done)
+# Implementation Report — DevBoard (in progress, 71 of 171 tasks done)
 
 Only results that exist are recorded. "Open" means not done yet, "not run" means that the check has no result.
 
@@ -37,7 +37,9 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-032 | NR-012, NR-005 | done | open, nothing pushed | Against a stub `115 failed (115)`. One late test was never seen red for the right reason | `116 passed`; `outbound.ts` 100% lines and branches; 17 mutations of the rules all found; `pnpm check` (2187 passed) and `build` exit 0. No call went to a real service. Commit 417bf20; lint scope closed later, see below |
 | T-033 | NR-023 | done | open, nothing pushed | Module missing, then `20 failed \| 2 passed (22)` against a stub. The two were never seen red at run time | `22 passed`; 100% lines and branches; `pnpm check` (999 passed) and `build` exit 0. The producers follow in their own tasks. Commit 65611fd |
 | T-041 | NR-007 | done | open, nothing pushed | Lint `7 failed \| 57 passed (64)`; against stubs `46 failed \| 4 passed (50)`. The 4, three "allowed import" cases and one late test were never seen red | `115 passed`; 100% lines and branches; `pnpm check` (2132 passed) and `build` exit 0. The real command wrote files with mode 0600 and refused to overwrite. "Sealed key" is tested on functions, not on a process (T-038). Commit cf2abb4 |
-| T-042 | R-003, NR-007 | done, **against the fake GitHub only** | open, nothing pushed | The commits give no RED run | Part of the full run on 3630337 (section 2). `tokens.test.ts` 33, `app-jwt.test.ts` 2. Nothing calls `drop()` yet: giving back the tokens is T-169. Commits 5cb17ad, c76fbca, a285db9, merged in 7ebe975; changed twice after reviews, see below |
+| T-042 | R-003, NR-007 | done, **against the fake GitHub only** | open, nothing pushed | The commits give no RED run | Part of the full run on 3630337 (section 2). `tokens.test.ts` 33, `app-jwt.test.ts` 2. Nothing calls `drop()` yet: giving back the tokens is T-169. Commits 5cb17ad, c76fbca, a285db9, merged in 7ebe975; changed twice after reviews, see below. Later fix 6198487, merged in 9492a4e: replaced tokens stay known some minutes past their end, so that `drop()` names them too |
+| T-043 | R-031, NR-005, NR-016 | done, **nothing uses it before T-153** | open, nothing pushed | Reported by the builder: 92 failed, 8 passed; in the round after the review 43 of 73 failed | Part of the full run on cfe73ba (section 2). Commits 10bd9df, 3a9d217, merged in 1be4cd5. Changed by two reviews: 410c9d0, e07e982, 1b694b2, f155cb9, merged in 1e9798e |
+| T-044 | R-032 | done, **sends and stores nothing before T-153** | open, nothing pushed | Reported by the builder: 30 failed, 1 passed; after the review 17 failed, 32 passed | Part of the full run on cfe73ba (section 2). Commit 47d4435, merged in 8a328b4. Changed after its reviews: 1890572 (d40e521), 08d712c (7cf1e17), a7d4ddf (187c602) |
 | T-143 | NR-001, NR-025 | done | open, nothing pushed | Against the unmodified shadcn source `57 failed \| 19 passed (76)`; the 19 were never seen red. The initials covered a loaded picture, found in Chrome: `1 failed \| 43 passed (44)` | `76 passed`; 100% lines and branches; `pnpm check` (1573 passed) and `build` exit 0. Checked by hand in Chrome 159. Commit 93b1c0b |
 | T-144 | NR-001, NR-025 | done | open, nothing pushed | Against stubs `80 failed \| 10 passed (90)`; the 10 were never seen red | `90 passed`; 8 mutations all found; 99% lines, 91.8% branches; `pnpm check` (1827 passed) and `build` exit 0. Chromium 161: axe 0 violations. Commit dab7155 |
 | T-151 | NR-021 | done | open, nothing pushed | Against stubs `92 failed \| 1 passed (93)`, then `1 failed \| 93 passed (94)`. The one was never seen red | `94 passed`; `coverage:branches` and `coverage:critical` exit 0. `coverage:diff` not run: `diff-cover` is not installed. Commits 0368204, b347bfb |
@@ -60,6 +62,7 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-035 | R-041, R-045 | done, **theme tiles with icons instead of previews** | open, nothing pushed | Against stubs `59 failed \| 10 passed (69)`. The E2E tests had no RED before the code; with the class of the server and the script removed, 4 of 4 dark flash tests failed | `pnpm check` (3960 passed), integration 35 and `build` exit 0; new code 100% lines, 86.7% branches. E2E in three engines: 50 of 51, the one failure in the sign-in of the harness; on merged code all passed (section 2). Only a cookie sets the density so far, and no table uses it. Commits de7afa3, 23c7031, merged in 9b98ca4 |
 | T-037 | NR-013, NR-016 | done | open, nothing pushed | On plain pg-boss: integration `28 failed \| 6 passed (34)`, unit `10 failed \| 28 passed (38)`. `fields.ts`, `define-job.ts` and later tests had no RED | `78 passed` (33 integration, 45 unit); 100% lines, 98.7% branches; 7 mutations all found; `pnpm check` (3116 passed) and `build` exit 0. Three runs ended because Docker was slow. Commit 0cf9224, merged in effcb73 |
 | T-038 | R-033, NR-020 | done | open, nothing pushed | Against a naive worker: integration `27 failed \| 8 passed (35)`, unit `14 failed \| 9 passed (23)`. The TLS test, `context.test.ts` and the system test were never seen red | `59 passed`; `worker/` 100% lines and branches; `test:system` 40, `pnpm check` (3356 passed) and `build` exit 0. Two real processes took over from each other after an ended connection, `SIGKILL` and a restart. Commits df6c193, 253e055, merged in 5106b81 |
+| T-039 | R-033 | done | open, nothing pushed | Reported by the builder: 6 failed, 1 passed | Part of the full run on cfe73ba (section 2). The proof is `tests/integration/worker-stop.test.ts`. Commit cc1e46d, merged in 77ae737 |
 | T-040 | R-033, NR-016 | done | open, nothing pushed | Unit `8 failed (8)`, integration `5 failed \| 2 passed (7)`, lint 3 failed, and the health test failed. "Every queue exists with its policy" and "…queues no tick" were never seen red | 8 unit, 7 integration and 104 lint tests passed; run with coverage 3987 passed; `test:system` 43, `pnpm check` (3528 passed) and `build` exit 0. Commits 43559c6, 63fb65f, e8decda, merged in aef12f2 |
 | T-069 | R-011 | done | open, nothing pushed | Against a stub `40 failed \| 1 passed (41)`; the one compares types only | `41 passed`; 100% lines and branches; `pnpm check` (3261 passed) and `build` exit 0. Commit 554e988, merged in 4b591bb |
 | T-070 | R-013, R-015 | done | open, nothing pushed | Against a stub `48 failed \| 9 passed (57)`; the 9 are a type test and "off" cases. "Answered by the owner" was never seen red | `57 passed`; 100% lines and branches; 21 planted faults found; `pnpm check` (3459 passed) and `build` exit 0. Commit 290d59e, merged in 1d0ac5c |
@@ -74,8 +77,12 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-156 | R-032, R-031, NR-017 | done, **nothing writes the columns yet (T-157)** | open, nothing pushed | The commits give no RED run | Part of the full run on 3630337 (section 2). Commits 316aac3, 40d7b04, merged in b43462d |
 | T-158 | R-033, NR-016 | done | open, nothing pushed | Against the stub `21 failed \| 2 passed (23)`; the 2 were never seen red | `23 passed`; `worker/` 100% lines and branches; checks as for T-040. Commit f617066, merged in aef12f2 |
 | T-159 | R-046, R-039, NR-016 | done | open, nothing pushed | The tests were committed before the fix (d56a6f5): three writers that take turns kept "Sign out everywhere" waiting until its limit of 5 s, and the route answered 500. The commit gives no count | Part of the full run on 3630337 (section 2). Commits d56a6f5, 037d2b8, e9b36d4, merged in 7781fdb; tests added after the review (c00050d, 0d55a5b, be1663a), merged in 1f9f64b |
+| T-160 | NR-009, NR-011 | **open again**, one high finding of the security review (section 6) | open, nothing pushed | Reported by the builder: 4 failed, 6 passed. The fault: Caddy answered a foreign host with an empty 200, and `TRACE` reached `web` | Part of the full run on cfe73ba (section 2), tested in `test:system`. Commits 08649fd, 4f9edae, merged in cfe73ba |
 | T-161 | NR-009 | done | open, nothing pushed | The commits give no RED run. The fault: a flood over more than 5,000 IPv6 networks made every new IPv4 client share one counter | Part of the full run on 3630337 (section 2). `rate-limit.test.ts` 67. Commit 14a9fb0, merged in b115bf6 |
-| T-165 | NR-016, NR-020 | done | open, nothing pushed | The commits give no RED run. The fault: Docker killed `worker` after 10 s, although its jobs get 25 | Part of the full run on 3630337 (section 2); the stop is tested in `test:system` with a real container that needs its whole time. Commits a58710f, 1fabe92, merged in 2ab805f |
+| T-162 | R-021, NR-010, NR-017 | done, **nothing writes the columns yet (T-052)** | open, nothing pushed | Reported by the builder: 3 of 3 failed | Part of the full run on cfe73ba (section 2). Migration `0005_release_notes`; both columns are empty for existing releases. Commit c9fb8cd, merged in 315c7e0 |
+| T-165 | NR-016, NR-020 | done | open, nothing pushed | The commits give no RED run. The fault: Docker killed `worker` after 10 s, although its jobs get 25 | Part of the full run on 3630337 (section 2); the stop is tested in `test:system` with a real container that needs its whole time. Commits a58710f, 1fabe92, merged in 2ab805f. Later fix 3715a6a, merged in 9d404e1: PostgreSQL ends the statements of pg-boss when their worker has died |
+| T-170 | NR-001, NR-019 | done | open, nothing pushed | Reported by the builder: 5 of the first 6 new harness tests failed, and the test of the tooltip in 3 of 3 runs. Causes: axe started in the last frames of the fade-out of a tooltip, and Chromium cut connections when a Docker network came or went. The settled colours are right | Part of the full run on cfe73ba (section 2). Commits cc23019, fc7c536, merged in 1d8e41e. Reported by the builder, on fc7c536 before the merge: `playwright test --project=a11y inbox-item-height --repeat-each=20` gave 160 passed, the test at line 186 in 20 of 20 runs. The log is not in the repository |
+| T-171 | R-002, NR-003 | done, **never tried with the real GitHub (T-136)** | open, nothing pushed | Reported by the builder: three listed tests or cases failed on the old code. The others guard existing behaviour and were proven with planted faults | Part of the full run on cfe73ba (section 2). `/access-denied` 174.08 kB. Commits b03172e, 5e80bb3, f1642a0, merged in 784d5ef |
 
 **After the merge of the four branches (6b017b8), `pnpm check` was red:** the package list of T-002 lacked `@tailwindcss/postcss`, which a test of T-004 imports. The list missed ten development packages, because its test looked in one direction only. Commit 857a447 fixes the list and compares it with `devDependencies` in both directions.
 
@@ -260,15 +267,23 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 |---|---|---|
 | T-027, T-141 and the fixes of the eighth review | None | The reviewer ran no container tests |
 | T-042 | 1 medium: the tokens could not be dropped. 4 low | Fixed in 72cd534, merged in a3563c1 |
-| T-042, second look at 72cd534 | 2 low | Fixed in cc3e316, merged in aa67f71. **No reviewer has seen cc3e316** |
+| T-042, second look at 72cd534 | 2 low | Fixed in cc3e316, merged in aa67f71. cc3e316 was reviewed later that day |
 | T-159 | 1 medium: a gap in the tests | Fixed in c00050d |
 | T-159 | Low: `/readyz` with a full pool | Refuted by a measurement, 503 after 2,013 ms. A test covers it now (0d55a5b, be1663a) |
 | T-159 | Low: reads can wait while a deletion waits, 3.4 s in a trial | Accepted, see section 6 |
 | T-159 | Low, not yet possible: `boss.send` in `platform/jobs/send.ts`, line 39, can need a second connection when its cache is empty | **Open** until `web` starts to send jobs, see section 6 |
 | T-011 | 3 low, and 1 of 28 planted faults that survived | Two fixed in c20616b, among them the error page of the build, which every cache could keep for a year. The third is the address of the webhook before its route exists; it is part of T-102. The planted fault has a test now |
 | Texts of the accepted proposals (c5dff5c to a52a908) | 6 medium, 7 low | Fixed in the documents, or decided by the user since |
+| T-156, T-161, T-165, T-039, cc3e316, and five older commits | None of medium or higher. 2 low | Fixed in 3715a6a and 6198487 |
+| T-043 | 2 medium, 7 low | Fixed in 410c9d0 and e07e982, except L7, which is a note for T-169 |
+| T-043, second review | Two tests that clashed with the breaker, and low points | Fixed in f155cb9 |
+| T-044 | 4 medium, and low points | Three of the medium fixed in 1890572. **The fourth is a question to the user** (section 6) |
+| T-044, second look | 3 medium | One fixed in 08d712c, one partly there and partly a note for T-153, one a note for T-153. An instruction of the coordinator for the kind of a pause contradicted rule 5 of R-032; corrected in a7d4ddf |
+| T-171 | None of medium or higher | Merged |
+| T-160 | 1 high: a request with `Upgrade: websocket` to an address without a route is never answered. 1 low: other spellings of the webhook path get its large body limit | **Open.** T-160 is open again and builds both fixes |
+| f155cb9, 08d712c, a7d4ddf, 6198487, 3715a6a | No confirmed defect. 32 of 33 planted faults were caught, four of them only by a run that hangs. Missed: nothing notices when `withoutApp` in `gateway.ts` drops `expectedAt` | T-153 gets the missing test, and one for a pause that might never end (section 6). Not checked: a public name, a real certificate authority, PostgreSQL itself |
 
-**No independent review** has covered T-156, T-161 and T-165, or cc3e316, the last fix of T-042. The eighth review does not name 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
+**No independent review** has covered T-162 and T-170. The review of T-045 is running and has no result yet. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
 
 **Fixes of the test tools:**
 
@@ -293,28 +308,28 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 All other tasks: open, see `specs/tasks.md`.
 
 ## 2. Checks actually run
-State of 3630337, run locally by the coordinator on Node 24 with pnpm 10, all in one run except where a row says otherwise.
+State of cfe73ba, in a checkout of its own, run locally by the coordinator on Node 24 with pnpm 10, all in one run except where a row says otherwise.
 
 | Check | Command | Result | Output / log |
 |---|---|---|---|
-| Format, lint, typecheck, tokens, unit, component | `pnpm check` | pass | `Test Files 170 passed (170)`, `Tests 4278 passed (4278)` |
-| Integration | `pnpm test:integration` | pass | `Test Files 27 passed (27)`, `Tests 565 passed (565)` |
-| Coverage, with integration | `pnpm test:coverage` | pass | `Test Files 197 passed (197)`, `Tests 4843 passed (4843)`. Branches 95.43% (3,489 of 3,656) |
-| Changed branches | `pnpm coverage:branches` | pass | 95.43%, minimum 80% |
+| Format, lint, typecheck, tokens, unit, component | `pnpm check` | pass | `Test Files 178 passed (178)`, `Tests 4534 passed (4534)` |
+| Integration | `pnpm test:integration` | pass | `Test Files 30 passed (30)`, `Tests 593 passed (593)` |
+| Coverage, with integration | `pnpm test:coverage` | pass | `Test Files 208 passed (208)`, `Tests 5127 passed (5127)`. Branches 95.73% (3,752 of 3,919) |
+| Changed branches | `pnpm coverage:branches` | pass | 95.73%, minimum 80% |
 | Critical code | `pnpm coverage:critical` | pass | 69 files, every line and branch |
 | Build | `pnpm build` | pass | No warning |
 | Migrations | `pnpm db:check` | pass | `Tests 41 passed (41)` |
-| Whole stack | `pnpm test:system` | pass | `Tests 65 passed (65)` |
-| E2E | `pnpm test:e2e`, browsers in the container | pass | 111 passed, 18 skipped (tests for one engine only). They test the harness, the sign-in, the theme and both sign-outs, not a journey |
-| Accessibility (axe) | `pnpm test:a11y`, and part of `pnpm check` | pass | 16 passed in Chromium. In jsdom without contrast and landmark regions. **One of the tests is not stable:** `inbox-item-height.spec.ts` passed this time, and T-170 repairs it |
+| Whole stack | `pnpm test:system` | pass | `Test Files 3 passed (3)`, `Tests 71 passed (71)` |
+| E2E | `pnpm test:e2e`, browsers in the container | pass | 122 passed, 28 skipped: 14 tests of the harness are for Chromium only, and are skipped in Firefox and WebKit. They test the harness, the sign-in, the theme and both sign-outs, not a journey |
+| Accessibility (axe) | `pnpm test:a11y`, and part of `pnpm check` | pass | 17 passed in Chromium. In jsdom without contrast and landmark regions. T-170 has repaired the test that was not stable |
 | Visual regression | `pnpm test:visual` | pass | 4 passed, on a seeded page and not on the product |
-| Bundle size | `pnpm size` | pass | JS, gzip: `/sign-in` 139.59 of 150 kB, **`/` 257.3**, `/access-denied` 174.09, `/_not-found` 137.95 of 300 kB |
+| Bundle size | `pnpm size` | pass | JS, gzip: `/sign-in` 139.58 of 150 kB, **`/` 257.3** and `/access-denied` 174.08 of 300 kB |
 | Tokens, API contract | `tokens:check`, `api:lint`, `api:types:check` | pass | `FAILURES: 0`; 5 known warnings |
 | Dependency audit | `pnpm audit --audit-level high` | pass | No high or critical advisory. The moderate one is in section 6 |
 | Web vitals | `pnpm test:lighthouse` | pass at 23467b6 only | `/` with the empty shell of that time, median of 5: performance and accessibility 100, LCP 0.91 s, TBT 14 ms, CLS 0. One of the five had a TBT of 2,099 ms. The author of 5f639f8 ran it again on a branch that holds T-034, T-035 and T-112: exit 0, no values reported |
 | Load | `pnpm test:load` | **exit 1, as expected**, at 23467b6 | No load test exists yet (T-065, T-129). The proof of the harness passed |
 | Leftover stubs, M0 | `pnpm stubs:check M0` | pass | Exit 0 |
-| Leftover stubs, M1 | `pnpm stubs:check M1` | pass, also with the new `done` marks | Exit 0. All tasks of M0 and M1 are done, so CI runs it with `M1` now |
+| Leftover stubs, M1 | `pnpm stubs:check M1` | pass | Exit 0. All tasks of M0 and M1 are done, so CI runs it with `M1` |
 | Specification | `orchestrator.py check specification`, `orchestrator.py validate` | pass | Exit 0 |
 | Secret scan | gitleaks | pass in T-003 and T-140 | Exit 0 at 79c8f6c, no leaks at 75db5cb. Not run on the later commits; the CI job has not run yet |
 
@@ -353,6 +368,7 @@ State of 3630337, run locally by the coordinator on Node 24 with pnpm 10, all in
 | b1ccff5 | 4165 | 4693 | 528 | 41 | Every check green at the first attempt. `test:system` 62, e2e 111 (18 skipped), a11y 16, visual 4. Branches 95.32%, 65 critical files |
 | 564c2de | 4175 | 4704 | 529 | 41 | Every check green at the first attempt. `test:system` 62, e2e 111 (18 skipped), a11y 16, visual 4. Branches 95.32%, 65 critical files |
 | 3630337 | 4278 | 4843 | 565 | 41 | Every check green at the first attempt. `test:system` 65, e2e 111 (18 skipped), a11y 16, visual 4. Branches 95.43%, 69 critical files |
+| cfe73ba | 4534 | 5127 | 593 | 41 | Every check that ran was green; `coverage:diff` did not run. `test:system` 71, e2e 122 (28 skipped), a11y 17, visual 4. Branches 95.73%, 69 critical files |
 
 The logs do not name their commit. For the runs from effcb73 to 015ec34, and for b1ccff5 and 564c2de, it comes from the time of the run and of the merge.
 
@@ -385,17 +401,17 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 | NR-020 | partly | Wrong settings stop each process. A fresh clone started with production settings and answered through the proxy (T-152). The clean-machine test (T-132) is open |
 | NR-024 | partly | TLS from `web`, `migrate` and `worker` to PostgreSQL, refused connections without TLS, the rights of the runtime role and "No open port" are tested. The test of all connections was red on 256aa22 and is green since 6bae3cc. `backup` (T-121) is open |
 | NR-008 | partly | Sign-in, sessions, their limits, the owner check, the CSRF check, the route inventory, the sign-out of one session and the endpoint of "Sign out everywhere" are tested. Open: the button (T-154) |
-| NR-009 | partly | Body limits, strict input, the rate limits of routes and pages, one trusted proxy, and requests from other sites are tested. So are the `Host` check and the limits of bodies on a production build (T-011). Open: the reference proxy (T-160) and the real webhook route (T-102) |
+| NR-009 | partly | Body limits, strict input, the rate limits of routes and pages, one trusted proxy, and requests from other sites are tested. So are the `Host` check and the limits of bodies on a production build (T-011), and slow and large bodies at the reference proxy (T-160). Open: requests with `Upgrade: websocket`, which are never answered (T-160), and the real webhook route (T-102) |
 | NR-010 | partly | The pipeline passes "XSS fixture set" and "Images" for Markdown, and "Limits" without the YAML case. "A new pipeline version" (T-051) is open |
 | NR-014, NR-023, NR-017 | partly | The logger, the console guard, the recorder of the eight security events, and the migrations with up, down, up are tested. The log test over all containers (T-120) and the schemas of later tasks are open |
 | NR-013, NR-016 | partly | Tables, deletion by foreign keys, planner samples, the order of locks, and jobs that store only IDs and codes are tested. The work of the jobs, the purge and the deletion itself are open |
 | R-039 | partly | "Nothing writes data back" is proven for the lock, a heartbeat, a sign-in and the last use of a session. Each other writer proves its own case |
 | R-036 | partly | The freshness indicator is tested as a component. The screens are open |
-| R-001, R-002 | partly | The sign-in, S0 and S0b are tested against the fake GitHub, also as a round trip in Chromium. Open: the real GitHub, the account picker (T-171) |
+| R-001, R-002 | partly | The sign-in, S0 and S0b are tested against the fake GitHub, also as a round trip in Chromium. So is the request for GitHub's account picker (T-171). Open: the real GitHub |
 | R-003 | partly | `github:register` works against the stand-in. Open: the real GitHub (T-136), and the check of the installation at run time (T-058). Tokens with other permissions than the four are discarded (T-042) |
 | R-011, R-013, R-015 | partly | The rules are tested as functions. The query and the screens (T-071 to T-073) are open |
 | R-028 | partly | `InboxItem` meets the 16 px with new skeleton heights, which the approved text does not have yet (section 7). The page (T-095) is open |
-| R-033 | partly | One worker at a time, take-over, shutdown, heartbeat and registered queues are tested. The work of the jobs is open |
+| R-033 | partly | One worker at a time, take-over, shutdown, heartbeat, registered queues and the record of stops of over 10 seconds (T-039) are tested. The work of the jobs is open |
 | R-038 | partly | The sign-out from the owner menu is tested in three engines. Open: below 768 px (T-154) |
 | R-041 | partly | Light, Dark and System without a flash, a second tab and refused cookies are tested in three engines. Open: the choice in Settings (T-104) and the previews in the tiles |
 | R-042 | partly | All nine events can be stored, and the browser route works. Of the producers only the sign-in is connected |
@@ -403,7 +419,7 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 | R-045 | partly | The density is stored and set on the page. No table uses it (T-073), and no page offers it (T-104) |
 | R-046 | partly | The endpoint, its races with a sign-in, the notice and the event are tested, with two browsers in three engines. Open: the button and its states (T-154), and the rare case of a new sign-in in the same browser (see "For the user") |
 | NR-002 to NR-004 | partly | The tools for bundle size, web vitals and load work. Only the bundle size covers real pages; T-129 and T-065 measure the rest |
-| NR-011 | partly | TLS at the proxy is tested (T-152), and the CSP with a nonce, the security headers and the `Host` check on a production build (T-011). Open: a foreign host at the reference proxy (T-160) |
+| NR-011 | partly | TLS at the proxy is tested (T-152), and the CSP with a nonce, the security headers and the `Host` check on a production build (T-011). So are a foreign host and `TRACE` at the reference proxy (T-160) |
 | NR-012 | partly | The outbound wrapper meets its table, "Redirects" and "Slow and hanging services". The sign-in and `github:register` use it |
 | NR-007 | partly | Sealing and opening the App key are tested on functions, and the start of a real `worker` process with an unsealed, a wrong and a changed key. No table and no log line holds a token or the App key (T-042) |
 | NR-018 | partly | The catalogue, dates and ages are tested. Most screens are open |
@@ -474,7 +490,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | T-024 | Sizes are measured with gzip level 9; the server sends level 6, about 0.3 kB more per page. Parts loaded on demand do not count | No document names either (section 7) | open |
 | T-027 | Extra file `tests/integration/factories.test.ts`. The fixture uses `signInWithLock`, which plan §4.2 keeps for the real sign-in | The proof needs PostgreSQL, and the lock refuses other writes before the first sign-in | open |
 | T-029 | Changes in the route kit, the inventory and `sessions.ts`. An unknown query parameter is ignored, and the 10 minutes rest on the cookie and on GitHub | C-2; an unchecked account must not compile; RFC 6749 | Coordinator, for the kit and the inventory |
-| T-030 | **No link "What is DevBoard?"**: no document gives the address of the README | The only known address holds a personal account name | decided 2026-12-29: no link; T-171 removes the unused text |
+| T-030 | **No link "What is DevBoard?"**: no document gives the address of the README | The only known address holds a personal account name | decided 2026-12-29: no link; T-171 has removed the unused text (5e80bb3) |
 | T-030 | No visible focus ring on the two headings that get the focus on load, except in forced colours. accessibility.md §2 allows no removal | Nobody can operate a heading | open |
 | T-030 | S0b counts under the 300 kB of app screens, not the 150 kB of the sign-in page | A reading of NR-003 | open |
 | T-034 | **The sidebar cookie is built as F-18 proposes, before you decided:** `devboard_sidebar`, `open` or `closed`, one year, not `HttpOnly` | The shell needs a name and a lifetime. Each is one constant in `lib/sidebar-state.ts` | open |
@@ -488,6 +504,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | T-038 | Extra files `worker/run.ts`, `worker/context.ts` and test support; changes in the Compose files, and the mount planned for T-141 | Tests of start and stop; `worker` does not start without the authority | Coordinator, for the Compose files |
 | T-040 | Extra file `worker/handlers/make-handler.ts`; one tick at every start; a lint rule against writes past `context.write()` | ADR-0004 asks for the tick, and no later task lists the file | open |
 | T-042 | Extra file `platform/github/app-jwt.test.ts` | The test of the JWT | open |
+| T-043 | Extra files `platform/github/schemas.test.ts` and `platform/github/gateway-hardening.test.ts` | Tests of the listed `schemas.ts`, and of the findings of the review | open |
 | T-093 | Skeletons of 124 and 80 px instead of 160 and 96 | Measured, as A-SP3 asks. The widths of the list and the "standard fixture" are assumptions | open |
 | T-112 | Extra files `lib/leave-owner-pages.ts`, `features/auth/ui/owner-menu.tsx`, `features/auth/infrastructure/owner-profile.ts` and browser tests; changes in the catalogue and in one test of T-034 | The full page load after a sign-out, and the data of the menu | open |
 | T-112 | One sign-out event for each ended session, not for each request (4e40241) | A reading of NR-023 and R-038 | open |
@@ -503,6 +520,10 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | T-156 | Extra changes in `platform/db/migration-names.ts` and `tests/factories/index.ts`. The migration also fills `last_attempt_at` from `last_synced_at`, although the task says "adds two nullable columns and nothing else" | The check of the migrations needs the name. The last stored sync is the only attempt that is known | open |
 | T-158 | When the first heartbeat or the first tick cannot be written, `worker` ends with 1 and starts again | A later attempt could end pauses of the new worker | open |
 | T-159 | Extra tests in `tests/integration/health.test.ts`. Their two commits name no task | The review asked about `/readyz` | open |
+| T-160 | Extra files `tests/system/compose.test.ts` and `tests/system/support/proxy-probe.mjs` | The probe sends its large bodies to the webhook now, the only path that may have them | open |
+| T-160 | The proxy compares `Host` with the name of the TLS handshake, instead of a site for all other hosts. A client that names a foreign host in the handshake gets no connection and no 421. Port 80 has such a site | A site for all other hosts would need the port of `APP_URL` | open |
+| T-160 | The limit for all paths other than the webhook is 80 KB; the task says "a little above 64 KB" | `web` keeps the exact limit and answers a body that is only just too large | open |
+| T-171 | The start route of the sign-in reads its raw query, so the route inventory lists it beside the callback | Its contract has no 422, so an unknown value must give the ordinary sign-in | open |
 | Size of commits | Most task commits are over the 400-line target of git-workflow.md, largely through tests | One commit per task | open |
 | Standards | The authors of T-007 (all), T-009 and T-143 (security, api-design) did not open these standards | Said by the authors | open |
 
@@ -541,7 +562,10 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - While the authority of the database is not valid yet, clients refuse new connections, for 2 hours at most. A larger error of the clock makes a new authority at the next start of `db`.
 - A foreign page can still use up the limits through opened windows and `same-site` requests (sixth review, low 4).
 - The links Inbox and Settings of the shell, and `/onboarding` after the sign-in, lead to the plain 404 page of Next.js until their tasks are done.
-- "Sign in with another account" on S0b leads back to the same account, because GitHub agrees at once. Decided on 2026-12-29: T-171 makes GitHub show its account picker.
+- "Sign in with another account" on S0b asks GitHub for its account picker since T-171. This was never tried with the real GitHub (T-136).
+- **High, open: a request with `Upgrade: websocket` to an address without a route is never answered.** `next start` does not answer it, and Caddy waits without a limit. 1,000 at once were all held, without a sign-in. The fault is older than T-160, which builds the fix.
+- Low, open: other spellings of the webhook path get its large body limit at the proxy (T-160).
+- `sign-out-everywhere.spec.ts` hung once during the build of T-171. In the full run on cfe73ba it passed in all three engines; in Firefox it took 1.1 minutes under heavy load. The cause is unknown.
 - `/sign-in` has about 10 kB left of its 150 kB.
 - After a new database authority, `web` and `worker` must be restarted. A copy of the whole volume `db-data` holds the private keys; `pg_dump` does not.
 - An old worker can go on for up to about 10 s after a pause of its machine before it notices the lost lock (read, not tried).
@@ -584,25 +608,23 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | Browser tests of the components | jsdom cannot prove contrast, sizes, the drawn focus, forced colours, reduced motion, scroll lock, sticky headers, 320 px, 400% zoom, or toasts over the focus. Axe reports `aria-hidden-focus` while a Select is open: pass `{ include: '[role="listbox"]' }`. It cannot measure chart text. Hear once with a screen reader that a form error, a returning toast and a link in `Prose` are read once. `loadScenario({ at })` sets the dates of the data, not the clock; `setClock` far from real time breaks sign-in |
 | Component tests | `renderInTheme` and `focusOverrides` are in `tests/helpers/theme.tsx`. `TabsList` needs a stub of `IntersectionObserver`, as in `tabs.test.tsx`. Radix adds a hidden `select` to forms, so `getByRole("combobox", { hidden: true })` finds two. In RadioGroup tests hold the arrow key: `press(key, { delay: 30 })` |
 | Users of `callApi` | `ApiError` means that the server answered with a problem, `NoAnswerError` that the result is unknown. The limit is 15 s; T-109 passes `timeoutMs: 45_000` (R-040) |
-| Producers of usage events (T-045, T-047, T-053, T-058, T-060) | Pass the generation with which the work began, and call the port after the commit, never inside a transaction. It can wait up to 5 s. Durations must be whole numbers, or the event is lost with only a `warn` line. The app ID goes into the column `app_id` |
+| Producers of usage events (T-047, T-053, T-058, T-060) | Pass the generation with which the work began, and call the port after the commit, never inside a transaction. It can wait up to 5 s. Durations must be whole numbers, or the event is lost with only a `warn` line. The app ID goes into the column `app_id` |
 | Job handlers (T-047, T-053, T-058, T-088, T-089, T-114) | Keep the exported name and the type `MakeHandler`, and remove `@stub`. Pass on `signal`, write through `context.write()`, and throw `new JobFailure(code)` to choose a code. A job without fields has the payload `null`. Lint does not see a feature function that writes past `context.write()` |
 | Users of Alert, Card, Avatar, Skeleton | `Alert variant="destructive"` requires `announce`. `CardTitle` requires `headingLevel`. An Avatar alone needs `aria-label`, and the caller adds `?s=` for twice the size. A Skeleton `block` needs a height, and its region `aria-busy="true"` |
-| T-160 | The rules for `421` and `TRACE` in the Caddyfile are not built, and their place in the `{$APP_URL}` block is free. Next.js answers `//x`, full URLs and `TRACE` before `proxy.ts` |
 | Every task that changes `proxy.ts` or `next.config.ts` | Never set `i18n`. Both `x-nonce` and `content-security-policy` of every page request are overwritten, or the client chooses the nonce. New imports of `app/layout.tsx` go into `PUBLIC_SHELLS` of the route inventory |
 | The first task whose route in `web` queues a job | Check `platform/jobs/send.ts`, line 39: `boss.send` can need a second connection when its cache is empty, while the transaction holds the first (review of T-159) |
 | Styles of every page | Keep `style-src 'self' 'unsafe-inline'` without a nonce. Nothing was blocked in Chromium. A nonce would block the scroll lock of the overlays, and `style` attributes in server HTML. Each client file in the root layout counts toward the 150 kB of `/sign-in`. |
-| T-039 | Replace `recordWorkerStop(transaction, lastSeenAt)` in `worker/worker-stop.ts`. It runs inside the locked transaction, before the new `seen_at`. `undefined` means that there was no heartbeat: record nothing. `lastSeenAt` has milliseconds; the exact value is in `worker_state.seen_at` |
 | T-132, T-133 | Secret files must be readable for user 1000, the two files with database addresses also for 999. The sealed key has mode 0600, so set its owner. The root certificate of Caddy is `/data/caddy/pki/authorities/local/root.crt` in `proxy`. `TRUSTED_PROXY_HOPS` must match the number of proxies; a wrong number shows as early 429s. The operating guide needs `COMPOSE_FILE` without the proxy (F-14) and how to change a database password (F-16) |
 | New folders and files at the root | `.dockerignore` lets in only listed names, so add yours there |
 | T-061, T-104 and other lists with switches | Below 768 px leave 12 to 24 px between switches of different rows, or their 44 px areas overlap |
 | T-108 (theme) | On pages where the theme script does not run, `ThemeSync` of the root layout sets the theme. `global-error.tsx` replaces the root layout: it needs its own theme handling and its own small way to the text `errorPage.unexpected`, without the whole catalogue |
 | T-058 | T-042 is built: use `hasOnlyReadPermissions()` of `platform/github/tokens.ts` for the permissions of the installation. The check of ADR-0002 looks only at the token answer. According to the documentation of GitHub, that shows the requested permissions and not those of the App. `platform/github/` may not import `platform/seal`: take the key as a parameter. Give Octokit `{ request: { fetch: outbound } }`; its `RequestError` holds the address, so log it only through `platform/logging`. The key is `context.appKey`. The four permissions are in `READ_PERMISSIONS` of `tokens.ts`. An App registered at the stand-in is only handed out: sign-in and tokens belong to the fixed App 3001 |
-| T-045 | The exchange of `github:register` runs before any database exists, so it is outside the budget. |
+| Budget of GitHub's limits | The exchange of `github:register` runs before any database exists, so it is outside the budget |
 | T-047, T-103 | The hourly schedule reads the interval only when `worker` starts, also after "Delete all data". No task lists the update. T-047 must call `ticks.finished()` at the end of every tick, also while unconfigured, or `/healthz` fails after 3 minutes |
 | T-048 to T-053 | The import must keep to the approved 600 requests per minute (ADR-0005). The fake enforces only 900, so it does not notice a faster import. A field that `graphql-schema.ts` lacks is refused; add it there. Decide whether `timeout` counts as a network error for the retry of NR-005. `latestPublishedAt()` of `features/portfolio/domain/status.ts` leaves out drafts |
 | T-049, T-052, T-053 | The place of the sync cursor waits for E-1 (`apps.last_synced_at` minus 10 minutes). Do not use the newest `last_activity_at`. GitHub cannot filter pull requests by date |
 | T-051 | Only `documents.ts` may mark HTML as `SanitisedHtml`. `ref` is the commit SHA. Refuse files over 1 MB before the download. The source can hold U+0000, which PostgreSQL refuses. `renderMarkdown()` queues documents per process, so a hostile file holds it for 5 s. `RENDERER_VERSION` is 2. Only `worker` may call the pipeline. `renderer_version` is empty while nothing is rendered |
-| T-052, T-084 | `releases` has no `renderer_version` and no warning code (E-2). T-026 is merged, so an accepted E-2 needs a new small task before T-052. For release notes `ref` is the tag and `path` is empty |
+| T-052, T-084 | `releases` has the columns `renderer_version` and `warning_code` since T-162, with the types and the check of `repo_documents`. They are empty for existing releases. For release notes `ref` is the tag and `path` is empty |
 | T-052 | **Measure the largest write transaction.** One write longer than 5 s makes "Sign out everywhere" fail, also with DG-6. Above about 4 s it needs a limit of its own. |
 | T-053 | Call `applyAppSettings(tx, { appId })` right after `storeDocuments` on every stored sync. A gap in the approved plan, see IF-2. `appSync` returns two handlers, one per sync queue, with the same work. Choose a trigger code for an unhide: usage events know no `unhide`, and `manual` would count it as an on-demand refresh |
 | T-054 | Record `import_completed` through `usage/record-event` when an import run ends (IF-3). Nothing in the database prevents two active runs, so build a guard. `send` returns `queued`, `joined` or `running`, never `null`. A joined job keeps its own payload, so whatever differs must be in a table |
@@ -655,7 +677,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | T-133 | Document sealing, rotation (a new file name each time) and the deletion of the plain key. Explain `github:register`: the question at its end, `ssh -t`, the `ssh -L` line exactly as printed (with the port alone it is unsafe), that ssh must stay open until the end, and otherwise: stop, delete the App and start again; the clean-up steps, a stranger as the shown owner, replacing an App, and turning the webhook on later. `.env.example` does not mention the command yet. Explain `COMPOSE_FILE`, the restart of `web` and `worker` after a new authority, and that the clock must be right before `db` starts. For "certificate is not yet valid" check the clock of the server first: up to 2 hours it ends by itself and comes only from the authority; beyond that a start of `db` makes a new authority, and `web` and `worker` need a restart |
 | T-136 | Compare what the fake assumes: error codes and texts of GraphQL, permission for milestones, order of equal values, author of a deleted account, star pages, 404 bodies of the registries. A renamed repository is followed; use `redirect: "manual"` to see the 301. For `github:register`: does GitHub accept the loopback address, and an App without a webhook? Does its answer hold `owner.login`? Does the cookie survive the way back in Chrome, Firefox and Safari? Do the settings show four read permissions, seven events and "private"? Do the clean-up steps match? Try a second account too In `pg_stat_ssl`, `ssl = f` proves nothing while the `state` is `starting`. Under load, `tooltip.test.tsx` and the 5 s limit of the Markdown tests can fail |
 | T-138 | Add `release.yml` to the workflow test. Look at the preview keys of Next.js in the image |
-| T-153 | Store `blocked_until` and the `rate_limit` row in one transaction. The heartbeat ends rows of a killed worker. End a pause no earlier than its start, or the database refuses it |
+| T-153 | Store `blocked_until` and the `rate_limit` row in one transaction. The heartbeat ends rows of a killed worker. End a pause no earlier than its start, or the database refuses it. `specs/tasks.md` holds the rest, also the notes of T-043 to T-045 |
 | Icons, robots, a sitemap, files in `public/` | List them in `PUBLIC_METADATA` or `PUBLIC_FILES` of `tests/support/route-inventory.ts` |
 | Worker tasks | A connection held longer than 35 s, such as the lock of the worker, must not come from the shared pool. A write that waits over 5 s for a deletion fails and is repeated as a job. The runtime role cannot remove a queue or a schedule; a migration must. `joinWaiting` in `platform/jobs/send.ts` is our own SQL on `pgboss.job`, so check it at each upgrade of pg-boss |
 
@@ -681,7 +703,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - **Corrections of approved texts** that need a change proposal are in section 7.
 - Section 7 links the gaps in the approved documents to their proposal.
 
-**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; T-159, T-161 and T-165 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`.
+**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; of these, T-159, T-161, T-162, T-165, T-170 and T-171 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`.
 
 **Undecided.** Nothing below is approved:
 
@@ -690,6 +712,15 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | A-SP9 to A-SP12 | How "10%", "failing" and the G3 value are read; the page after a lost answer | None |
 | Q-1 to Q-6 of `implementation-findings-m0` | Details of IF-1 | None. The working assumptions apply; T-136 checks Q-4 |
 | RR-1 to RR-7 | Open risks | The deployment gate |
+| H | The first test with only one other healthy app: what a `rate_limit` answer means then | None named |
+| I | What `rate_limit` means for a request without an app | None named |
+| J | One shared test for failures of the same kind | None named |
+| K | The breaker stays closed when a test cannot be made. Built so in T-044 | None named |
+| L | The logo | None named |
+| M | The 5-second check of pg-boss connections in architecture §8, see section 7 | The text only; it is built (3715a6a) |
+| N | A `401` to the request for an installation token counts against no app | None named |
+| O | When all 50% are used, no test of an outage can leave until the hour of GitHub's limit resets. Built so in T-045 | None named |
+| P | How a pause ends if the App gets too many permissions during it. No token is given out then, so no test can be made, and the open breaker also stops `installation-reconcile`, the only job that can clear the status. Read in the code, not reproduced. The approved texts do not settle it | A test of T-153 |
 
 ## 7. Gaps in the approved documents
 The gaps, what the code does and the new texts are in [`document-gaps-m0`](../../openspec/changes/document-gaps-m0/proposal.md). The user accepted all its rows on 2026-12-29, and the approved documents hold them now. The rows below are closed, except C-1 to C-5, which needed no decision.
@@ -719,7 +750,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 | T-148 | F-1 to F-9 |
 | Eighth review (T-155) | DG-6 |
 
-**Rows that the code had overtaken.** The documents were written after the code where the two differ. What is still missing in the code is in the tasks T-159 to T-168, of which T-159, T-161 and T-165 are done:
+**Rows that the code had overtaken.** The documents were written after the code where the two differ. What is still missing in the code is in the tasks T-159 to T-168, of which T-159, T-161, T-162 and T-165 are done:
 - **E-6** is built in `createSession()` (0907332), not only planned for T-029.
 - **F-20:** the lint exception is gone (4e6ef13); only ADR-0006 still names it. The proposed text of IF-6 repeats it.
 - **F-22** says that a page counts "in the same counter" as reads. Built is a counter of its own with the same limit, and `500` above it (ad555fd).
@@ -728,7 +759,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 - **F-6** is built: the process ends after 28 s, and Docker waits 30 s (1fabe92). The health check of `worker` that ADR-0008 asks for exists (e8decda).
 - **F-7** is built: pg-boss in `worker` has 4 connections of its own (a58710f).
 - **F-18** is built for the sidebar (6cac88a) and the theme (de7afa3), with the proposed names, values and lifetime. The code has a third cookie, `devboard_density`, which the text does not name.
-- **IF-5b** gives Caddy 10 s for a whole body. T-022 built 60 s, and one size limit of 5.4 MB for all paths.
+- **IF-5a and IF-5b** are built (08649fd): 10 s for a whole body, a limit of 5.4 MB for the webhook and of 80 KB for every other path, 421 and 405. T-022 had built 60 s and one limit for all paths.
 
 **Approved texts that need a correction.** Still open on 2026-12-29: nothing was edited, and no proposal exists yet:
 
@@ -770,7 +801,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 | Fourth review | The contract of `/auth/*` has no real refusal, only 303, 421 and 429 | 303 to `/sign-in` |
 
 ## 8. New wording to review before the release
-212 of the 646 texts in `messages/en.json` are new wording without approval. T-016 found the first 198 by comparing the catalogue with the design documents and the requirements; T-030 added 9, T-093 2, T-034 1 and T-112 2. `{a,b}` stands for several keys. A few new words are not in that file, because they are stored in the HTML of Markdown files: "(opens GitHub)", "(opens external site)", "Done:", "To do:", "Footnotes" and "Back to reference 1" (`platform/markdown/`, F-26).
+212 of the 645 texts in `messages/en.json` are new wording without approval. T-016 found the first 198 by comparing the catalogue with the design documents and the requirements; T-030 added 9, T-093 2, T-034 1 and T-112 2. `{a,b}` stands for several keys. A few new words are not in that file, because they are stored in the HTML of Markdown files: "(opens GitHub)", "(opens external site)", "Done:", "To do:", "Footnotes" and "Back to reference 1" (`platform/markdown/`, F-26).
 
 | Namespace | Texts | Keys below it |
 |---|---|---|

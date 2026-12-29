@@ -231,7 +231,7 @@ After the decision, for the accepted items only:
 - [x] Edit the approved texts, through the stages of §4
 - [x] A-16 and A-17: change `specs/api/openapi.yaml`, then generate the types again
 - [x] A-25: correct the comment in `drizzle.config.ts`
-- [ ] DG-4: a new small task for `platform/http/rate-limit.ts` and its test. T-015, which owned them, is done. The file is critical code, so 100% of its lines and branches need tests (T-161)
+- [x] DG-4: a new small task for `platform/http/rate-limit.ts` and its test. T-015, which owned them, is done. The file is critical code, so 100% of its lines and branches need tests (T-161)
 - [ ] C-2: a note for T-029 in `specs/tasks.md`. T-029 is done, so the note would come too late
 - [x] C-1: add the solution of T-026 to this proposal, then ask the user (E-1 in §9)
 - [x] Close the rows of `docs/reports/implementation-report.md` §7
@@ -479,7 +479,7 @@ Scenario: A table with seven columns at 320 px
 After the decision, for the accepted items only:
 - [x] Edit the approved texts, through the stages above
 - [x] E-1: tests and rules in `specs/tasks.md` for T-049 (order, all pages, errors), T-052 (validator) and T-053 (limit, full pass, missing items)
-- [ ] E-2: the two columns, in `0003_content` or in a new small task before T-052 (T-162)
+- [x] E-2: the two columns, in `0003_content` or in a new small task before T-052 (T-162)
 - [ ] E-3 and E-4: `messages/en.json` and `prose.tsx`. They went to a new task, T-167, and not to T-081, because T-062 needs the texts earlier and T-082, T-084 and T-090 run beside T-081
 - [x] E-5: `500` in `specs/api/openapi.yaml`, and the route kit in the files of T-059
 - [x] E-6: one more test for T-029 (`tests/integration/sessions.test.ts`)
@@ -687,7 +687,7 @@ Scenario: A file uses up the memory
 After the decision, for the accepted rows only:
 - [x] Edit the approved texts, through the stages above
 - [x] F-14 and F-15: `.env.example`, and `COMPOSE_FILE` in the list `COMPOSE_ONLY` of `platform/config/config.test.ts`
-- [ ] F-6 and F-7: `compose.yaml` and the connections of pg-boss (T-165, because T-038 and T-040 are done)
+- [x] F-6 and F-7: `compose.yaml` and the connections of pg-boss (T-165, because T-038 and T-040 are done)
 - [ ] F-17: limits in `compose.yaml`, after the load tests (T-166)
 - [x] F-20: `eslint.config.mjs`
 - [ ] F-23: `thread.ts`, `render.worker.ts` and their tests, before the first release (T-163)
@@ -849,8 +849,8 @@ Scenario: The result is asked for while the deletion waits
 After the decision, if it is accepted:
 - [x] Edit the approved texts, through the stages above
 - [x] Add the new task to `specs/tasks.md`, before T-045 (T-159, which does the next two points)
-- [ ] First the tests: the first four scenarios in `tests/integration/instance-lock.test.ts`, the first one also through `DELETE /api/v1/sessions`. The first must fail with today's code
-- [ ] `LOCK TABLE` in `deleteWithLock()`. A wait that ends there gives `InstanceLockTimeoutError`, like the wait for the row. Correct the comment of the function
+- [x] First the tests: the first four scenarios in `tests/integration/instance-lock.test.ts`, the first one also through `DELETE /api/v1/sessions`. The first must fail with today's code
+- [x] `LOCK TABLE` in `deleteWithLock()`. A wait that ends there gives `InstanceLockTimeoutError`, like the wait for the row. Correct the comment of the function
 - [ ] The last scenario in the tests of T-110
 
 ### Risks and what was not verified

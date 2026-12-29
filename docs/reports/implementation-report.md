@@ -1,4 +1,4 @@
-# Implementation Report — DevBoard (in progress, 78 of 173 tasks done)
+# Implementation Report — DevBoard (in progress, 79 of 173 tasks done)
 
 Only results that exist are recorded. "Open" means not done yet, "not run" means that the check has no result.
 
@@ -89,8 +89,9 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-049 | R-027, R-030, NR-016 | done, **against the fake GitHub only** | open | The commits give no RED run | Part of the full run on 83538c0 (section 2). Commit 4f98e20, merged in 254138e. Later: daa58ec (3a0dfb5), and 42a05a3 (83538c0) for the first response of the owner behind a review |
 | T-163 | NR-010, R-018 | done | open | The commits give no RED run | Part of the full run on 83538c0 (section 2). Tested in `test:system` with the production image too. Commits 04c624c, 1215c5e, 2ee3456, 3016389, merged in a35a982. Changed after its review: 34e23bc, 302d76d, 79c401a (c087004), cfd64bb (a244e80) |
 | T-172 | R-010, R-011, R-018 | done, **against the fake GitHub only** | open | The commits give no RED run | Part of the full run on 83538c0 (section 2). Commit fc89db4, merged in ab77689 |
+| T-168 | NR-021 | done | open | `1 failed \| 17 passed (18)`: exactly the eight stubs were missing in the table | `18 passed`; `pnpm check` (4991 passed). It changes only `specs/tasks.md` and a unit test, so `pnpm check` covers it and it did not wait for a full run. Commit fac9ea8, merged in 21cb11d |
 
-**Merged, but open until the next full run:** T-164 (2f14466, c1a9da4), T-173 (b7744e4), T-114 (eae1549, 6422f7c) and T-167 (51f2181). As the coordinator reports, each passes `pnpm check`. T-052 (61e9550) is merged too (b466843). The full run on 83538c0 is older than all five.
+**Merged, but open until the next full run:** T-164 (2f14466, c1a9da4), T-173 (b7744e4), T-114 (eae1549, 6422f7c, b06ac05) and T-167 (51f2181). As the coordinator reports, each passes `pnpm check`. Merged too: T-052 (61e9550, in b466843), T-153 (ba96547, a0a7a48, e21c2f6, in bb024bf; d2bddda, in 060e28d) and T-051 (4b406a3, 466d3d3, in 060e28d). For T-051 a follow-up is in work, for symbolic links, binary files and `package.json`. The full run on 83538c0 is older than all seven.
 
 **After the merge of the four branches (6b017b8), `pnpm check` was red:** the package list of T-002 lacked `@tailwindcss/postcss`, which a test of T-004 imports. The list missed ten development packages, because its test looked in one direction only. Commit 857a447 fixes the list and compares it with `devDependencies` in both directions.
 
@@ -294,10 +295,13 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 | T-045 | 2 high: a clock that runs ahead, and token requests during a pause | Fixed in ce8436b, merged in 19fadbd. A `403` for a limit to a token request followed in 3249d95, merged in 39e173f. `GET /rate_limit` costs nothing now, and giving a token back needs no reserve |
 | T-163 | None of critical or high. 2 medium, 2 low, on what the parse process can reach. 20 of 22 planted faults were caught | All fixed in 34e23bc, 302d76d and 79c401a, merged in c087004. ADR-0006, architecture §10 and T13 describe the result |
 | T-048 (second look), T-049 | None of critical or high. 49 of 54 planted faults were caught | Changes in 71cf9f4 and 42a05a3 |
-| T-172, 71cf9f4, 42a05a3 | None of critical, high or medium. 1 low, about the limit of pages of a list | Being fixed |
-| T-114 | 2 medium, 4 low | Being fixed. T-114 stays open |
+| T-172, 71cf9f4, 42a05a3 | None of critical, high or medium. 1 low, about the limit of pages of a list | Fixed in ef68939, merged in 060e28d |
+| T-114 | 2 medium, 4 low | Fixed in b06ac05, merged in 8223ec0 |
+| T-114, recheck of b06ac05 | Approved. None of critical, high or medium. 1 low: a race between adding up a day and deleting its events | Being fixed |
+| T-052 (61e9550) | None of critical or high. 2 medium: results are discarded after the clock was set back, and tests are missing for some updated columns. 4 low | Both medium and one low are being fixed. Notes for later tasks are in `specs/tasks.md` (T-053, T-058) |
+| T-153 | Running, no result yet | — |
 
-**No independent review** has covered T-162 and T-170. No review of T-052, T-164, T-167 and T-173 is known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
+**No independent review** has covered T-162 and T-170. No review of T-051, T-164, T-167, T-168 and T-173 is known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
 
 **Fixes of the test tools:**
 
@@ -418,7 +422,7 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 | NR-024 | partly | TLS from `web`, `migrate` and `worker` to PostgreSQL, refused connections without TLS, the rights of the runtime role and "No open port" are tested. The test of all connections was red on 256aa22 and is green since 6bae3cc. `backup` (T-121) is open |
 | NR-008 | partly | Sign-in, sessions, their limits, the owner check, the CSRF check, the route inventory, the sign-out of one session and the endpoint of "Sign out everywhere" are tested. Open: the button (T-154) |
 | NR-009 | partly | Body limits, strict input, the rate limits of routes and pages, one trusted proxy, and requests from other sites are tested. So are the `Host` check and the limits of bodies on a production build (T-011), and slow and large bodies at the reference proxy (T-160). Open: the real webhook route (T-102). Requests with `Upgrade: websocket` are fixed at the proxy (90d84b3) and in `web` (bc351d0) |
-| NR-010 | partly | The pipeline passes "XSS fixture set" and "Images" for Markdown, and "Limits" without the YAML case. "A new pipeline version" (T-051) is open |
+| NR-010 | partly | The pipeline passes "XSS fixture set" and "Images" for Markdown, and "Limits" without the YAML case. "A new pipeline version" (T-051) is merged, but not in a full run yet |
 | NR-014, NR-023, NR-017 | partly | The logger, the console guard, the recorder of the eight security events, and the migrations with up, down, up are tested. The log test over all containers (T-120) and the schemas of later tasks are open |
 | NR-013, NR-016 | partly | Tables, deletion by foreign keys, planner samples, the order of locks, and jobs that store only IDs and codes are tested. The work of the jobs, the purge and the deletion itself are open |
 | R-039 | partly | "Nothing writes data back" is proven for the lock, a heartbeat, a sign-in and the last use of a session. Each other writer proves its own case |
@@ -569,6 +573,8 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | `caniuse-lite` 1.0.30001835 | CC-BY-4.0 | `next` directly, and `next` > `styled-jsx` > `@babel/core` > `browserslist` | Yes, browser support data |
 
 **Known limits of the merged code:**
+- **Release notes that took too long to render stay missing for a while (T-052, T-051).** By the code of today, the next sync tries once more. If that fails too, they stay missing until the releases change, the daily full pass runs, or the renderer gets a new version. No sync runs before T-053.
+- **A daily total can stay too low (T-114).** If the clock was ahead for a while, a day is added up too early. It is added up again before its events are deleted, and the higher number stays. If some of its events were deleted already and others came after that, the total is the higher number and not the sum.
 - **`github:register` over `ssh -L`:** the unsafe line is fixed (0cd1ef1). What remains: once ssh has ended, any program on the owner's computer can take the port. If the owner opens the address then, or ssh breaks while the owner is at GitHub, that program can get the secrets of the new App. Only the printed text guards against this. The command was never tried with the real GitHub (T-136).
 - **Below 768 px there is no sign-out before T-154.** The approved design puts it in Settings › Account. "Sign out everywhere" has no button at any width until then.
 - **While a deletion or "Sign out everywhere" waits, new writers and some reads wait too,** 3.4 s in a trial (T-159, accepted after the review). One write longer than 5 s can still make it fail; T-052 measures the largest one.
@@ -701,7 +707,8 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 
 **For the user:**
 - **Pushing:** the user said on 2026-12-29 that finished work is to be pushed to git regularly. The repository on GitHub is public, so every push publishes the code, the documents and the history. `standards/git-workflow.md` allows pushes to a branch, but none directly to `main`. For `build/devboard` the user allowed the SSH key `github-personal`.
-- **Decided on 2026-12-29: the guard in the nightly clean-up stays (T-114).** Without any activity in the last 14 days, `maintenance` adds up and deletes nothing, except expired sign-ins. It helps against a wrong clock for one night only. The builder had added it without an approved text; it is in architecture §6 and R-042 now. In 6422f7c the guard also stops the removal of expired sign-ins; that is part of the open fixes of T-114.
+- **Decided on 2026-12-29: the guard in the nightly clean-up stays (T-114).** If no usage event and no daily total exists for the 14 UTC days before today, `maintenance` adds up and deletes nothing, except expired sign-ins. The totals of each night count, so an idle instance whose worker runs goes on cleaning up. Before the answer you were told "after more than 14 days without any activity", which was not exact. It helps against a wrong clock for one night only. The builder had added it without an approved text; it is in architecture §6 and R-042 now. In 6422f7c the guard also stopped the removal of expired sign-ins; b06ac05 fixed that.
+- **Open question: the name of an app is still taken (T-053).** GitHub gave a new name to an app, but in DevBoard another app still has it, so the result of the sync cannot be stored. No approved text says how this counts. Suggested: no failure of the app, `installation-reconcile` is queued, and the app is tried again at its next normal slot, not at every tick.
 - **Set on GitHub** (only you can): let the workflow run once, which needs a pull request; require a pull request, linear history, and the checks **`quality`, `security` and `ci-passed`**, with "branches must be up to date before merging". `ci-passed` covers all other jobs. Then read-only permissions for workflows, and approval before those of outside contributors run.
 - **"One approval" (git-workflow.md) cannot be met by an owner who works alone,** because nobody can approve an own pull request. From memory, not looked up: private repositories on the free plan have no branch protection and a monthly limit of free minutes.
 - **CI needs an estimated 25 to 40 billed minutes per run.** The basis is about 14 minutes on this machine. The cheapest cut is to run `system` only on `main`; faults would then appear after the merge.
@@ -723,7 +730,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - **Corrections of approved texts** that need a change proposal are in section 7.
 - Section 7 links the gaps in the approved documents to their proposal.
 
-**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; of these, T-159, T-161, T-162, T-165, T-170 and T-171 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`. The last answer of the day accepted the recommendations for H to P and R to X (`open-questions-2026-12-29`). A second question followed, "Do you accept all three?", with the answer "yes": H corrected, because the first question had wrongly called "no pause" as built (T-153 changes the code); the added protections of the parse process in ADR-0006, architecture §10 and T13; and the first response of the owner, read until it is certain (T-049).
+**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; of these, T-159 to T-163, T-165, T-168, T-170 and T-171 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`. The last answer of the day accepted the recommendations for H to P and R to X (`open-questions-2026-12-29`). A second question followed, "Do you accept all three?", with the answer "yes": H corrected, because the first question had wrongly called "no pause" as built (T-153 changes the code); the added protections of the parse process in ADR-0006, architecture §10 and T13; and the first response of the owner, read until it is certain (T-049).
 
 **Undecided.** Nothing below is approved:
 
@@ -765,7 +772,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 | T-148 | F-1 to F-9 |
 | Eighth review (T-155) | DG-6 |
 
-**Rows that the code had overtaken.** The documents were written after the code where the two differ. What is still missing in the code is in the tasks T-159 to T-168, of which T-159, T-161, T-162 and T-165 are done:
+**Rows that the code had overtaken.** The documents were written after the code where the two differ. What is still missing in the code is in the tasks T-159 to T-168, of which T-159 to T-163, T-165 and T-168 are done:
 - **E-6** is built in `createSession()` (0907332), not only planned for T-029.
 - **F-20:** the lint exception is gone (4e6ef13); only ADR-0006 still names it. The proposed text of IF-6 repeats it.
 - **F-22** says that a page counts "in the same counter" as reads. Built is a counter of its own with the same limit, and `500` above it (ad555fd).

@@ -33,7 +33,7 @@ The build of T-044 to T-048 and T-165 showed cases that no approved text settled
 | X | "500+" may never show, because GitHub links only 500 addresses of authors | It stays, and T-136 looks at the real GitHub |
 | Parse process | ADR-0006, architecture §10 and T13 name a process, 512 MB of heap, no environment variables and `SIGKILL` | They also name the protections that T-163 added, and what hostile code could still do. As built |
 | First response | ADR-0005 stops reading comments as soon as any response of the owner is known, so an earlier comment behind the first 20 can be missed | If a review is found and there are more comments, DevBoard reads on until the first response is certain, within the approved 5 extra pages |
-| Guard of the clean-up | Nothing said what the nightly `maintenance` does with a wrong clock. The builder of T-114 added a guard that no approved text asked for | The guard stays: without any activity in the last 14 days, `maintenance` adds up and deletes nothing, except expired sign-ins, which it still removes. §7 names its limits |
+| Guard of the clean-up | Nothing said what the nightly `maintenance` does with a wrong clock. The builder of T-114 added a guard that no approved text asked for | The guard stays: if no usage event and no daily total exists for the 14 UTC days before today, `maintenance` adds up and deletes nothing, except expired sign-ins, which it still removes. §7 names its limits |
 
 ## 3. Impact
 | Area | Affected? | Details |
@@ -58,7 +58,7 @@ In `specs/requirements.md`:
 - **R-021:** "A link that does not lead to github.com" (V)
 - **R-027:** "First-time contributor" (W)
 - **R-030:** "A comment before a review" (first response)
-- **R-042:** "No activity for 14 days" (guard of the clean-up)
+- **R-042:** "No record of the last 14 days" (guard of the clean-up)
 
 L is checked by the tests of T-173. M and X have no criterion.
 
@@ -78,7 +78,7 @@ L is checked by the tests of T-173. M and X have no criterion.
 - [ ] V in the store: T-052
 - [ ] W: T-092
 - [ ] X: T-136
-- [ ] Guard of the clean-up: T-114. The guard is built (6422f7c). Still to do there: expired sign-ins are removed all the same, and the code says what the guard cannot do
+- [x] Guard of the clean-up: T-114 (6422f7c, b06ac05)
 
 ## 7. Risks & rollback
 - **H was asked twice.** The first question wrongly called "no pause" the state "as built". The code records no pause only if one of the two apps already has a failure in a row; if both were healthy, it opens the breaker (`breaker.test.ts`, "with 2 healthy apps, the failed one among them, rate_limit cannot keep it closed"). The second question named this, and the user chose "never a pause". T-153 changes the code and this test.
@@ -88,6 +88,7 @@ L is checked by the tests of T-173. M and X have no criterion.
 - **U:** no approved text names this case to the owner. "GitHub returned 404: repository access revoked" would be wrong. Until the user decides on a text, "GitHub returned an error" shows.
 - **N:** if GitHub refuses the token for a long time, no app is in the sync error state. The owner sees the age of the data and, after 30 minutes, the stale banner. The answer does not say whether more should show.
 - **Guard of the clean-up, limits,** as the user was told before the answer: it helps for one night only. If the clock is far ahead, the job stops on the first night but can delete old data on the second. After more than 14 days without any activity, old data stays until DevBoard records something again.
+- **Guard of the clean-up, corrected description (2026-12-29, after the answer).** "Without any activity" was not exact. The totals that `maintenance` writes each night count as records too, so an idle instance whose worker runs goes on cleaning up. Old data stays only if the worker did not run for more than 14 days and nothing else was recorded, or if the clock is wrong. The behaviour is the one that the user decided to keep, so this is no new decision. The coordinator tells the user the exact version.
 - **L:** no trademark search has been made.
 - **Rollback:** each item can be reverted alone. None changes stored data.
 

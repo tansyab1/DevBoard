@@ -1,12 +1,12 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync } from "node:fs";
+import { createServer, connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 /**
  * The browsers of the pinned Playwright container, with its fonts. All pictures come from here, on every
@@ -23,22 +23,26 @@ const PACKAGES = fileURLToPath(new URL("../../../node_modules", import.meta.url)
 const SERVER_PORT = "3000";
 /** The proxy as the browsers see it, in the container. Everything they ask for goes there. */
 export const PROXY_IN_CONTAINER = "http://127.0.0.1:3128";
-const SOCKET = "proxy.sock";
+const PROXY_SOCKET = "proxy.sock";
+const SERVER_SOCKET = "server.sock";
 
 /**
- * Passes each connection for the proxy on to its socket, and serves the browsers. Every account of this
- * machine can read the arguments of a process, so Playwright gets the secret path inside it.
+ * Serves the browsers, and passes the connections on that go through the two sockets: to the proxy, and from
+ * the tests. Every account of this machine can read the arguments of a process, so Playwright gets the secret
+ * path inside it.
  */
 const RUN_SERVER = `
   const net = require("node:net");
-  net.createServer((browser) => {
-    const proxy = net.connect("/run/proxy/${SOCKET}");
-    browser.on("error", () => proxy.destroy()).on("close", () => proxy.destroy());
-    proxy.on("error", () => browser.destroy()).on("close", () => browser.destroy());
-    browser.pipe(proxy).pipe(browser);
-  }).listen(${new URL(PROXY_IN_CONTAINER).port}, "127.0.0.1");
+  const passOnTo = (target) => net.createServer((from) => {
+    const to = net.connect(target);
+    from.on("error", () => to.destroy()).on("close", () => to.destroy());
+    to.on("error", () => from.destroy()).on("close", () => from.destroy());
+    from.pipe(to).pipe(from);
+  });
+  passOnTo("/run/devboard/${PROXY_SOCKET}").listen(${new URL(PROXY_IN_CONTAINER).port}, "127.0.0.1");
+  passOnTo(${SERVER_PORT}).listen({ path: "/run/devboard/${SERVER_SOCKET}", writableAll: true });
   const path = "/" + process.env.SECRET_PATH;
-  process.argv.push("cli.js", "run-server", "--host", "0.0.0.0", "--port", "${SERVER_PORT}", "--path", path);
+  process.argv.push("cli.js", "run-server", "--host", "127.0.0.1", "--port", "${SERVER_PORT}", "--path", path);
   require("./node_modules/@playwright/test/cli.js");`;
 
 /** Ends with its standard input, so it also ends when the test run is killed. */
@@ -60,11 +64,25 @@ export interface Browsers extends BrowsersAddress {
   readonly stop: () => Promise<void>;
 }
 
+/** Gives the server of the container an address on this machine, and on no other. */
+async function publish(socketPath: string) {
+  const server = createServer((test) => {
+    const browsers = connect(socketPath);
+    test.on("error", () => browsers.destroy()).on("close", () => browsers.destroy());
+    browsers.on("error", () => test.destroy()).on("close", () => test.destroy());
+    test.pipe(browsers).pipe(test);
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  return { server, port: (server.address() as AddressInfo).port };
+}
+
 /**
- * The container has a network of its own, because Chromium ends its connections whenever an address of its
- * machine changes, and here every container that starts or stops changes one. A page still has the same
- * address inside and outside: the proxy of watch.ts, in the process of the test, connects the browsers to
- * this machine. They reach it through a socket in a folder that both sides have.
+ * The container has no network, only its own loopback. So nothing can leave it that does not ask the proxy,
+ * such as WebRTC. Chromium also ends its connections whenever an address of its machine changes, and here
+ * every container that starts or stops changes one. A page still has the same address inside and outside:
+ * the proxy of watch.ts, in the process of the test, connects the browsers to this machine. The two sides
+ * meet at sockets in a folder that both have. Without a network, `navigator.onLine` is false in Chromium
+ * and WebKit.
  *
  * Not tested with Docker Desktop on macOS, which may not pass on such a socket. The way out there is
  * `DEVBOARD_TEST_BROWSERS=host`, but not for the pictures, which always come from this container.
@@ -76,12 +94,11 @@ export async function startBrowsers(): Promise<Browsers> {
   const folder = mkdtempSync(join(tmpdir(), "devboard-proxy-"));
   const shared = join(folder, "shared");
   mkdirSync(shared);
-  chmodSync(shared, 0o755);
+  chmodSync(shared, 0o777);
   const options = [
     ["--name", name],
-    // For this machine only. Within its own network, the secret path keeps other containers out.
-    ["--publish", `127.0.0.1::${SERVER_PORT}`],
-    ["--volume", `${shared}:/run/proxy:ro`],
+    ["--network", "none"],
+    ["--volume", `${shared}:/run/devboard`],
     ["--platform", "linux/amd64"],
     ["--user", "pwuser"],
     ["--cap-drop", "ALL"],
@@ -118,11 +135,14 @@ export async function startBrowsers(): Promise<Browsers> {
     if (!line.includes("ws://")) continue;
     // Otherwise the container stops as soon as nobody has read its next lines.
     child.stdout.resume();
-    const { stdout } = await promisify(execFile)("docker", ["port", name, SERVER_PORT]);
+    const { server, port } = await publish(join(shared, SERVER_SOCKET));
     return {
-      endpoint: `ws://${stdout.trim()}/${secretPath}`,
-      proxySocket: join(shared, SOCKET),
-      stop,
+      endpoint: `ws://127.0.0.1:${port}/${secretPath}`,
+      proxySocket: join(shared, PROXY_SOCKET),
+      stop: async () => {
+        server.close();
+        await stop();
+      },
     };
   }
   await stop();

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GatewayError, type GithubGateway, type GraphqlRequest } from "../gateway";
 import type { ReadOptions } from "../reads";
-import { id, ownerLogin, repositoryName } from "../reads/fields";
+import { count, id, ownerLogin, repositoryName, time } from "../reads/fields";
 import { requestOptions } from "../reads/pages";
 
 /** What every read of a repository by GraphQL needs. */
@@ -45,7 +45,8 @@ export async function queryRepository<T>(
 ): Promise<T> {
   const { repositoryId } = requireValid(optionsSchema, options);
   const { fields, ...query } = request;
-  const identified = z.looseObject({ databaseId: id });
+  // Keeps only the ID. An answer that is kept as it came would clash with the fields that were checked.
+  const identified = z.object({ databaseId: id });
   const schema = z.object({ repository: z.intersection(identified, fields) });
   try {
     const answer = await gateway.graphql({ ...requestOptions(options), ...query, schema });
@@ -106,4 +107,102 @@ export async function* pagesOf<T>(
     yield page.nodes;
     after = page.next;
   } while (after !== null);
+}
+
+/**
+ * The only files that DevBoard reads (ADR-0005). They are part of a query, so no other text may get in here.
+ */
+export const KNOWN_PATHS = [
+  ".devboard.yml",
+  "ROADMAP.md",
+  "docs/roadmap.md",
+  "docs/product/roadmap.md",
+  "docs/product/prd.md",
+  "docs/ux/user-journeys.md",
+  "docs/design/ux-spec.md",
+  "workflow/state.json",
+  "package.json",
+  "pyproject.toml",
+] as const;
+export type KnownPath = (typeof KNOWN_PATHS)[number];
+
+const alias = (index: number): string => `file${index}`;
+/** `HEAD` is the default branch, whatever its name is. */
+const FILES_FIELDS = KNOWN_PATHS.map(
+  (path, index) =>
+    `${alias(index)}: object(expression: "HEAD:${path}") { __typename ... on Blob { oid byteSize } }`,
+).join("\n    ");
+/** GitHub counts 2 connections here, so it costs 1 point. A connection needs `first`, also for its count. */
+const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    openIssues: issues(states: [OPEN], first: 1) { totalCount }
+    defaultBranchRef {
+      target {
+        __typename
+        ... on Commit { oid committedDate history(first: 1) { totalCount } }
+      }
+    }
+    ${FILES_FIELDS}
+  }
+}`;
+
+/** The names that Git gives to its objects, by SHA-1 or by SHA-256. */
+const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const total = z.looseObject({ totalCount: count }).transform(({ totalCount }) => totalCount);
+
+/** A folder and a submodule are no files. */
+const file = z
+  .union([
+    z
+      .looseObject({ __typename: z.literal("Blob"), oid: sha, byteSize: count })
+      .transform(({ oid, byteSize }) => ({ sha: oid, byteSize })),
+    z.looseObject({ __typename: z.string().regex(/^(?!Blob$)/) }).transform(() => null),
+  ])
+  .nullable();
+export type KnownFile = Readonly<NonNullable<z.infer<typeof file>>>;
+
+const branch = z.looseObject({
+  target: z.looseObject({
+    __typename: z.literal("Commit"),
+    oid: sha,
+    committedDate: time,
+    history: total,
+  }),
+});
+const defaultBranchFields = z
+  .object({ openIssues: total, defaultBranchRef: branch.nullable() })
+  .and(z.object(Object.fromEntries(KNOWN_PATHS.map((_, index) => [alias(index), file]))))
+  .transform((body) => {
+    const commit = body.defaultBranchRef?.target;
+    const files = KNOWN_PATHS.map((path, index) => [path, body[alias(index)]]);
+    return {
+      /** `null` if the repository is empty. */
+      lastCommit: commit ? { sha: commit.oid, at: commit.committedDate } : null,
+      commits: commit ? commit.history : 0,
+      /** Without pull requests. */
+      openIssues: body.openIssues,
+      /** `null` if there is no file at the path. The schema has checked each one. */
+      files: Object.fromEntries(files) as Readonly<Record<KnownPath, KnownFile | null>>,
+    };
+  });
+export type DefaultBranch = Readonly<z.infer<typeof defaultBranchFields>>;
+
+/**
+ * What a push can change, and the number of open issues, in one request. No file is downloaded: `readBlob()`
+ * does that with the ID and the size, and refuses one over 1 MB.
+ *
+ * A symbolic link cannot be told from a file here. Its text is the path that it leads to.
+ */
+export async function readDefaultBranch(
+  gateway: GithubGateway,
+  options: RepositoryOptions,
+): Promise<DefaultBranch> {
+  const { lastCommit, commits, openIssues, files } = await queryRepository(gateway, options, {
+    operation: "DefaultBranch",
+    query: DEFAULT_BRANCH_QUERY,
+    cost: 1,
+    fields: defaultBranchFields,
+  });
+  return { lastCommit, commits, openIssues, files };
 }

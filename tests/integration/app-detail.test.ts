@@ -250,6 +250,20 @@ describe("the header", () => {
     expect(text).toContain("npm Mine 3.0.0 (opens external site)");
   });
 
+  test("the version is the one that was found for this app, not for another one", async () => {
+    const other = await storeApp({ name: "other" });
+    const app = await storeApp({ isPrivate: false });
+    const packageOf = (owner: AppRow, latestVersion: string | null) =>
+      make.package(owner, { name: "trail", latestVersion, lookupStatus: "found" });
+    await writeRows(db, (tx) =>
+      insertRows(tx, schema.packages, [packageOf(other, "9.9.9"), packageOf(app, "2.1.0")]),
+    );
+
+    const { text } = await open();
+
+    expect(text).toContain("npm trail 2.1.0 (opens external site)");
+  });
+
   test("fixed number of queries", async () => {
     const app = await storeApp();
     const query = vi.spyOn(Client.prototype, "query");

@@ -22,7 +22,8 @@ function Pages() {
   router.push.mockImplementation(setPath);
   return (
     <main tabIndex={-1}>
-      {path === "/" ? <h1>Overview</h1> : <AppActions app={APP} />}
+      {path === "/" && <h1>Overview</h1>}
+      {path === "/apps/octo/app-1" && <AppActions app={APP} />}
       <button type="button" onClick={() => setPath("/inbox")}>
         another page
       </button>
@@ -91,6 +92,7 @@ it("leaving the page in another way does not move the focus", () => {
   fireEvent.click(other);
 
   expect(screen.getByRole("heading", { name: "Inbox" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Actions for octo/app-1" })).toBeNull();
   expect(other).toHaveFocus();
 });
 

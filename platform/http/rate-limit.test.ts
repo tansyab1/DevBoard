@@ -4,6 +4,7 @@ import { checkRateLimit } from "@/app/api/_route/guards/rate-limit";
 import { logger } from "@/platform/logging";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import { REQUEST_ID } from "@/tests/fixtures/http/samples";
+import { clientKeyFrom } from "./client-ip";
 import { noContent } from "./respond";
 import { createRateLimiter, RATE_LIMITS, rateLimitGroupOf } from "./rate-limit";
 
@@ -211,6 +212,70 @@ describe("a full store", () => {
     for (const client of strangers(50)) take("auth", client);
 
     expect(allowed(300, CLIENT, "reads")).toBe(300);
+  });
+});
+
+describe("separate memories for IPv4 and IPv6", () => {
+  const MEMORY = 5_000;
+  const SHARED = RATE_LIMITS.auth;
+  const keyOf = (address?: string) =>
+    clientKeyFrom(new Headers(address === undefined ? {} : { "X-Forwarded-For": address }), 1);
+  const ipv4 = (index: number) => keyOf(`198.18.${String(index >> 8)}.${String(index & 0xff)}`);
+  const ipv6 = (index: number) => keyOf(`2001:db8:1:${index.toString(16)}::1`);
+
+  /** Fills the memory for sign-in, and then the counter that all further clients share. */
+  function flood({ take }: ReturnType<typeof limiterAt>, clientAt: (index: number) => string) {
+    for (let index = 0; index < MEMORY + SHARED; index += 1) take("auth", clientAt(index));
+    expect(take("auth", clientAt(MEMORY + SHARED))).toBe(60);
+  }
+
+  it("5,000 IPv6 networks do not take the place of an IPv4 client", () => {
+    const limiter = limiterAt();
+    flood(limiter, ipv6);
+
+    expect(limiter.allowed(11, keyOf(CLIENT))).toBe(10);
+    expect(limiter.allowed(11, keyOf(OTHER))).toBe(10);
+  });
+
+  it("and the reverse", () => {
+    const limiter = limiterAt();
+    flood(limiter, ipv4);
+
+    expect(limiter.allowed(11, keyOf("2001:db8:2:1::1"))).toBe(10);
+    expect(limiter.allowed(11, keyOf("2001:db8:2:2::1"))).toBe(10);
+  });
+
+  it("a client without a trusted address keeps its shared counter", () => {
+    const limiter = limiterAt();
+    flood(limiter, ipv4);
+    flood(limiter, ipv6);
+
+    expect(limiter.allowed(6, keyOf())).toBe(6);
+    expect(limiter.allowed(6, keyOf("not an address"))).toBe(4);
+  });
+
+  it.each(["::ffff:192.0.2.9", "::ffff:c000:209"])(
+    "%s is an IPv4 client, and shares the counter of its dotted form",
+    (mapped) => {
+      const limiter = limiterAt();
+      flood(limiter, ipv6);
+
+      expect(limiter.allowed(6, keyOf(mapped))).toBe(6);
+      expect(limiter.allowed(6, keyOf(CLIENT))).toBe(4);
+    },
+  );
+
+  it("remembers at most 5,000 clients of each kind, and forgets them all after a minute", () => {
+    const limiter = limiterAt();
+    flood(limiter, ipv4);
+    flood(limiter, ipv6);
+    limiter.take("auth", keyOf());
+    expect(limiter.size()).toBe(2 * MEMORY + 1);
+
+    limiter.wait(MINUTE);
+    for (const client of [keyOf(CLIENT), ipv6(0), keyOf()]) limiter.take("auth", client);
+
+    expect(limiter.size()).toBe(3);
   });
 });
 

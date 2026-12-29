@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { onTestFinished, vi } from "vitest";
+import { scripts } from "@/package.json";
 import { readConfig } from "@/platform/config";
 import { openDatabase } from "@/platform/db";
 import { connectionOptions } from "@/platform/db/address";
@@ -158,16 +159,16 @@ interface RealWorker {
   readonly onFinished?: OnFinished;
 }
 
+/** The flags of `pnpm start:worker`, without its `node` and its file. */
+const FLAGS = scripts["start:worker"].split(" ").slice(1, -1);
+
 /** The entry point as `pnpm start:worker` runs it, but on any free port. */
 export function startReal({ bundle, settings, before = "", onFinished }: RealWorker) {
   const preload = `data:text/javascript,${encodeURIComponent(ANY_PORT + before)}`;
-  const child = spawn(
-    process.execPath,
-    ["--conditions=react-server", "--enable-source-maps", "--import", preload, "main.js"].map(
-      (part) => (part === "main.js" ? join(bundle, part) : part),
-    ),
-    { cwd: ROOT, env: { PATH: process.env.PATH ?? "", NODE_ENV: "production", ...settings } },
-  );
+  const child = spawn(process.execPath, [...FLAGS, "--import", preload, join(bundle, "main.js")], {
+    cwd: ROOT,
+    env: { PATH: process.env.PATH ?? "", NODE_ENV: "production", ...settings },
+  });
   const watched = watchOutput(child);
   (onFinished ?? onTestFinished)(async () => {
     child.kill("SIGKILL");

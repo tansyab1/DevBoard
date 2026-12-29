@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { scripts } from "@/package.json";
 import { lookAtConnections, undecided, unexpected, type Connection } from "./support/connections";
 import { docker, Stack, STACK_HOOK_MS, type Service } from "./support/stack";
 
@@ -82,7 +83,7 @@ test("worker does not start when the certificate of db is from another authority
     "mkdir -p /tmp/foreign/public; cd /tmp/foreign; /etc/devboard/certificates.sh start keys public; cat public/ca.crt",
   ]);
   // The limit ends a worker that did start, so that the test fails and does not hang.
-  const start = `printf %s "$OTHER" > ${FOREIGN} && exec timeout 120 node --conditions=react-server dist/worker/main.js`;
+  const start = `printf %s "$OTHER" > ${FOREIGN} && exec timeout 120 ${scripts["start:worker"]}`;
   const command = ["--env", "OTHER", "worker", "sh", "-c", start];
   const query = `sslmode=verify-full&sslrootcert=${FOREIGN}`;
   const running = stack.compose(["run", "--rm", "--no-deps", ...command], {

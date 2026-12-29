@@ -1,4 +1,4 @@
-# Implementation Report — DevBoard (in progress, 71 of 171 tasks done)
+# Implementation Report — DevBoard (in progress, 71 of 172 tasks done)
 
 Only results that exist are recorded. "Open" means not done yet, "not run" means that the check has no result.
 
@@ -725,7 +725,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | S | Whether an app that was never synced stays in the sync error state after a partial outage of 30 minutes has ended. T-046 shows the error only while the pause lasts | None |
 | T | Whether a sync that found no room in DevBoard's own budget changes `last_attempt_at`, and with it the place of the app in the order | T-157 |
 | U | Whether a sync that finds another repository under the name of the app counts as a failure of the app. ADR-0005 settles the rest: the answer is discarded, and `installation-reconcile` runs. The code gives `not_found`, as for a 404, which counts | T-053 |
-| V | What is stored for a release, a milestone, an issue or a pull request whose link is not on `github.com`. The read gives `null`, but `url` is required in the tables and mostly in the API | T-052 |
+| V | What is stored for a release, a milestone, an issue or a pull request whose link is not on `github.com`. The read gives `null`, but `url` is required in the tables and mostly in the API | **Blocks T-052** |
 | W | Whether an author is shown as a first-time contributor if GitHub refuses the search for the author's earlier items with a 422 | T-092 |
 | X | Whether "500+" contributors stays. GitHub links only the first 500 addresses of authors, so the list may never be longer (R-024, ADR-0005) | None. T-136 looks at it |
 
@@ -787,7 +787,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 
 | Found by | Gap | Built |
 |---|---|---|
-| T-048 | **No task owns the GraphQL read of the default branch:** the last commit, the number of commits, and `oid` and `byteSize` of the ten known files (ADR-0005). T-051 needs the file IDs, T-052 and T-053 the rest | Not built. A new task before T-051 is proposed |
+| T-048 | **No task owned the GraphQL read of the default branch:** the last commit, the number of commits, and `oid` and `byteSize` of the ten known files (ADR-0005). T-051 needs the file IDs, T-052 and T-053 the rest | Not built. T-172 is the task for it, added on 2026-12-29 |
 | T-026 | Architecture §6 names no key for `releases`, `milestones` and `usage_events`, and no values for the state of a package or an item, or for the names of daily numbers | Own choices; `usage_events` has no key |
 | T-025 | Nothing says how two active sync runs are prevented | Nothing in the database (T-054) |
 | T-050 | Threat T28 lists an external icon for links in repository content. `Prose` adds none | A hidden text such as "(opens GitHub)" |

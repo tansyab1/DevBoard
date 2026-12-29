@@ -77,6 +77,8 @@ export function createFactories({ now, seed = 1 }: FactoryOptions) {
         hiddenAt: values.visibility === "hidden" ? now : null,
         syncGeneration: 0,
         lastSyncedAt: now,
+        lastAttemptAt: now,
+        lastFullSyncAt: now,
         nextSyncAt: now,
         syncSlot: 0,
         consecutiveFailures: 0,

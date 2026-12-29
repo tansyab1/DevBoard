@@ -19,8 +19,8 @@ import {
 
 /*
  * Identity, connection, apps, sync and limits (architecture §6). `db/migrations/0002_core/up.sql` creates
- * these tables, and `schema-core.test.ts` compares the two. The jobs of pg-boss have no table here, because
- * only pg-boss reads and writes them.
+ * these tables, `0004_sync_attempts` adds two columns to `apps`, and `schema-core.test.ts` compares both sides.
+ * The jobs of pg-boss have no table here, because only pg-boss reads and writes them.
  *
  * What Drizzle cannot express stands only in the migration: `SET STATISTICS 0` and the rights.
  */
@@ -170,6 +170,10 @@ export const apps = pgTable(
     syncGeneration: integer("sync_generation").notNull().default(0),
     /** When the stored sync started, by the clock of the database. */
     lastSyncedAt: time("last_synced_at"),
+    /** When the last attempt started, successful or not. The tick takes the oldest first (R-032 rule 8). */
+    lastAttemptAt: time("last_attempt_at"),
+    /** The last daily full pass (ADR-0005). It is empty until there was one. */
+    lastFullSyncAt: time("last_full_sync_at"),
     nextSyncAt: time("next_sync_at").notNull().defaultNow(),
     /** Place inside the sync period, from 0 to below 1 (ADR-0005). */
     syncSlot: doublePrecision("sync_slot").notNull(),

@@ -11,25 +11,27 @@ import {
 } from "@/features/sync/infrastructure/store";
 import type { Database } from "@/platform/db";
 import { JOBS, purposeOf, type SharedPurpose } from "@/platform/jobs";
+import type { WorkerContext } from "../context";
 import type { MakeHandlers } from "./make-handler";
 
 /** Syncs one app. Scheduled syncs have a queue of their own, and the work is the same (ADR-0004). */
-export const appSync: MakeHandlers = ({ database, gateway, jobs, log, clock }) => {
-  const sync = createAppSync({
+export const appSync: MakeHandlers = (context) => [
+  JOBS.appSyncScheduled.handledBy(({ appId }, { signal, write }) =>
+    syncWith(context)({ appId, purpose: "scheduled", signal, write }),
+  ),
+  JOBS.appSync.handledBy(async ({ appId }, { jobId, signal, write }) => {
+    const purpose = await readPurpose(context.database, jobId);
+    await syncWith(context)({ appId, purpose, signal, write });
+  }),
+];
+
+const syncWith = ({ database, gateway, jobs, log, clock }: WorkerContext) =>
+  createAppSync({
     ...{ database, gateway, jobs, log, clock },
     store: { readSyncStart, readOpenItems, storeSync },
     results: createResultWriter(lockApp),
     runs: createSyncRuns(runStore),
   });
-  return [
-    JOBS.appSyncScheduled.handledBy(({ appId }, { signal, write }) =>
-      sync({ appId, purpose: "scheduled", signal, write }),
-    ),
-    JOBS.appSync.handledBy(async ({ appId }, { jobId, signal, write }) =>
-      sync({ appId, purpose: await readPurpose(database, jobId), signal, write }),
-    ),
-  ];
-};
 
 /**
  * What asked for the sync, from the priority of the job itself: the payload has only the ID of the app. It is

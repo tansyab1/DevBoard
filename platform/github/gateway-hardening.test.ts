@@ -411,7 +411,7 @@ describe("whether a failure counts for the app", () => {
 
   test.each([
     ["network", "network"],
-    [401, "unauthorized"],
+    [401, "token_refused"],
     [403, "forbidden"],
     [404, "not_found"],
     [422, "refused"],
@@ -423,6 +423,26 @@ describe("whether a failure counts for the app", () => {
     expect(error).toMatchObject({ code, isAppFailure: false });
     if (typeof kind === "number") expect(error.status).toBe(kind);
     else expect(error.cause).toBeInstanceOf(OutboundError);
+  });
+
+  test.each(["scheduled", "manual"] as const)(
+    "it does not if GitHub refuses the token of the installation (%s)",
+    async (purpose) => {
+      const refused = { code: "token_refused", status: 401, isAppFailure: false };
+      const one = gateway();
+      answerWith(401);
+      expect(await failureOf(one.rest({ ...appRequest, purpose }))).toMatchObject(refused);
+      expect(await failureOf(one.graphql({ ...query(), purpose }))).toMatchObject(refused);
+      // It is no outage either, so the breaker hears nothing.
+      expect(suspicions).toEqual([]);
+    },
+  );
+
+  test("a 401 to a credential of the request keeps its meaning", async () => {
+    answerWith(401);
+    const error = await failureOf(gateway().rest({ ...appRequest, credential: "ghs_of_somebody" }));
+    expect(error).toMatchObject({ code: "unauthorized", status: 401, isAppFailure: true });
+    expect(tokens.drop).not.toHaveBeenCalled();
   });
 
   test("it does not without a repository, also if the request or a query is wrong", async () => {

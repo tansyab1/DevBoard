@@ -257,7 +257,7 @@ describe("answers", () => {
     });
     expect(revoked.data).toBe("");
     expect(await failureOf(gateway().rest(readRepository()))).toMatchObject({
-      code: "unauthorized",
+      code: "token_refused",
     });
   });
 });
@@ -606,7 +606,7 @@ describe("a token that GitHub refuses", () => {
     const ends = await Promise.all(
       Array.from({ length: 10 }, () => failureOf(one.rest(readRepository()))),
     );
-    expect(ends.map(({ code }) => code)).toEqual(Array(10).fill("unauthorized"));
+    expect(ends.map(({ code }) => code)).toEqual(Array(10).fill("token_refused"));
     expect(tokens.drop).toHaveBeenCalledTimes(1);
     expect(sent()).toBe(10);
   });
@@ -636,7 +636,7 @@ describe("a token that GitHub refuses", () => {
     tokens.drop.mockReturnValue(new Promise(() => {}));
     token = "ghs_unknown_token";
     const error = await failureOf(gateway().rest(readRepository()));
-    expect(error).toMatchObject({ code: "unauthorized", status: 401 });
+    expect(error).toMatchObject({ code: "token_refused", status: 401 });
   });
 
   test("a 401 to a JWT, or to a token that is given back, drops nothing", async () => {

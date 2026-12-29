@@ -134,7 +134,10 @@ export type GatewayErrorCode =
   | "timeout"
   /** `5xx` */
   | "server_error"
+  /** `401` to a credential of the request itself. */
   | "unauthorized"
+  /** `401` to the token of the installation. It is dropped, and the next request gets a new one. */
+  | "token_refused"
   | "forbidden"
   | "not_found"
   /** Another `4xx`, such as `422`. */
@@ -144,10 +147,12 @@ export type GatewayErrorCode =
   /** DevBoard built a wrong request. */
   | "invalid_request";
 
-const PAUSE_CODES: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
+/** Pauses, and what is wrong with the connection. */
+const CODES_WITHOUT_APP: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
   "no_budget",
   "rate_limited",
   "github_unavailable",
+  "token_refused",
 ]);
 
 /**
@@ -162,8 +167,8 @@ export class GatewayError extends Error {
   /** Types of the GraphQL errors, such as `NOT_FOUND`. */
   readonly errorTypes: readonly string[];
   /**
-   * Whether it counts as a failure of the app that was asked for (R-032). `no_budget`, `rate_limited` and
-   * `github_unavailable` do not. Neither does a failure of a request without a repository, such as one for
+   * Whether it counts as a failure of the app that was asked for (R-032). `no_budget`, `rate_limited`,
+   * `github_unavailable` and `token_refused` do not. Neither does a failure of a request without a repository, such as one for
    * a token (rule 10), or of one that is no sync request (rule 11).
    */
   readonly isAppFailure: boolean;
@@ -182,7 +187,7 @@ export class GatewayError extends Error {
     this.status = details.status;
     this.expectedAt = details.expectedAt;
     this.errorTypes = details.errorTypes ?? [];
-    this.isAppFailure = details.isAppFailure ?? !PAUSE_CODES.has(code);
+    this.isAppFailure = details.isAppFailure ?? !CODES_WITHOUT_APP.has(code);
   }
 }
 
@@ -575,6 +580,10 @@ function outcomeOf(sent: Sent, call: Call<unknown>, now: number): Outcome {
   };
 }
 
+/** The token of the installation, and not a credential of the request. */
+const isTokenRefused = ({ credential }: Call<unknown>, status: number | undefined): boolean =>
+  credential === undefined && status === UNAUTHORIZED;
+
 /** The checked answer, or the error that the caller gets. */
 type Result<T> = { readonly value: T } | { readonly error: unknown };
 
@@ -585,6 +594,7 @@ function resultOf<T>(call: Call<T>, sent: Sent, hit: RateLimitHit | null): Resul
     const expectedAt = hit.retryAt === null ? undefined : new Date(hit.retryAt);
     return { error: new GatewayError("rate_limited", { status, expectedAt }) };
   }
+  if (isTokenRefused(call, status)) return { error: new GatewayError("token_refused", { status }) };
   const code = status === NOT_MODIFIED ? undefined : codeOf(status);
   if (code) return { error: new GatewayError(code, { status }) };
   try {
@@ -704,8 +714,7 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
       const startedAt = clock.now();
       const sent = await send(octokit, fetch, call, token);
       outcome = outcomeOf(sent, call, clock.now());
-      const isRefused = sent.response?.status === UNAUTHORIZED;
-      if (isRefused && call.credential === undefined) refuse(token);
+      if (isTokenRefused(call, sent.response?.status)) refuse(token);
       const result = resultOf(call, sent, outcome.isSent ? outcome.hit : null);
       logEnd(log, call, sent, result, clock.now() - startedAt);
       if ("error" in result) throw result.error;

@@ -123,6 +123,50 @@ describe("a counted failure", () => {
   });
 });
 
+describe("two syncs of one app that overlap", () => {
+  test.each([
+    [0, 1, 1],
+    [1, 2, 2],
+  ])("both fail, and after %i failures that counts as one", async (before, count, minutes) => {
+    const { app, start, row, wait } = await oneApp({ consecutiveFailures: before });
+    const later = laterThan(start);
+    await recordResult(app, start, FAILURE);
+    expect(await recordResult(app, later, { ...FAILURE, code: "timeout" })).toEqual(STORED);
+    expect(await row()).toMatchObject({
+      ...{ consecutiveFailures: count, lastErrorCode: "timeout", lastAttemptAt: later.startedAt },
+    });
+    expectMinutes(await wait(), minutes);
+  });
+
+  test("a failure after a success counts", async () => {
+    const { app, start, row, wait } = await oneApp({ consecutiveFailures: 2 });
+    await recordResult(app, start, SUCCESS);
+    await recordResult(app, laterThan(start), FAILURE);
+    expect((await row()).consecutiveFailures).toBe(1);
+    expectMinutes(await wait(), 1);
+  });
+
+  test.each(["no_token", "no_room"] as const)(
+    "one that ends with %s after a failure takes none away",
+    async (kind) => {
+      const { app, start, row } = await oneApp();
+      await recordResult(app, start, FAILURE);
+      await recordResult(app, laterThan(start), { kind });
+      expect((await row()).consecutiveFailures).toBe(2);
+    },
+  );
+
+  test("a lasting error still reaches 3 failures", async () => {
+    const { app, appId, row } = await oneApp({ consecutiveFailures: 0 });
+    for (const count of [1, 2, 3]) {
+      const start = await startOf(app, appId);
+      await recordResult(app, start, FAILURE);
+      await recordResult(app, laterThan(start), FAILURE);
+      expect((await row()).consecutiveFailures).toBe(count);
+    }
+  });
+});
+
 describe("a success", () => {
   test("a success sets the count to 0, clears the error code and stores last_attempt_at and next_sync_at", async () => {
     const { app, start, row, wait } = await oneApp({ consecutiveFailures: 5 });

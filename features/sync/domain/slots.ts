@@ -6,6 +6,7 @@ import { queueFor } from "./retry";
  */
 
 const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 /** The fractions of its multiples fill the range from 0 to 1 evenly, for any number of apps. */
 const GOLDEN_RATIO = 0.618034;
 
@@ -52,6 +53,12 @@ export function isDue({
 }: DueTime & Pick<Slot, "intervalMinutes">): boolean {
   const wait = nextSyncAt.getTime() - now.getTime();
   return wait <= 0 || wait > syncPeriodMs(intervalMinutes);
+}
+
+/** Whether a scheduled sync has to read everything. A time in the future is from before a clock was set back. */
+export function isFullPassDue(lastFullSyncAt: Date | null, now: Date): boolean {
+  if (!lastFullSyncAt || lastFullSyncAt > now) return true;
+  return now.getTime() - lastFullSyncAt.getTime() >= DAY_MS;
 }
 
 /** Whether an app that is due has waited for its slot, and not only for the time after a failure. */

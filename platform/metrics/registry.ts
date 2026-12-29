@@ -77,7 +77,7 @@ export function createMetrics(): Metrics {
   });
   const oldestAge = new Gauge({
     name: "sync_age_seconds_max",
-    help: "Age of the data of the oldest visible app.",
+    help: "Age of the data of the oldest visible app, without the time of pauses.",
     registers,
   });
   const queueDepth = new Gauge({

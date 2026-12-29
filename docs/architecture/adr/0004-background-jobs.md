@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user: RF-1, RF-2, RF-3, F-1 to F-6 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`). Later on the same day, also accepted by the user (question dialog, 2026-12-29): outage rows of a killed worker, who writes `worker_state`, `outage_partial`, and when the totals of a day are complete (`openspec/changes/outage-and-lifecycle-rules`) |
+| Amended | 2026-12-29, accepted by the user: RF-1, RF-2, RF-3, F-1 to F-6 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`). Later on the same day, also accepted by the user (question dialog, 2026-12-29): outage rows of a killed worker, who writes `worker_state`, `outage_partial`, and when the totals of a day are complete (`openspec/changes/outage-and-lifecycle-rules`). Then accepted with the answer "ok": P and T (`openspec/changes/open-questions-2026-12-29`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The DevBoard maintainer can revise it |
 
 ## Context
@@ -24,8 +24,8 @@ We will run **pg-boss 12** with a separate `worker` process built from the same 
 
 | Queue | Trigger | Policy | Work |
 |---|---|---|---|
-| `schedule-tick` | Every minute, and at once when the worker starts or a pause ends | `exclusive` | Queue `app-sync-scheduled` for the apps that are due, the app whose last attempt started longest ago first, successful or not (`apps.last_attempt_at`), and no more than the released tokens can pay for (ADR-0005). Queue `app-sync` for run items that still wait for budget |
-| `installation-reconcile` | Every sync interval, webhook, import, connection check, "Unhide and re-import" | `stately`, no key | Compare granted repositories with `apps`; add, or delete when access is gone. Inserts follow the lock rule in ADR-0007. Also deletes unused `github_users` rows |
+| `schedule-tick` | Every minute, and at once when the worker starts or a pause ends | `exclusive` | Queue `app-sync-scheduled` for the apps that are due, the app whose last attempt started longest ago first, successful or not (`apps.last_attempt_at`; a sync that found no room in the budget is no attempt), and no more than the released tokens can pay for (ADR-0005). Queue `app-sync` for run items that still wait for budget |
+| `installation-reconcile` | Every sync interval, webhook, import, connection check, "Unhide and re-import" | `stately`, no key | Compare granted repositories with `apps`; add, or delete when access is gone. An open circuit breaker does not hold it back (ADR-0005). Inserts follow the lock rule in ADR-0007. Also deletes unused `github_users` rows |
 | `app-sync-scheduled` | Tick | `stately`, keyed by `appId` | One app: probe, fetch changes, store. Ends at once if the app is no longer due |
 | `app-sync` | Manual refresh, webhook, import, unhide | `stately`, keyed by `appId` | The same work, paid from the shared part of the budget |
 | `app-enrich` | After a sync that found changes | `stately`, keyed by `appId` | Contributors, first-time check, closed items of the last 90 days, package versions |

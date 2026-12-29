@@ -5,7 +5,7 @@ Follows `standards/design-system.md`. Tokens: `design/tokens.json` (DTCG format 
 | Field | Value |
 |---|---|
 | Owner | Design stage, BMAD UX designer role (autopilot). The DevBoard maintainer owns the system after approval. |
-| Version | 0.4.0 |
+| Version | 0.5.0 |
 | Themes | light / dark / system (FR-29). Both themes are designed and contrast-checked. |
 | Token build | **Style Dictionary 5** with `design/tools/style-dictionary.config.mjs`: `design/tokens.json` → `theme.css`, imported by `app/globals.css`. It emits `:root` (from `shadcn.light`, `feedback.light`, `component.light` and the theme-independent groups), `.dark` (from the three `dark` groups) and an `@theme inline` block that maps `--color-*`, `--radius-*`, `--font-*`, `--text-*`, `--shadow-*` and `--spacing`. Primitives (`color.*`) are inlined, not emitted. See "Token format and verification" below. |
 | Component base | shadcn/ui (Radix + Tailwind v4) — `components.json` style: `new-york`, baseColor: `slate` (then overridden by the custom tokens above; `slate` is the closest stock base to the cool-neutral ramp) |
@@ -51,6 +51,7 @@ component.dark.status.building.fg -> color.blue.200 {"colorSpace":"oklch","compo
 | TanStack Table (via shadcn Data Table pattern) | tanstack.com/table | MIT | Yes |
 | cmdk (via shadcn `command`) | cmdk.paco.me | MIT | Yes |
 | Style Dictionary (build-time only) | styledictionary.com | Apache-2.0 | Yes |
+| DevBoard logo | `design/logo/`, drawn for this project; the name is set in Inter and converted to paths | Own work; the letters from Inter, SIL OFL 1.1 | Yes. **No trademark search has been made** |
 | GitHub logo | not used: the sign-in button uses the Lucide `log-in` icon | — | — |
 | GitHub avatars (runtime content, not bundled) | avatars.githubusercontent.com | User content shown under GitHub's terms; displayed, not redistributed | Display only; no bundled copies |
 | Illustrations / photos | none — empty states use Lucide icons only | — | — |
@@ -262,6 +263,13 @@ Notes:
 
 ## 6. Iconography & imagery
 - **Icons:** Lucide only, 24 px grid, rendered at 16 px (inline with `sm` text), 14 px (`xs` meta) or 20 px (nav, empty states use 32 px), with Lucide's default 2-unit stroke on the 24 px grid (scales with size; no per-icon overrides). Icons inherit `currentColor`. Decorative icons next to text are `aria-hidden`; icon-only buttons have an accessible name and a `Tooltip` with the same text. The status icons in §2 are fixed: one icon per meaning, never reused for another meaning. `refresh-cw` covers both the refresh action and its "Syncing…" state. Neighbouring meanings have their own icons: form errors `octagon-alert`, "Nothing needs attention" `check-check`, waiting too long `hourglass`, approved stage `check`.
+- **Logo:** direction A, "Rows", in `design/logo/`: three rows form a D, and the middle one ends in a dot, the one app that needs you.
+  - *Use:* the horizontal logo on S0, S0b and S1 and in the open sidebar, the symbol alone in the 48 px rail, and `favicon.svg` with `favicon.ico` in the browser tab.
+  - *Clear space:* at least the diameter of the dot on every side, a quarter of the height of the symbol file.
+  - *Smallest size:* symbol 16 px, horizontal logo 24 px high, wordmark 16 px high. The symbol is sharp at 16, 32, 48 and 64 px.
+  - *Colours:* rows and name `foreground`, dot `primary`. The tile of the browser tab icon is `indigo.600` with the mark in `indigo.50`, the same in both themes.
+  - *Not allowed:* effects, turning, other proportions, or a status colour for the dot.
+  - No trademark search has been made.
 - **Imagery:** no illustrations or stock photos. Empty states use a 32 px Lucide icon in a 56 px `muted` rounded tile, a heading and an action. The only atmosphere is a 1 px dot-grid texture (`border` colour at 24 px pitch, CSS background) behind the sign-in product preview and onboarding header.
 - **Avatars:** GitHub avatars from `avatars.githubusercontent.com` at 20, 24, 32 or 40 px, with explicit width/height, `loading="lazy"`, `referrerpolicy="no-referrer"` and an initials `AvatarFallback` (see `ux-spec.md` §6). Images inside repo Markdown are not loaded in the MVP (A-UX8).
 
@@ -373,6 +381,7 @@ pnpm dlx shadcn@latest add button badge input label form select radio-group swit
 ## Changelog
 | Version | Date | Change |
 |---|---|---|
+| 0.5.0 | 2026-12-29 | Accepted by the user (`openspec/changes/open-questions-2026-12-29`, L): the logo, direction A, with its rules in §6. |
 | 0.4.0 | 2026-12-29 | Accepted by the user (`openspec/changes/document-gaps-m0`). Described as built: button sizes, padding and states, scrim colour, stacked scrims, Skeleton pulse, Progress look, ToggleGroup, invalid states, one initial in small avatars, toast icons, menus and the page behind them, two icons for unknown freshness, compact EmptyState. New rule: wide tables in `Prose` scroll inside their own box. |
 | 0.3.1 | 2026-12-23 | Third gate-review fixes: `breakpoint.wide` (1440 px) added; tooltip rule covers absolute dates, which are visible text on S3 and S4; archived apps show "0"; `input` contrast figure corrected. |
 | 0.3.0 | 2026-12-23 | Second gate-review fixes, checked in a measured mock-up. Sticky bars limited to fixed-height ones, with derived scroll padding; tokens `table.header-height` and `shell.tab-list-height` added. Overview columns re-measured: one compact layout for 768–1439, a signals line for flagged rows. Score breakdown and status rule are popovers. Settings › Apps stacks below 768. `cv11`/`ss01` removed; `z.dropdown` raised to 350; one icon per meaning. |

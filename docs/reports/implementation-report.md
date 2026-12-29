@@ -1,4 +1,4 @@
-# Implementation Report — DevBoard (in progress, 71 of 172 tasks done)
+# Implementation Report — DevBoard (in progress, 71 of 173 tasks done)
 
 Only results that exist are recorded. "Open" means not done yet, "not run" means that the check has no result.
 
@@ -77,7 +77,7 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-156 | R-032, R-031, NR-017 | done, **nothing writes the columns yet (T-157)** | open, nothing pushed | The commits give no RED run | Part of the full run on 3630337 (section 2). Commits 316aac3, 40d7b04, merged in b43462d |
 | T-158 | R-033, NR-016 | done | open, nothing pushed | Against the stub `21 failed \| 2 passed (23)`; the 2 were never seen red | `23 passed`; `worker/` 100% lines and branches; checks as for T-040. Commit f617066, merged in aef12f2 |
 | T-159 | R-046, R-039, NR-016 | done | open, nothing pushed | The tests were committed before the fix (d56a6f5): three writers that take turns kept "Sign out everywhere" waiting until its limit of 5 s, and the route answered 500. The commit gives no count | Part of the full run on 3630337 (section 2). Commits d56a6f5, 037d2b8, e9b36d4, merged in 7781fdb; tests added after the review (c00050d, 0d55a5b, be1663a), merged in 1f9f64b |
-| T-160 | NR-009, NR-011 | **open again**, one high finding of the security review (section 6) | open, nothing pushed | Reported by the builder: 4 failed, 6 passed. The fault: Caddy answered a foreign host with an empty 200, and `TRACE` reached `web` | Part of the full run on cfe73ba (section 2), tested in `test:system`. Commits 08649fd, 4f9edae, merged in cfe73ba |
+| T-160 | NR-009, NR-011 | open until the next full run; the finding of the security review is fixed at the proxy (90d84b3) and in `web` (bc351d0) | open, nothing pushed | Reported by the builder: 4 failed, 6 passed. The fault: Caddy answered a foreign host with an empty 200, and `TRACE` reached `web` | Part of the full run on cfe73ba (section 2), tested in `test:system`. Commits 08649fd, 4f9edae, merged in cfe73ba |
 | T-161 | NR-009 | done | open, nothing pushed | The commits give no RED run. The fault: a flood over more than 5,000 IPv6 networks made every new IPv4 client share one counter | Part of the full run on 3630337 (section 2). `rate-limit.test.ts` 67. Commit 14a9fb0, merged in b115bf6 |
 | T-162 | R-021, NR-010, NR-017 | done, **nothing writes the columns yet (T-052)** | open, nothing pushed | Reported by the builder: 3 of 3 failed | Part of the full run on cfe73ba (section 2). Migration `0005_release_notes`; both columns are empty for existing releases. Commit c9fb8cd, merged in 315c7e0 |
 | T-165 | NR-016, NR-020 | done | open, nothing pushed | The commits give no RED run. The fault: Docker killed `worker` after 10 s, although its jobs get 25 | Part of the full run on 3630337 (section 2); the stop is tested in `test:system` with a real container that needs its whole time. Commits a58710f, 1fabe92, merged in 2ab805f. Later fix 3715a6a, merged in 9d404e1: PostgreSQL ends the statements of pg-boss when their worker has died |
@@ -277,13 +277,16 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 | T-156, T-161, T-165, T-039, cc3e316, and five older commits | None of medium or higher. 2 low | Fixed in 3715a6a and 6198487 |
 | T-043 | 2 medium, 7 low | Fixed in 410c9d0 and e07e982, except L7, which is a note for T-169 |
 | T-043, second review | Two tests that clashed with the breaker, and low points | Fixed in f155cb9 |
-| T-044 | 4 medium, and low points | Three of the medium fixed in 1890572. **The fourth is a question to the user** (section 6) |
+| T-044 | 4 medium, and low points | Three of the medium fixed in 1890572. The fourth was a question to the user. The questions of this task, H to K, were answered on 2026-12-29, H only in part (section 6) |
 | T-044, second look | 3 medium | One fixed in 08d712c, one partly there and partly a note for T-153, one a note for T-153. An instruction of the coordinator for the kind of a pause contradicted rule 5 of R-032; corrected in a7d4ddf |
 | T-171 | None of medium or higher | Merged |
-| T-160 | 1 high: a request with `Upgrade: websocket` to an address without a route is never answered. 1 low: other spellings of the webhook path get its large body limit | **Open.** T-160 is open again and builds both fixes |
+| T-160 | 1 high: a request with `Upgrade: websocket` to an address without a route is never answered. 1 low: other spellings of the webhook path get its large body limit | Fixed at the proxy in 90d84b3 and in `web` itself in bc351d0, merged in 83ceb8d and 83aa429. T-160 is `done` only after the next full run |
 | f155cb9, 08d712c, a7d4ddf, 6198487, 3715a6a | No confirmed defect. 32 of 33 planted faults were caught, four of them only by a run that hangs. Missed: nothing notices when `withoutApp` in `gateway.ts` drops `expectedAt` | T-153 gets the missing test, and one for a pause that might never end (section 6). Not checked: a public name, a real certificate authority, PostgreSQL itself |
+| T-046, T-048 | T-046: none of critical or high. T-048: 2 high. 53 of 59 planted faults were caught | Both fixed in b3ca87e and 007d0d7, merged in 2feb847. The notes for later tasks are in `specs/tasks.md` (T-047, T-052, T-053, T-058, T-136) |
+| T-045 | 2 high: a clock that runs ahead, and token requests during a pause | Fixed in ce8436b, merged in 19fadbd. A `403` for a limit to a token request followed in 3249d95, merged in 39e173f. `GET /rate_limit` costs nothing now, and giving a token back needs no reserve |
+| T-163 | Points on what the parse process can reach. Their number and level are not known here | Fixed in 34e23bc, 302d76d and 79c401a, merged in c087004. See "Approved texts that need a correction" in section 7 |
 
-**No independent review** has covered T-162 and T-170. The review of T-045 is running and has no result yet. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
+**No independent review** has covered T-162 and T-170. T-049 was not reviewed yet, as far as known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
 
 **Fixes of the test tools:**
 
@@ -401,7 +404,7 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 | NR-020 | partly | Wrong settings stop each process. A fresh clone started with production settings and answered through the proxy (T-152). The clean-machine test (T-132) is open |
 | NR-024 | partly | TLS from `web`, `migrate` and `worker` to PostgreSQL, refused connections without TLS, the rights of the runtime role and "No open port" are tested. The test of all connections was red on 256aa22 and is green since 6bae3cc. `backup` (T-121) is open |
 | NR-008 | partly | Sign-in, sessions, their limits, the owner check, the CSRF check, the route inventory, the sign-out of one session and the endpoint of "Sign out everywhere" are tested. Open: the button (T-154) |
-| NR-009 | partly | Body limits, strict input, the rate limits of routes and pages, one trusted proxy, and requests from other sites are tested. So are the `Host` check and the limits of bodies on a production build (T-011), and slow and large bodies at the reference proxy (T-160). Open: requests with `Upgrade: websocket`, which are never answered (T-160), and the real webhook route (T-102) |
+| NR-009 | partly | Body limits, strict input, the rate limits of routes and pages, one trusted proxy, and requests from other sites are tested. So are the `Host` check and the limits of bodies on a production build (T-011), and slow and large bodies at the reference proxy (T-160). Open: the real webhook route (T-102). Requests with `Upgrade: websocket` are fixed at the proxy (90d84b3) and in `web` (bc351d0), not yet part of a full run |
 | NR-010 | partly | The pipeline passes "XSS fixture set" and "Images" for Markdown, and "Limits" without the YAML case. "A new pipeline version" (T-051) is open |
 | NR-014, NR-023, NR-017 | partly | The logger, the console guard, the recorder of the eight security events, and the migrations with up, down, up are tested. The log test over all containers (T-120) and the schemas of later tasks are open |
 | NR-013, NR-016 | partly | Tables, deletion by foreign keys, planner samples, the order of locks, and jobs that store only IDs and codes are tested. The work of the jobs, the purge and the deletion itself are open |
@@ -563,8 +566,8 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - A foreign page can still use up the limits through opened windows and `same-site` requests (sixth review, low 4).
 - The links Inbox and Settings of the shell, and `/onboarding` after the sign-in, lead to the plain 404 page of Next.js until their tasks are done.
 - "Sign in with another account" on S0b asks GitHub for its account picker since T-171. This was never tried with the real GitHub (T-136).
-- **High, open: a request with `Upgrade: websocket` to an address without a route is never answered.** `next start` does not answer it, and Caddy waits without a limit. 1,000 at once were all held, without a sign-in. The fault is older than T-160, which builds the fix.
-- Low, open: other spellings of the webhook path get its large body limit at the proxy (T-160).
+- **High, fixed in 83ceb8d, not yet part of a full run: a request with `Upgrade: websocket` to an address without a route is never answered.** `next start` does not answer it, and Caddy waits without a limit. 1,000 at once were all held, without a sign-in. The fault is older than T-160, which built the fix.
+- Low, fixed in 83ceb8d, not yet part of a full run: other spellings of the webhook path get its large body limit at the proxy (T-160).
 - `sign-out-everywhere.spec.ts` hung once during the build of T-171. In the full run on cfe73ba it passed in all three engines; in Firefox it took 1.1 minutes under heavy load. The cause is unknown.
 - `/sign-in` has about 10 kB left of its 150 kB.
 - After a new database authority, `web` and `worker` must be restarted. A copy of the whole volume `db-data` holds the private keys; `pg_dump` does not.
@@ -622,6 +625,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | Budget of GitHub's limits | The exchange of `github:register` runs before any database exists, so it is outside the budget |
 | T-047, T-103 | The hourly schedule reads the interval only when `worker` starts, also after "Delete all data". No task lists the update. T-047 must call `ticks.finished()` at the end of every tick, also while unconfigured, or `/healthz` fails after 3 minutes |
 | T-048 to T-053 | The import must keep to the approved 600 requests per minute (ADR-0005). The fake enforces only 900, so it does not notice a faster import. A field that `graphql-schema.ts` lacks is refused; add it there. Decide whether `timeout` counts as a network error for the retry of NR-005. `latestPublishedAt()` of `features/portfolio/domain/status.ts` leaves out drafts |
+| T-048, detail of the code | The REST reads ask for 100 items at a time. If an answer passes the 10 MB limit of the outbound module, the same range is read again 10 at a time, and then one by one (b3ca87e). ADR-0005 names no page size for this read, and the answer that is too large is still refused (NR-012) |
 | T-049, T-052, T-053 | The place of the sync cursor waits for E-1 (`apps.last_synced_at` minus 10 minutes). Do not use the newest `last_activity_at`. GitHub cannot filter pull requests by date |
 | T-051 | Only `documents.ts` may mark HTML as `SanitisedHtml`. `ref` is the commit SHA. Refuse files over 1 MB before the download. The source can hold U+0000, which PostgreSQL refuses. `renderMarkdown()` queues documents per process, so a hostile file holds it for 5 s. `RENDERER_VERSION` is 2. Only `worker` may call the pipeline. `renderer_version` is empty while nothing is rendered |
 | T-052, T-084 | `releases` has the columns `renderer_version` and `warning_code` since T-162, with the types and the check of `repo_documents`. They are empty for existing releases. For release notes `ref` is the tag and `path` is empty |
@@ -703,7 +707,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - **Corrections of approved texts** that need a change proposal are in section 7.
 - Section 7 links the gaps in the approved documents to their proposal.
 
-**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; of these, T-159, T-161, T-162, T-165, T-170 and T-171 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`.
+**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; of these, T-159, T-161, T-162, T-165, T-170 and T-171 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`. The last answer of the day accepted the recommendations for H to P and R to X (`open-questions-2026-12-29`), H only in part, see below.
 
 **Undecided.** Nothing below is approved:
 
@@ -712,22 +716,11 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | A-SP9 to A-SP12 | How "10%", "failing" and the G3 value are read; the page after a lost answer | None |
 | Q-1 to Q-6 of `implementation-findings-m0` | Details of IF-1 | None. The working assumptions apply; T-136 checks Q-4 |
 | RR-1 to RR-7 | Open risks | The deployment gate |
-| H | The first test with only one other healthy app: what a `rate_limit` answer means then | None named |
-| I | What `rate_limit` means for a request without an app | None named |
-| J | One shared test for failures of the same kind | None named |
-| K | The breaker stays closed when a test cannot be made. Built so in T-044 | None named |
-| L | The logo | None named |
-| M | The 5-second check of pg-boss connections in architecture §8, see section 7 | The text only; it is built (3715a6a) |
-| N | A `401` to the request for an installation token counts against no app | None named |
-| O | When all 50% are used, no test of an outage can leave until the hour of GitHub's limit resets. Built so in T-045 | None named |
-| P | How a pause ends if the App gets too many permissions during it. No token is given out then, so no test can be made, and the open breaker also stops `installation-reconcile`, the only job that can clear the status. Read in the code, not reproduced. The approved texts do not settle it | A test of T-153 |
-| R | Which answers of GitHub are an "access error" (architecture §6, R-036). T-046 counts only the code `access_revoked`; no text says which answers give it, for example 404 and also 403 | T-053 |
-| S | Whether an app that was never synced stays in the sync error state after a partial outage of 30 minutes has ended. T-046 shows the error only while the pause lasts | None |
-| T | Whether a sync that found no room in DevBoard's own budget changes `last_attempt_at`, and with it the place of the app in the order | T-157 |
-| U | Whether a sync that finds another repository under the name of the app counts as a failure of the app. ADR-0005 settles the rest: the answer is discarded, and `installation-reconcile` runs. The code gives `not_found`, as for a 404, which counts | T-053 |
-| V | What is stored for a release, a milestone, an issue or a pull request whose link is not on `github.com`. The read gives `null`, but `url` is required in the tables and mostly in the API | **Blocks T-052** |
-| W | Whether an author is shown as a first-time contributor if GitHub refuses the search for the author's earlier items with a 422 | T-092 |
-| X | Whether "500+" contributors stays. GitHub links only the first 500 addresses of authors, so the list may never be longer (R-024, ADR-0005) | None. T-136 looks at it |
+| H, second half | Two apps that are both healthy when one of them fails; the other does not answer, but `GET /rate_limit` does. The user accepted "no pause, as built", but the code opens the breaker there. It records no pause only if one of the two already had a failure in a row | None. The code and R-032 stay as they are until this is decided |
+| Text for another repository | What the owner reads when another repository has the name of the app now. It counts as a failed sync, but no approved text names it, and "repository access revoked" would be wrong | T-053 stores `github_error` ("GitHub returned an error") until then |
+| A token that GitHub refuses for a long time | It counts against no app, so no app shows "Sync failed". Only the age of the data and the stale banner tell the owner | None |
+| Order of the releases | GitHub's list may be in the order of creation. A draft that is older than 10 newer releases and is published today could then be missing among the first 10 that DevBoard reads, against R-021 ("the 10 newest published ones") | T-136 checks the real order |
+| Control characters and marks of direction in titles, descriptions, tags and names | No approved text covers them. Isolated today: title, app and author in `InboxItem`, and the name in the owner menu (`bdi`, `dir="auto"`). The hosts of links in Markdown are covered too. Nothing covers the descriptions, tags, milestones and names on S2, S3 and S6 | T-073, T-074, T-079, T-081, T-084, T-090, T-101 |
 
 ## 7. Gaps in the approved documents
 The gaps, what the code does and the new texts are in [`document-gaps-m0`](../../openspec/changes/document-gaps-m0/proposal.md). The user accepted all its rows on 2026-12-29, and the approved documents hold them now. The rows below are closed, except C-1 to C-5, which needed no decision.
@@ -779,7 +772,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 | T-107 in `specs/tasks.md` | Five files | `features/auth/ui/owner-menu.tsx` is missing in the list; the task needs it for "Keyboard shortcuts" |
 | Constitution §2, or T-129 in `specs/tasks.md` | `test:load` from M3; its CI job in M9 | No job yet. One of the two must change |
 | Constitution §2 | `test:visual` from M9 | Runs in CI since T-140 |
-| Architecture §8, "Database time limits" | Nothing about a client that is gone | For the connections of pg-boss, PostgreSQL looks every 5 seconds during a statement whether the client is still there (3715a6a, T-165), so a statement of a dead worker ends before the next worker works. This does not cover a silent break of the network; there the limit of 60 seconds applies |
+| ADR-0006 "Limits", architecture §10 and threat T13 | A process of its own, 512 MB of heap, no environment variables, `SIGKILL` after 5 s | More protection within the same design (T-163: 34e23bc, 302d76d). Proposed addition: "The built process runs with Node's permission model and may read only the files that it loads (`dist/worker/*`, `node_modules/*`, `package.json`). It can use at most 20 s of processor time (`ulimit`). The worker runs with `--disable-sigusr1`. Node does not call its permission model a protection against malicious code. Hostile code in the process could still use the network and send signals to the worker. Outside a container a parse can outlive a killed worker by up to 20 s of processor time." |
 | `standards/git-workflow.md` §1 | At least one approval | An owner who works alone cannot meet it |
 | `design/tools/style-dictionary.config.mjs` | Light values only on `:root` | `:root, .light` is needed for the previews of the theme tiles |
 

@@ -5,7 +5,7 @@ Method: STRIDE per trust boundary. Baseline: `standards/security.md` (ASVS L2, r
 | Field | Value |
 |---|---|
 | Date | 2026-12-23 |
-| Amended | 2026-12-29: T8, T11, T13, T19, SR-7, SR-12 and SR-19, as accepted by the user (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`) |
+| Amended | 2026-12-29: T8, T11, T13, T19, SR-7, SR-12 and SR-19, as accepted by the user (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`). Then accepted with the answer "ok": T19 (P) (`openspec/changes/open-questions-2026-12-29`) |
 | Author | Architecture stage (BMAD architect role, autopilot) |
 | Scope | The system in `docs/architecture/architecture.md`. Nothing is built yet, so every control below is planned, not tested |
 
@@ -110,7 +110,7 @@ Likelihood and impact are before mitigation. The last column names the requireme
 | T16 | B3 tokens | Information disclosure | A token reaches logs, errors or the database | M | H | Memory only, one-hour life, log redaction, a test that scans logs and tables | SR-7, SR-8 |
 | T17 | B3 budget | Denial of service | Sync uses up the limit or keeps calling while limited, and GitHub bans the App | M | H | Atomic budget with a 50% cap, stored backoff time, pace limit | SR-20 |
 | T18 | B3 outage | Denial of service | GitHub is down or slow | H | M | Cached reads, timeouts, circuit breaker, stale banner | SR-20 |
-| T19 | B3 permissions | Elevation | The App has write access by mistake, so a leak can change repositories | M | H | Tokens are requested read-only. The permissions of the installation are read at every reconcile, and anything but the four read permissions stops the sync and tells the owner. This does not protect a leaked key while the access exists; only the owner can remove it | SR-7 |
+| T19 | B3 permissions | Elevation | The App has write access by mistake, so a leak can change repositories | M | H | Tokens are requested read-only. The permissions of the installation are read at every reconcile, also during an outage of GitHub that pauses the sync, and anything but the four read permissions stops the sync and tells the owner. This does not protect a leaked key while the access exists; only the owner can remove it | SR-7 |
 | T20 | B4 | Spoofing, Tampering | A registry returns false or hostile data | L | L | TLS, fixed hosts, version checked by pattern and length, shown as text | SR-11, SR-12 |
 | T21 | B4 | Information disclosure | A private package name is sent to a public registry | M | M | No lookup for private repositories | SR-12 |
 | T22 | B4 | Denial of service | A registry is slow or down | M | L | 10 s timeout. The link shows without a version | SR-20 |

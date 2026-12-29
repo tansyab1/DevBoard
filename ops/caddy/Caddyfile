@@ -21,12 +21,23 @@
 		protocols h1 h2
 		timeouts {
 			read_header 10s
-			# Until the whole request has arrived. The answer may take longer, such as that of "Delete all data".
-			read_body 60s
+			# Until the whole request has arrived, as in `web`. The answer may take longer, such as that of
+			# "Delete all data".
+			read_body 10s
 			idle 2m
 		}
 		max_header_size 16KiB
+
+		# Answers 421 when `Host` is not the name of the TLS handshake. A name other than that of APP_URL has
+		# no certificate, so its handshake fails. A site for all other hosts would need the port of APP_URL.
+		strict_sni_host on
 	}
+}
+
+# Port 80, without TLS. Caddy still answers its own host with the redirect, and the checks of a
+# certificate authority.
+http:// {
+	respond 421
 }
 
 {$APP_URL} {
@@ -34,9 +45,18 @@
 		protocols tls1.2 tls1.3
 	}
 
-	# `web` has the exact limits: 64 KB, and 5 MB for webhooks. This one only stops what is far too large.
-	request_body {
+	@trace method TRACE
+	respond @trace 405
+
+	# `web` has the exact limits: 5 MB for webhooks, and 64 KB for the rest. These are a little higher, so
+	# that `web` answers a body that is only just too large.
+	@webhook path /api/webhooks/github
+	request_body @webhook {
 		max_size 5400KB
+	}
+	@other not path /api/webhooks/github
+	request_body @other {
+		max_size 80KB
 	}
 
 	# Without `trusted_proxies`, which must stay unset, Caddy drops the client's own X-Forwarded-For and

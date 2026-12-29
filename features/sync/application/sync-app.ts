@@ -489,7 +489,9 @@ function isFullPassDue({ lastFullSyncAt, startedAt }: Start): boolean {
  * - If the worker dies after the result and before `endItems()`, the tick starts an item of the owner again. That
  *   is a second sync with its own requests, so its failure counts as a second one.
  * - An app can have one sync in each queue at the same time. An older failure can then overwrite a newer end
- *   that wrote no `last_attempt_at` (`no_token`, `no_room`), and adds one to the count, as it would alone.
+ *   that wrote no `last_attempt_at` (`no_token`, `no_room`). If one incident ends both, and the one that began
+ *   first ends first, it counts as two failures. That can happen after an unhide, which makes the app due and
+ *   queues a sync too. The next sync that succeeds sets the count to 0.
  */
 async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob): Promise<void> {
   const { database, clock, log, store, results, runs } = deps;

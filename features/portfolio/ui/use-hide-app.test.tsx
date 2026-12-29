@@ -1,5 +1,6 @@
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { startTransition } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast, Toaster } from "@/components/ui/sonner";
 import { CATALOGUE } from "@/i18n/catalogue";
@@ -99,9 +100,10 @@ async function show(apps = appsOf(4), onError?: (error: Error) => void) {
     setOpen: (isOpen: boolean) => shown.rerender(pageOf(isOpen)),
     visitAgain: async (list: AppList) => {
       const next = Promise.resolve(list);
-      // In one `act` that is awaited: React can forget a page that suspends in another one.
+      // As the router does it: the old page stays until the new one is there. In one `act` that is
+      // awaited, because React can forget a page that suspends in another one.
       await act(async () => {
-        shown.rerender(pageOf(true, next));
+        startTransition(() => shown.rerender(pageOf(true, next)));
         await next;
       });
     },
@@ -313,6 +315,38 @@ describe("a failure brings it back with Retry", () => {
     }
   });
 
+  it("without an answer the message stays if the list still has the app", async () => {
+    await show();
+    const { fail } = gate();
+    await hide("app-1");
+    await fail(new NoAnswerError("no answer"));
+
+    await waitFor(() => expect(server.lists).toBe(1));
+    await waitFor(() => expect(screen.queryByText(HIDDEN)).toBeNull());
+    expect(screen.getByText("Couldn't hide octo/app-1.")).toBeVisible();
+    expect(names()).toContain("app-1");
+  });
+
+  it("a Retry before the list has answered makes the messages from then on", async () => {
+    await show();
+    const [{ fail }, retry] = [gate(), gate()];
+    const list = Promise.withResolvers<undefined>();
+    server.listGates.push(list.promise);
+    await hide("app-1");
+    await fail(new NoAnswerError("no answer"));
+    await screen.findByText("Couldn't hide octo/app-1.");
+    const success = vi.spyOn(toast, "success");
+    await press("Retry");
+    await waitFor(() => expect(names()).not.toContain("app-1"));
+
+    await act(() => Promise.resolve(list.resolve(undefined)));
+    await waitFor(() => expect(server.lists).toBe(1));
+    await retry.open();
+
+    await waitFor(() => expect(server.lists).toBe(2));
+    expect(success).toHaveBeenCalledOnce();
+  });
+
   it("an app that is gone from the server was not hidden", async () => {
     await show();
     const { fail } = gate();
@@ -415,11 +449,84 @@ describe("Undo", () => {
     expect(names()).toContain("app-1");
   });
 
+  it.each([
+    ["does not answer", new NoAnswerError("no answer")],
+    ["refuses it", refusal("internal")],
+  ])(
+    "if the hide before it fails too, the app stays, and the list decides: it %s",
+    async (_what, error) => {
+      await show();
+      const [slow, undo] = [gate(), gate()];
+      const list = Promise.withResolvers<undefined>();
+      server.listGates.push(list.promise);
+      await hide("app-1");
+      await screen.findByText(HIDDEN);
+      await press("Undo");
+      await slow.fail(new NoAnswerError("no answer"));
+      await undo.fail(error);
+
+      expect(await screen.findByText("Couldn't unhide octo/app-1.")).toBeVisible();
+      expect(names()).toContain("app-1");
+
+      // The first one still fades.
+      await waitFor(() => expect(screen.queryByText("octo/app-1 restored.")).toBeNull());
+      await act(() => Promise.resolve(list.resolve(undefined)));
+      // The server never hid it.
+      expect(await screen.findByText("octo/app-1 restored.")).toBeVisible();
+      expect(names()).toContain("app-1");
+    },
+  );
+
+  it("if every request fails, the app stays, and the message does not say that it is restored", async () => {
+    await show();
+    const [slow, undo] = [gate(), gate()];
+    const list = Promise.withResolvers<undefined>();
+    server.listGates.push(list.promise);
+    await hide("app-1");
+    await screen.findByText(HIDDEN);
+    await press("Undo");
+    await slow.fail(new NoAnswerError("no answer"));
+    await undo.fail(new NoAnswerError("no answer"));
+    await act(() => Promise.resolve(list.reject(new NoAnswerError("no answer"))));
+    // A message that is replaced stays for 200 ms while it fades.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+
+    expect(screen.getByText("Couldn't unhide octo/app-1.")).toBeVisible();
+    expect(names()).toContain("app-1");
+  });
+
+  it("is sent when the page goes away while it still waits for the hide", async () => {
+    await show();
+    const slow = gate();
+    await hide("app-1");
+    await screen.findByText(HIDDEN);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(vi.mocked(callApi).mock.calls.filter(([method]) => method === "patch")).toHaveLength(1);
+
+    await press("Undo");
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(vi.mocked(callApi)).toHaveBeenLastCalledWith("patch", "/api/v1/apps/{appId}", {
+      path: { appId: "id-1" },
+      body: { visibility: "visible" },
+      keepalive: true,
+    });
+    await slow.open();
+    await waitFor(() => expect(server.lists).toBe(1));
+    const calls = vi.mocked(callApi).mock.calls.length;
+    window.dispatchEvent(new Event("pagehide"));
+    expect(vi.mocked(callApi).mock.calls).toHaveLength(calls);
+  });
+
   it("if it fails, the app is hidden again, with Retry", async () => {
     await show();
     await hide("app-1");
     await screen.findByText(HIDDEN);
+    await waitFor(() => expect(server.lists).toBe(1));
     const { fail } = gate();
+    // Not only when the list comes.
+    const list = Promise.withResolvers<undefined>();
+    server.listGates.push(list.promise);
     await press("Undo");
     await waitFor(() => expect(names()).toContain("app-1"));
 
@@ -427,6 +534,7 @@ describe("Undo", () => {
 
     expect(await screen.findByText("Couldn't unhide octo/app-1.")).toBeVisible();
     await waitFor(() => expect(names()).not.toContain("app-1"));
+    await act(() => Promise.resolve(list.resolve(undefined)));
     await press("Retry");
     await waitFor(() => expect(names()).toContain("app-1"));
   });

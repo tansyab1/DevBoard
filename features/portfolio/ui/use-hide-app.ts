@@ -48,14 +48,21 @@ export function useHideApp(): (app: OverviewApp) => void {
         showDone(change);
         if (!isHide) focusRestoredApp(app.id);
 
+        const reversed = newestChanges(client).get(app.id);
         const error = await send(client, change);
         // A newer request for this app says how it ends. Without a session, the page is being left.
         if (error === "superseded" || isSignedOut(error)) return;
         if (!error) return void client.invalidateQueries();
 
-        const back = { ...change, visibility: isHide ? "visible" : "hidden" } as const;
-        client.setQueryData<AppList>(APP_LIST, (list) => list && changed(list, back));
-        focusRestoredApp(undefined);
+        // What this was to reverse has failed too, so the app is probably as the owner wants it.
+        const isThereAlready =
+          reversed?.state.status === "error" &&
+          reversed.state.variables?.visibility !== change.visibility;
+        if (!isThereAlready) {
+          const back = { ...change, visibility: isHide ? "visible" : "hidden" } as const;
+          client.setQueryData<AppList>(APP_LIST, (list) => list && changed(list, back));
+          focusRestoredApp(undefined);
+        }
         replaceMessage(
           app.id,
           toast.error(t(isHide ? "hideFailed" : "unhideFailed", { app: name }), {
@@ -65,9 +72,11 @@ export function useHideApp(): (app: OverviewApp) => void {
 
         const newest = newestChanges(client).get(app.id);
         await client.invalidateQueries();
+        if (newest !== newestChanges(client).get(app.id)) return;
         // Without an answer, the server can have done it all the same.
-        if (!(error instanceof NoAnswerError) || newest !== newestChanges(client).get(app.id))
-          return;
+        const canBeDone = isThereAlready || error instanceof NoAnswerError;
+        const isListNew = client.getQueryState(APP_LIST)?.isInvalidated === false;
+        if (!canBeDone || !isListNew) return;
         if (visibilityNow(client, app.id) !== change.visibility) return;
         showDone(change);
       };
@@ -80,7 +89,11 @@ export function useHideApp(): (app: OverviewApp) => void {
   );
 }
 
-/** Requests for the same app wait for each other, so "Undo" never overtakes a slow hide. */
+/**
+ * Requests for the same app wait for each other, so "Undo" never overtakes a slow hide. One that still waits
+ * when the page goes away is sent then. The server can work on both at once, so if the hide ends last there,
+ * the app stays hidden.
+ */
 async function send(client: QueryClient, change: VisibilityChange) {
   const { id } = change.app;
   const mutation = client
@@ -90,15 +103,28 @@ async function send(client: QueryClient, change: VisibilityChange) {
       scope: { id: `${VISIBILITY.join()}:${id}` },
       // Without a connection it fails at once. It would wait else, and nobody would hear of it.
       networkMode: "always",
-      mutationFn: ({ visibility }) =>
-        callApi("patch", "/api/v1/apps/{appId}", { path: { appId: id }, body: { visibility } }),
+      mutationFn: () => patch(change),
     });
+  const leave = () => {
+    const isNewest = newestChanges(client).get(id) === mutation;
+    // Nobody is there to hear how it ends.
+    if (isNewest && mutation.state.isPaused) patch(change, true).catch(() => undefined);
+  };
+  window.addEventListener("pagehide", leave);
   const error = await mutation.execute(change).then(
     () => undefined,
     (reason: Error) => reason,
   );
+  window.removeEventListener("pagehide", leave);
   return newestChanges(client).get(id) === mutation ? error : "superseded";
 }
+
+const patch = ({ app, visibility }: VisibilityChange, keepalive = false) =>
+  callApi("patch", "/api/v1/apps/{appId}", {
+    path: { appId: app.id },
+    body: { visibility },
+    keepalive,
+  });
 
 const isSignedOut = (error: Error | undefined) =>
   error instanceof ApiError && error.code === "unauthenticated";

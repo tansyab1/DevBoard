@@ -21,7 +21,7 @@ import { RowActions } from "../slots/row-actions";
 import type { ListFacts, OverviewApp } from "./view";
 
 export interface AppRowProps {
-  ref: Ref<HTMLTableRowElement>;
+  ref?: Ref<HTMLTableRowElement> | undefined;
   index: number;
   app: OverviewApp;
   facts: ListFacts;

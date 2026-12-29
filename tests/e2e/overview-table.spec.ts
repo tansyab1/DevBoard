@@ -12,6 +12,9 @@ const BARS = 85;
 /** ux-spec.md S2: the description of a flagged row is never narrower. */
 const NARROWEST_DESCRIPTION = 144;
 
+/** A name in the part of the table that is only for long lists. */
+const LONG_LIST_CODE = "shouldAdjustScrollPositionOnItemSizeChange";
+
 const COMPACT = ["App", "Status", "Latest release", "PRs / issues", "Last commit"];
 const WIDE = [
   ...["App", "Status", "Attention", "Latest release", "Open issues", "PRs to review"],
@@ -175,6 +178,79 @@ test("the header row stays under the top bar, and rows stay in place when others
   await expect
     .poll(async () => Math.abs((await topOf(page, before.index)) - BARS))
     .toBeLessThanOrEqual(1);
+});
+
+test("a short list stays in place too, and loads no code for long ones", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 60);
+  await page.setViewportSize({ width: 1440, height: HEIGHT });
+  const scripts: Promise<string>[] = [];
+  page.on("response", (answer) => {
+    if (answer.url().endsWith(".js")) scripts.push(answer.text());
+  });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await expect(page.locator("tr[data-index]")).toHaveCount(60);
+  const texts = await Promise.all(scripts);
+  expect(texts.length).toBeGreaterThan(5);
+  expect(texts.filter((text) => text.includes(LONG_LIST_CODE))).toEqual([]);
+  await page.evaluate(() => window.scrollTo({ top: 1_500, behavior: "instant" }));
+  const before = await firstWholeRow(page);
+  expect(before.index).toBeGreaterThan(5);
+
+  await page.evaluate(() => {
+    const banner = document.createElement("div");
+    banner.style.height = "56px";
+    document.querySelector("main")?.prepend(banner);
+  });
+
+  await expect
+    .poll(async () => Math.abs((await topOf(page, before.index)) - before.top))
+    .toBeLessThanOrEqual(1);
+});
+
+test("a long list keeps its place when its part comes late", async ({ page, stack }) => {
+  await storeApps(stack, 200);
+  let release = () => undefined as void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let isHeld = false;
+  await page.route("**/_next/static/chunks/*.js", async (route) => {
+    const answer = await route.fetch();
+    if ((await answer.text()).includes(LONG_LIST_CODE)) {
+      isHeld = true;
+      await released;
+    }
+    return route.fulfill({ response: answer });
+  });
+  await page.goto("/", { waitUntil: "commit" });
+  await expect(table(page)).toHaveAttribute("aria-rowcount", "201");
+  await expect.poll(() => isHeld).toBe(true);
+  await page.evaluate(() => window.scrollTo({ top: 5_000, behavior: "instant" }));
+
+  release();
+
+  await expect.poll(async () => (await firstWholeRow(page)).index).toBeGreaterThan(50);
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(4_900);
+});
+
+test("a long list shows all rows if its part does not load", async ({ page, stack }) => {
+  await storeApps(stack, 120);
+  const refused: string[] = [];
+  await page.route("**/_next/static/chunks/*.js", async (route) => {
+    const answer = await route.fetch();
+    if ((await answer.text()).includes(LONG_LIST_CODE)) {
+      refused.push(route.request().url());
+      return route.abort();
+    }
+    return route.fulfill({ response: answer });
+  });
+  await page.goto("/");
+
+  await expect(page.locator("tr[data-index]")).toHaveCount(120);
+  expect(refused.length).toBeGreaterThan(0);
+  await page.getByRole("link", { name: /^app-120 / }).focus();
+  await expect(page.getByRole("link", { name: /^app-120 / })).toBeInViewport();
 });
 
 test("Tab and Shift+Tab reach all 200 rows in order", async ({ page, stack, browserName }) => {

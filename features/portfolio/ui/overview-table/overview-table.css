@@ -6,7 +6,8 @@
    - Wide table: from 1440 px, if the list has at least 70rem. Otherwise the compact one. */
 @reference "../../../../app/globals.css";
 
-/* `useRowWindow` keeps the rows in place. The browser must not do it too, with an element around the list. */
+/* `useRowWindow` and `useScrollAnchor` keep the rows in place. The browser must not do it too, with an
+   element around the list. */
 main:has([data-slot="overview-list"]) {
   overflow-anchor: none;
 }

@@ -18,8 +18,13 @@ export interface OverviewView {
   readonly layout: "table" | "cards";
 }
 
+/** Up to this number every row is in the page. Longer lists hold only the rows near the window (R-010). */
+export const MOST_ROWS_WITHOUT_WINDOW = 100;
+
 /** What a row or card needs besides its app. It does not depend on the toolbar. */
 export interface ListFacts {
+  /** All visible apps, also those that a filter hides. It decides how the table is made. */
+  readonly appCount: number;
   /** Of all visible apps, also of those that a filter hides. The bar beside a score is full there. */
   readonly highestScore: number;
   /** Apps that a refresh of the owner syncs now. The list still says `error` for one that failed before. */

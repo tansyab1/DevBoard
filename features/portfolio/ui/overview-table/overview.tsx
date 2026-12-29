@@ -80,6 +80,7 @@ function Apps({ initial, start }: OverviewProps & { start: number }) {
 
   const facts = useMemo<ListFacts>(
     () => ({
+      appCount: data?.apps.length ?? 0,
       highestScore: highestScoreOf(data?.apps ?? []),
       refreshingApps: new Set(data?.refresh?.appIds),
       onOtherScore: () => void refetch(),

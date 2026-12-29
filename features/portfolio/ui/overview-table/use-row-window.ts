@@ -9,15 +9,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { heightOfBars, SMALLEST_MOVE } from "./scroll-place";
+import { MOST_ROWS_WITHOUT_WINDOW } from "./view";
 
-/** Up to this number every row is in the page. Longer lists hold only the rows near the window (R-010). */
-const MOST_ROWS_WITHOUT_WINDOW = 100;
 /** Rows on each side of the focused one that stay, so that Tab and Shift+Tab always find the next. */
 const NEIGHBOURS = 5;
 /** For the HTML of the server, which does not know the window. */
 const SERVER_WINDOW = { width: 1_440, height: 900 };
-/** Smaller differences come from rounding. */
-const SMALLEST_MOVE = 0.5;
 
 export interface RowWindowOptions {
   /** One per row, in the order of the list. */
@@ -137,9 +135,4 @@ function mountedRows(range: Range, focused: number): number[] {
   const near = Array.from({ length: 2 * NEIGHBOURS + 1 }, (_, step) => focused - NEIGHBOURS + step);
   const kept = focused < 0 ? [] : near.filter((index) => index >= 0 && index < count);
   return [...new Set([...defaultRangeExtractor(range), ...kept])].toSorted((a, b) => a - b);
-}
-
-/** With the 8 px that the page keeps free below them (app/shell.css). */
-function heightOfBars(): number {
-  return parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
 }

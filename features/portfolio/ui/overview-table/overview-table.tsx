@@ -1,66 +1,46 @@
 "use client";
 
-import { useTranslations } from "next-intl";
-import { Fragment, useCallback, useMemo } from "react";
-import { Table, TableBody, TableCaption } from "@/components/ui/table";
-import { AppRow } from "./app-row";
-import { TableHeaderRow } from "./table-header-row";
-import { useRowWindow } from "./use-row-window";
-import type { ListFacts, OverviewView } from "./view";
+import { lazy, Suspense, useRef, useState } from "react";
+import { likelyHeightOf, type OverviewTableProps, TableOfRows } from "./table-of-rows";
+import { useScrollAnchor } from "./use-scroll-anchor";
+import { MOST_ROWS_WITHOUT_WINDOW } from "./view";
 
-/** The usual heights of a row in px, before it is measured. */
-const ROW_HEIGHT = 53;
-const FLAGGED_ROW_HEIGHT = 77;
+/** Enough for the first view of a large screen. */
+const FIRST_ROWS = 30;
 
-export interface OverviewTableProps {
-  view: OverviewView;
-  facts: ListFacts;
+/** Every row is in the page. */
+function ShortTable({ view, facts }: OverviewTableProps) {
+  const listRef = useRef<HTMLTableSectionElement>(null);
+  useScrollAnchor(listRef);
+  return <TableOfRows view={view} facts={facts} rows={rowsOf(view.apps)} listRef={listRef} />;
 }
 
-/** The apps as a table, wide or compact. Every cell of both layouts is there, and the style sheet chooses. */
-export function OverviewTable({ view, facts }: OverviewTableProps) {
-  const { apps, sort, onSort, areDescriptionsFull } = view;
-  const t = useTranslations("overview.caption");
-  const { listRef, onFocus, rows, after, measure } = useRowWindow<HTMLTableSectionElement>({
-    ids: useMemo(() => apps.map(({ id }) => id), [apps]),
-    estimate: useCallback(
-      (index: number) => (apps[index]?.attention.needsAttention ? FLAGGED_ROW_HEIGHT : ROW_HEIGHT),
-      [apps],
-    ),
-  });
+/** Stands for a long table until its part is there. It has the height of all rows, so nothing jumps. */
+const StartOfLongTable = ({ view, facts }: OverviewTableProps) => (
+  <TableOfRows
+    view={view}
+    facts={facts}
+    rows={rowsOf(view.apps.slice(0, FIRST_ROWS))}
+    after={view.apps.slice(FIRST_ROWS).reduce((sum, app) => sum + likelyHeightOf(app), 0)}
+  />
+);
 
+const rowsOf = (apps: OverviewTableProps["view"]["apps"]) =>
+  apps.map((_app, index) => ({ index, before: 0 }));
+
+/** About 14 kB that short lists never need. If it does not load, a long list is slower and shows the same. */
+const LongTable = lazy(() => import("./long-table").catch(() => ({ default: ShortTable })));
+
+/**
+ * The apps as a table. The choice stays while the table is there: another component would replace every
+ * row, and the focus, an open breakdown and the measured heights would go with them.
+ */
+export function OverviewTable(props: OverviewTableProps) {
+  const [isLong] = useState(props.facts.appCount > MOST_ROWS_WITHOUT_WINDOW);
+  if (!isLong) return <ShortTable {...props} />;
   return (
-    <Table container={false} lines="two" aria-rowcount={apps.length + 1} className="table-fixed">
-      <TableCaption className="sr-only">{t(sort, { count: apps.length })}</TableCaption>
-      <TableHeaderRow sort={sort} onSort={onSort} />
-      <TableBody ref={listRef} onFocus={onFocus}>
-        {rows.map(({ index, id, before }) => {
-          const app = apps[index];
-          return (
-            app && (
-              <Fragment key={id}>
-                <Spacer height={before} />
-                <AppRow
-                  ref={measure}
-                  index={index}
-                  app={app}
-                  facts={facts}
-                  isDescriptionFull={areDescriptionsFull}
-                />
-              </Fragment>
-            )
-          );
-        })}
-        <Spacer height={after} />
-      </TableBody>
-    </Table>
+    <Suspense fallback={<StartOfLongTable {...props} />}>
+      <LongTable {...props} />
+    </Suspense>
   );
 }
-
-/** Stands for rows that are not in the page. One cell, because more columns would take room. */
-const Spacer = ({ height }: { height: number }) =>
-  height > 0 && (
-    <tr aria-hidden="true">
-      <td className="p-0" style={{ height }} />
-    </tr>
-  );

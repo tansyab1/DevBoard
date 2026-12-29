@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
@@ -8,29 +8,32 @@ import { ServerClockProvider } from "@/lib/datetime/server-clock-provider";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
 import { focusOverrides, renderInTheme, THEMES, type Theme } from "@/tests/helpers/theme";
 import { appOf, appsOf, NOW } from "./apps.fixture";
-import { OverviewTable, type OverviewTableProps } from "./overview-table";
+import { OverviewTable } from "./overview-table";
+import type { OverviewTableProps } from "./table-of-rows";
 import { TableSkeleton } from "./table-skeleton";
 import type { ListFacts, OverviewView } from "./view";
 
 const { overview, attention, appActions, status, common, sync, time } = CATALOGUE;
 const MESSAGES = { overview, attention, appActions, status, common, sync, time };
 
+const queries = new QueryClient();
+
 type Changes = Partial<OverviewView> & Partial<ListFacts>;
 
-function show({ apps = [appOf(1)], ...changes }: Changes = {}, theme: Theme = "light") {
+function tableOf({ apps = [appOf(1)], ...changes }: Changes) {
   const { sort = "attention", onSort, areDescriptionsFull = false, ...facts } = changes;
   const props: OverviewTableProps = {
     view: { apps, sort, onSort, areDescriptionsFull, layout: "table" },
     facts: {
+      appCount: apps.length,
       highestScore: 12,
       refreshingApps: new Set(),
       onOtherScore: () => undefined,
       ...facts,
     },
   };
-  return renderInTheme(
-    theme,
-    <QueryClientProvider client={new QueryClient()}>
+  return (
+    <QueryClientProvider client={queries}>
       <IntlProvider messages={MESSAGES}>
         <ServerClockProvider serverTime={NOW}>
           <main>
@@ -38,8 +41,16 @@ function show({ apps = [appOf(1)], ...changes }: Changes = {}, theme: Theme = "l
           </main>
         </ServerClockProvider>
       </IntlProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+const show = (changes: Changes = {}, theme: Theme = "light") =>
+  renderInTheme(theme, tableOf(changes));
+/** A list with a window is a part that loads on demand. */
+async function showLong(changes: Changes) {
+  const shown = show(changes);
+  await waitFor(() => expect(document.querySelector("[data-slot=long-table]")).not.toBeNull());
+  return shown;
 }
 
 const rowOf = (name: string) => {
@@ -268,8 +279,28 @@ describe("long lists", () => {
     expect(document.querySelectorAll("tr[aria-hidden]")).toHaveLength(0);
   });
 
-  it("aria-rowcount and aria-rowindex", () => {
-    show({ apps: appsOf(200) });
+  it("a list that grows past 100 keeps its rows, and the focus in them", () => {
+    const { rerender } = show({ apps: appsOf(100) });
+    const link = nameLink(50);
+    act(() => link.focus());
+
+    rerender(tableOf({ apps: appsOf(101) }));
+
+    expect(indices()).toHaveLength(101);
+    expect(link).toHaveFocus();
+  });
+
+  it("the number of all apps counts, not of those that a filter leaves", async () => {
+    const { rerender } = await showLong({ apps: appsOf(20), appCount: 200 });
+    expect(indices()).toHaveLength(20);
+
+    rerender(tableOf({ apps: appsOf(200) }));
+
+    expect(indices().length).toBeLessThan(40);
+  });
+
+  it("aria-rowcount and aria-rowindex", async () => {
+    await showLong({ apps: appsOf(200) });
 
     expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "201");
     expect(screen.getAllByRole("row")[0]).toHaveAttribute("aria-rowindex", "1");
@@ -278,8 +309,8 @@ describe("long lists", () => {
     expect(indices().length).toBeLessThan(40);
   });
 
-  it("the focused row and 5 on each side stay mounted", () => {
-    show({ apps: appsOf(200) });
+  it("the focused row and 5 on each side stay mounted", async () => {
+    await showLong({ apps: appsOf(200) });
     scrollTo(3_000);
     const middle = indices()[10] ?? 0;
     const link = nameLink(middle);
@@ -298,8 +329,8 @@ describe("long lists", () => {
   it.each([
     [0, [0, 1, 2, 3, 4, 5]],
     [199, [194, 195, 196, 197, 198, 199]],
-  ])("at an end of the list there are fewer neighbours: row %i", (focused, near) => {
-    show({ apps: appsOf(200) });
+  ])("at an end of the list there are fewer neighbours: row %i", async (focused, near) => {
+    await showLong({ apps: appsOf(200) });
     scrollTo(focused === 0 ? 0 : 20_000);
     act(() => nameLink(focused).focus());
 

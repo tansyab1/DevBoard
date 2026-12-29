@@ -49,7 +49,10 @@ it("a long list has the height of all rows until its part is there, and shows th
 
   fail(new Error("The file is gone, as after an update of the server."));
 
-  await waitFor(() => expect(document.querySelectorAll("tr[data-index]")).toHaveLength(150));
+  // 150 rows take more than the usual second while all other tests run too.
+  await waitFor(() => expect(document.querySelectorAll("tr[data-index]")).toHaveLength(150), {
+    timeout: 4_000,
+  });
   expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "151");
   expect(document.querySelectorAll("tr[aria-hidden]")).toHaveLength(0);
 });

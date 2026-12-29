@@ -51,7 +51,9 @@ const find = (selector: string): HTMLElement => {
 };
 const list = () => find("ul");
 const row = (index: number) => find(`li[data-index="${index}"]`);
-const firstIndex = () => Number(find("li").dataset.index);
+/** The first row after the 6 that are always there. */
+const firstInWindow = () => find("li:nth-of-type(7)");
+const firstIndex = () => Number(firstInWindow().dataset.index);
 const main = () => find("main");
 
 let scrollBy: ReturnType<typeof vi.fn>;
@@ -96,8 +98,11 @@ describe("useRowWindow", () => {
 
     // 5 rows more than the window shows.
     expect(firstIndex()).toBe(45);
-    expect(row(45)).toHaveAttribute("data-before", String(45 * 53));
-    expect(Number(list().dataset.after)).toBeGreaterThan(53 * 100);
+    expect(row(45)).toHaveAttribute("data-before", String(39 * 53));
+    // The last rows are always there too.
+    expect(row(199)).toBeInTheDocument();
+    expect(Number(row(194).dataset.before)).toBeGreaterThan(53 * 100);
+    expect(list().dataset.after).toBe("0");
   });
 
   it("keeps the rows in place when one grows above the window or behind the bars", () => {
@@ -129,7 +134,7 @@ describe("useRowWindow", () => {
     report(row(45), 48.5);
 
     scroll(300 + 53 * 80);
-    const before = Number(find("li").dataset.before);
+    const before = Number(firstInWindow().dataset.before);
     expect(before % 53).toBeCloseTo(48.5);
   });
 

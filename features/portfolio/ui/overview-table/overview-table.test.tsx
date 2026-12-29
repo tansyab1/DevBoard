@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { IntlProvider } from "@/i18n/intl-provider";
 import { ServerClockProvider } from "@/lib/datetime/server-clock-provider";
+import { callApi } from "@/platform/http/client";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
 import { focusOverrides, renderInTheme, THEMES, type Theme } from "@/tests/helpers/theme";
 import { appOf, appsOf, NOW } from "./apps.fixture";
@@ -13,10 +14,15 @@ import type { OverviewTableProps } from "./table-of-rows";
 import { TableSkeleton } from "./table-skeleton";
 import type { ListFacts, OverviewView } from "./view";
 
+vi.mock("@/platform/http/client", { spy: true });
+
 const { overview, attention, appActions, status, common, sync, time } = CATALOGUE;
 const MESSAGES = { overview, attention, appActions, status, common, sync, time };
 
 const queries = new QueryClient();
+
+// Loaded before, so that no test waits for the first import of a part that loads on demand.
+beforeAll(() => import("./long-table"));
 
 type Changes = Partial<OverviewView> & Partial<ListFacts>;
 
@@ -192,6 +198,23 @@ it("an app can need attention without a reason", () => {
   expect(rowOf("app-1")).toHaveTextContent("Needs attention");
 });
 
+it("the name of a row is its app, and the rest describes it", () => {
+  show({ apps: [appOf(1, { attention: { ...appOf(1).attention, needsAttention: true } })] });
+
+  const header = screen.getByRole("rowheader");
+  expect(header).toHaveAccessibleName("app-1 octo/app-1");
+  expect(header).toHaveAccessibleDescription(/^What app-1 does Needs attention/);
+});
+
+it("the address of an app is encoded", () => {
+  show({ apps: [appOf(1, { owner: "o?", name: "50%#1" })] });
+
+  expect(screen.getByRole("link", { name: /^50%#1/ })).toHaveAttribute(
+    "href",
+    "/apps/o%3F/50%25%231",
+  );
+});
+
 describe("the state of the sync", () => {
   const failing = appOf(1, {
     freshness: { state: "error", lastSyncedAt: NOW, errorCode: "github_error" },
@@ -320,10 +343,41 @@ describe("long lists", () => {
 
     expect(link).toHaveFocus();
     const near = Array.from({ length: 11 }, (_, k) => middle - 5 + k);
-    expect(indices().slice(0, 11)).toEqual(near);
-    expect(indices()[11]).toBeGreaterThan(middle + 50);
-    // Before the kept rows, between the two groups, and after the last one.
+    expect(indices().slice(6, 17)).toEqual(near);
+    expect(indices()[17]).toBeGreaterThan(middle + 50);
+    // Between the first rows, the kept ones, those in the window and the last ones.
     expect(document.querySelectorAll("tr[aria-hidden=true]")).toHaveLength(3);
+  });
+
+  it("the first and the last 6 rows are always there, for the focus that comes from outside", async () => {
+    await showLong({ apps: appsOf(200) });
+    scrollTo(5_000);
+
+    expect(indices().slice(0, 7)).toEqual([0, 1, 2, 3, 4, 5, expect.any(Number)]);
+    expect(indices()[6]).toBeGreaterThan(50);
+    expect(indices().slice(-6)).toEqual([194, 195, 196, 197, 198, 199]);
+    expect(new Set(indices()).size).toBe(indices().length);
+  });
+
+  it("the row of an open breakdown stays while the page scrolls", async () => {
+    vi.mocked(callApi).mockResolvedValue({
+      data: { score: 6, isArchived: false, lines: [] },
+      meta: { requestId: "r", serverTime: NOW },
+    });
+    await showLong({ apps: appsOf(200) });
+    scrollTo(3_000);
+    const middle = indices()[12] ?? 0;
+    const [score = document.body] = within(rowOf(`app-${middle}`)).getAllByRole("button", {
+      name: /^Attention score/,
+    });
+    await userEvent.setup().click(score);
+    const breakdown = await screen.findByRole("dialog", { name: "Attention score" });
+    act(() => breakdown.focus());
+
+    scrollTo(9_000);
+
+    expect(screen.getByRole("dialog", { name: "Attention score" })).toBe(breakdown);
+    expect(indices()).toContain(middle);
   });
 
   it.each([

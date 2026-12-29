@@ -244,6 +244,19 @@ describe("AttentionScore", () => {
     expect(onOtherScore).toHaveBeenCalledTimes(1);
   });
 
+  it("says it once for a score, also to another function", async () => {
+    const [first, second] = [vi.fn(), vi.fn()];
+    answerWith(breakdown(PULL));
+    const { change } = show({ onOtherScore: first });
+    await userEvent.setup().click(button());
+    await screen.findAllByRole("link");
+
+    change({ onOtherScore: second });
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+  });
+
   it("an address that is not on GitHub is no link", async () => {
     answerWith(breakdown({ ...PULL, url: "https://example.com/pull/42" }));
     show({ score: 5 });

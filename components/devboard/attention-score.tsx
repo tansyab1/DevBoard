@@ -102,9 +102,14 @@ function LoadedBreakdown({ appId, score, onOtherScore, onRetry }: LoadedBreakdow
   });
   const isOld = data !== undefined && data.score !== score;
 
+  // Once for a score, or a disagreement that stays would ask without end.
+  const reported = useRef<number>(undefined);
+
   useEffect(() => {
-    if (isOld) onOtherScore?.();
-  }, [isOld, onOtherScore]);
+    if (!isOld || reported.current === score) return;
+    reported.current = score;
+    onOtherScore?.();
+  }, [isOld, onOtherScore, score]);
 
   return (
     <div aria-busy={!data && isFetching} className="flex flex-col gap-2">

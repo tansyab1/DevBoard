@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Suspense, useId, useMemo } from "react";
+import { Suspense, useCallback, useId, useMemo } from "react";
 import { FreshnessIndicator } from "@/components/devboard/freshness-indicator";
 import { Cards } from "../slots/cards";
 import { States } from "../slots/states";
@@ -78,19 +78,20 @@ function Apps({ initial, start }: OverviewProps & { start: number }) {
   useServerAnswers(initial, data);
   useOverviewViewed(start, data?.apps.length);
 
+  const loadAgain = useCallback(() => void refetch(), [refetch]);
   const facts = useMemo<ListFacts>(
     () => ({
       appCount: data?.apps.length ?? 0,
       highestScore: highestScoreOf(data?.apps ?? []),
       refreshingApps: new Set(data?.refresh?.appIds),
-      onOtherScore: () => void refetch(),
+      onOtherScore: loadAgain,
     }),
-    [data, refetch],
+    [data, loadAgain],
   );
 
   if (!data) {
     if (!isError) return <LoadingApps />;
-    return <States state="failed" onRetry={() => void refetch()} />;
+    return <States state="failed" onRetry={loadAgain} />;
   }
   if (data.apps.length === 0) return <States state="empty" />;
   return (

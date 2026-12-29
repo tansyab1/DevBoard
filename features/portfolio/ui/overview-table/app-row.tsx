@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
-import { memo, type ReactNode, type Ref } from "react";
+import { memo, type ReactNode, type Ref, useId } from "react";
 import { AttentionScore } from "@/components/devboard/attention-score";
 import { RelativeTime } from "@/components/devboard/date-time-text";
 import { FreshnessIndicator } from "@/components/devboard/freshness-indicator";
@@ -44,6 +44,7 @@ export const AppRow = memo(function AppRow({
 }: AppRowProps) {
   const t = useTranslations("overview.row");
   const { openIssues, pullRequestsAwaitingReview, attention } = app;
+  const id = useId();
   return (
     <TableRow
       ref={ref}
@@ -53,11 +54,20 @@ export const AppRow = memo(function AppRow({
       // The first cell of a flagged row would hold the link that has to cover the row.
       className="relative *:first:static"
     >
-      <TableHead scope="row" className="font-normal">
-        <NameAndDescription app={app} isFull={isDescriptionFull} />
-        {attention.needsAttention && (
-          <NeedsAttentionBadge reason={attention.reason ?? ""} className="mt-1" />
-        )}
+      {/* Its name is read before every other cell of the row, so it is only that of the app. */}
+      <TableHead
+        scope="row"
+        className="font-normal"
+        aria-labelledby={`${id}-name`}
+        aria-describedby={`${id}-more`}
+      >
+        <NameAndRepository app={app} id={`${id}-name`} />
+        <span id={`${id}-more`} className="block">
+          <Description text={app.description} isFull={isDescriptionFull} />{" "}
+          {attention.needsAttention && (
+            <NeedsAttentionBadge reason={attention.reason ?? ""} className="mt-1" />
+          )}
+        </span>
       </TableHead>
       <TableCell>
         <span className="flex flex-col items-start gap-0.5">
@@ -120,35 +130,38 @@ function Score({
   );
 }
 
-function NameAndDescription({ app, isFull }: { app: OverviewApp; isFull: boolean }) {
-  const t = useTranslations("overview.row");
-  const { owner, name, description } = app;
+function NameAndRepository({ app: { owner, name }, id }: { app: OverviewApp; id: string }) {
   const repository = `${owner}/${name}`;
 
   return (
-    <>
-      <span className="flex items-baseline gap-2">
-        <Link
-          href={`/apps/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`}
-          prefetch={false}
-          className="min-w-0 font-semibold wrap-anywhere after:absolute after:inset-0"
-        >
-          {name} <span className="sr-only">{repository}</span>
-        </Link>
-        <span
-          data-layout="wide"
-          aria-hidden="true"
-          className="min-w-0 flex-1 basis-0 truncate font-mono text-xs text-muted-foreground"
-        >
-          {repository}
-        </span>
-      </span>
-      <span
-        className={cn("block text-xs text-muted-foreground", isFull ? "wrap-anywhere" : "truncate")}
+    <span className="flex items-baseline gap-2">
+      <Link
+        id={id}
+        href={`/apps/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`}
+        prefetch={false}
+        className="min-w-0 font-semibold wrap-anywhere after:absolute after:inset-0"
       >
-        {description === null ? <Missing>{t("noDescription")}</Missing> : <bdi>{description}</bdi>}
+        {name} <span className="sr-only">{repository}</span>
+      </Link>
+      <span
+        data-layout="wide"
+        aria-hidden="true"
+        className="min-w-0 flex-1 basis-0 truncate font-mono text-xs text-muted-foreground"
+      >
+        {repository}
       </span>
-    </>
+    </span>
+  );
+}
+
+function Description({ text, isFull }: { text: string | null; isFull: boolean }) {
+  const t = useTranslations("overview.row");
+  return (
+    <span
+      className={cn("block text-xs text-muted-foreground", isFull ? "wrap-anywhere" : "truncate")}
+    >
+      {text === null ? <Missing>{t("noDescription")}</Missing> : <bdi>{text}</bdi>}
+    </span>
   );
 }
 

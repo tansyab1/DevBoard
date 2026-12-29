@@ -281,3 +281,87 @@ test("Tab and Shift+Tab reach all 200 rows in order", async ({ page, stack, brow
     all.slice(0, -1).toReversed(),
   );
 });
+
+const focusedRow = (page: Page) =>
+  page.evaluate(() =>
+    Number(document.activeElement?.closest<HTMLElement>("[data-index]")?.dataset.index ?? -1),
+  );
+
+for (const count of [100, 101, 200])
+  test(`the focus enters ${count} rows at the first or the last one, wherever the page is`, async ({
+    page,
+    stack,
+    browserName,
+  }) => {
+    await storeApps(stack, count);
+    await page.setViewportSize({ width: 1440, height: HEIGHT });
+    await page.goto("/", { waitUntil: "networkidle" });
+    await expect(table(page)).toHaveAttribute("aria-rowcount", String(count + 1));
+    await page.evaluate(() => {
+      const [before, after] = [document.createElement("button"), document.createElement("button")];
+      before.id = "before";
+      after.id = "after";
+      document.querySelector("table")?.before(before);
+      document.querySelector("table")?.after(after);
+    });
+    const middle = async () => {
+      await page.evaluate(() =>
+        window.scrollTo({ top: document.body.scrollHeight / 2, behavior: "instant" }),
+      );
+      await expect.poll(async () => (await firstWholeRow(page)).index).toBeGreaterThan(30);
+    };
+    const enter = async (from: string, key: string) => {
+      await page.evaluate((id) => {
+        document.getElementById(id)?.focus({ preventScroll: true });
+      }, from);
+      // The sort buttons of the header row come before the first row.
+      for (let presses = 0; presses < 12 && (await focusedRow(page)) < 0; presses += 1)
+        await page.keyboard.press(browserName === "webkit" ? `Alt+${key}` : key);
+      return focusedRow(page);
+    };
+
+    await middle();
+    const height = await page.evaluate(() => document.body.scrollHeight);
+    expect(await enter("before", "Tab")).toBe(0);
+    await expect(page.locator(":focus")).toBeInViewport();
+    await middle();
+    expect(await enter("after", "Shift+Tab")).toBe(count - 1);
+    await expect(page.locator(":focus")).toBeInViewport();
+
+    expect(
+      Math.abs((await page.evaluate(() => document.body.scrollHeight)) - height),
+    ).toBeLessThanOrEqual(count * 2);
+    // Every row says its own place, and they come in order.
+    const places = await page
+      .locator("tr[data-index]")
+      .evaluateAll((rows) =>
+        rows.map((row) => [Number(row.dataset.index), Number(row.getAttribute("aria-rowindex"))]),
+      );
+    expect(places.every(([index = -1, place]) => place === index + 2)).toBe(true);
+    expect(places).toEqual(places.toSorted(([a = 0], [b = 0]) => a - b));
+  });
+
+test("an open breakdown and its focus stay while a long list scrolls", async ({ page, stack }) => {
+  await storeApps(stack, 200);
+  await page.setViewportSize({ width: 1440, height: HEIGHT });
+  await page.goto("/", { waitUntil: "networkidle" });
+  const score = page
+    .locator('tr[data-index="8"]')
+    .getByRole("button", { name: /^Attention score/ });
+  await score.click();
+  const breakdown = page.getByRole("dialog", { name: "Attention score" });
+  await expect(breakdown).toBeVisible();
+  await expect(breakdown.getByRole("listitem").first()).toBeVisible();
+  const hasFocus = () =>
+    page.evaluate(() => document.activeElement?.closest("[role=dialog]") !== null);
+  await expect.poll(hasFocus).toBe(true);
+
+  await page.evaluate(() => window.scrollTo({ top: 4_000, behavior: "instant" }));
+  await expect.poll(async () => (await firstWholeRow(page)).index).toBeGreaterThan(30);
+
+  await expect(breakdown).toBeAttached();
+  expect(await hasFocus()).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(breakdown).toBeHidden();
+  await expect(score).toBeFocused();
+});

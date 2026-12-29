@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { IntlProvider } from "@/i18n/intl-provider";
 import { ServerClockProvider } from "@/lib/datetime/server-clock-provider";
@@ -17,6 +17,9 @@ import { Overview } from "./overview";
 
 vi.mock("@/platform/http/client", { spy: true });
 vi.mock("../slots/states", () => ({ States: vi.fn(() => null) }));
+
+// Loaded before, so that no test waits for the first import of a part that loads on demand.
+beforeAll(() => import("./long-table"));
 
 const { overview, attention, appActions, status, common, sync, time } = CATALOGUE;
 const MESSAGES = { overview, attention, appActions, status, common, sync, time };
@@ -105,6 +108,13 @@ describe("Overview", () => {
     expect(callsOf("/api/v1/apps")).toHaveLength(0);
   });
 
+  it("a long list holds only the rows near the window", async () => {
+    await show(listOf(appsOf(150)));
+
+    await waitFor(() => expect(document.querySelector("[data-slot=long-table]")).not.toBeNull());
+    expect(screen.getAllByRole("rowheader").length).toBeLessThan(100);
+  });
+
   it("says nothing about the age while no app was synced", async () => {
     await show(
       listOf([appOf(1, { freshness: { state: "never", lastSyncedAt: null, errorCode: null } })]),
@@ -173,6 +183,45 @@ describe("loading again", () => {
       ).toBeGreaterThan(0),
     );
     expect(callsOf("/api/v1/apps")).toHaveLength(1);
+  });
+
+  it("a breakdown that keeps disagreeing loads the list once", async () => {
+    answer({
+      "/api/v1/apps/{appId}/attention": () => ({
+        data: { score: 9, isArchived: false, lines: [] },
+        meta: { serverTime: NOW },
+      }),
+      // A new list each time, with the old score.
+      "/api/v1/apps": () => listAnswer([appOf(1, { description: String(Math.random()) })]),
+      "/api/v1/usage-events": () => undefined,
+    });
+    await show(listOf());
+
+    const [score = document.body] = screen.getAllByRole("button", { name: /^Attention score 6/ });
+    await userEvent.setup().click(score);
+    await waitFor(() => expect(callsOf("/api/v1/apps")).toHaveLength(1));
+    for (let turn = 0; turn < 10; turn += 1)
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+
+    expect(callsOf("/api/v1/apps")).toHaveLength(1);
+  });
+
+  it("every answer corrects the clock", async () => {
+    const app = appOf(1, { freshness: { state: "fresh", lastSyncedAt: NOW, errorCode: null } });
+    const later = new Date(Date.parse(NOW) + 20 * 60_000).toISOString();
+    answer({
+      "/api/v1/apps": () => ({
+        ...listAnswer([app]),
+        meta: { ...listAnswer().meta, serverTime: later },
+      }),
+    });
+    const client = newClient();
+    await show(listOf([app]), client);
+    expect(screen.queryByText("Synced 20 min ago")).toBeNull();
+
+    await act(() => client.refetchQueries());
+
+    expect(await screen.findByText("Synced 20 min ago")).toBeVisible();
   });
 
   it("asks for the run that was active when the page opened", async () => {
@@ -261,6 +310,8 @@ describe("overview_viewed is stored once per visit with app_count and render_ms"
     await act(() => client.refetchQueries());
 
     expect(await screen.findByText("5 apps")).toBeVisible();
+    for (let frame = 0; frame < 3; frame += 1)
+      await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(events()).toHaveLength(1);
   });
 

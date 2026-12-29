@@ -2,7 +2,11 @@ import "server-only";
 import { z } from "zod";
 import { recordUsageEvent } from "@/features/usage/application";
 import type { Database } from "@/platform/db";
-import { writeWithLock, type LockedTransaction } from "@/platform/db/instance-lock";
+import {
+  readInstanceState,
+  writeWithLock,
+  type LockedTransaction,
+} from "@/platform/db/instance-lock";
 import type { components } from "@/platform/http/api-types.gen";
 import type { syncRunItems, syncRuns } from "@/platform/db/schema";
 import { startSyncRun } from "./ports/start-run";
@@ -62,12 +66,15 @@ export interface RunStore {
     results: ReadonlyMap<string, ItemResult>,
   ) => Promise<void>;
   readonly endFinishedRuns: (tx: LockedTransaction) => Promise<readonly EndedRun[]>;
+  readonly stopAutomaticRuns: (tx: LockedTransaction) => Promise<void>;
   readonly findRun: (
     db: Reader,
     runId: string,
     mostItems: number,
   ) => Promise<
     | (RunRow & {
+        /** The clock of the database. */
+        readonly serverTime: Date;
         readonly items: readonly (Omit<ItemRow, "runId"> & { readonly name: string })[];
       })
     | undefined
@@ -180,15 +187,39 @@ async function endItems(
     return store.endFinishedRuns(tx);
   });
   if (written.outcome === "refused") return false;
-  // After the commit, so that an end that is undone leaves no event.
-  for (const run of written.value) await recordEnd(db, generation, run);
+  await recordEnds(db, generation, written.value);
   return true;
 }
 
-async function recordEnd(db: Database, generation: number, run: EndedRun): Promise<void> {
-  if (run.trigger !== "import") return;
-  const fields = { repoCount: run.total, failedCount: run.failed, durationMs: run.durationMs };
-  await recordUsageEvent(db, { generation, event: { name: "import_completed", fields } });
+/**
+ * After the commit, so that an end that is undone leaves no event. If the worker is killed in between, the
+ * event is lost.
+ */
+async function recordEnds(db: Database, generation: number, ended: readonly EndedRun[]) {
+  for (const { trigger, total, failed, durationMs } of ended) {
+    if (trigger !== "import") continue;
+    const fields = { repoCount: total, failedCount: failed, durationMs };
+    await recordUsageEvent(db, { generation, event: { name: "import_completed", fields } });
+  }
+}
+
+/**
+ * Ends the runs that have nothing left to do, because their last apps were hidden or deleted. No sync ends for
+ * them, so the tick calls this. It has a transaction of its own, because an app may not be locked after a run.
+ */
+async function endFinished(store: RunStore, db: Database, generation: number): Promise<void> {
+  const written = await writeWithLock(db, { lock: "key share", generation }, store.endFinishedRuns);
+  if (written.outcome === "written") await recordEnds(db, generation, written.value);
+}
+
+/**
+ * Stops the automatic runs that a killed worker has left. Otherwise their apps would show "Syncing…" until
+ * another sync of the same kind. Only for the start of the worker, before its first job: no sync runs then.
+ * What the owner started goes on with the tick.
+ */
+async function stopLeftRuns(store: RunStore, db: Database): Promise<void> {
+  const { dataGeneration: generation } = await readInstanceState(db);
+  await writeWithLock(db, { lock: "key share", generation }, store.stopAutomaticRuns);
 }
 
 /** `null` for a sync that DevBoard started by itself. The API does not show it (architecture §6). */
@@ -198,18 +229,22 @@ function kindOf({ trigger, scope }: { trigger: Trigger; scope: "all" | "app" }) 
   return scope === "all" ? "refresh_all" : "refresh_app";
 }
 
-const isRunId = (text: string): boolean => z.uuid().safeParse(text).success;
+const isId = (text: string): boolean => z.uuid().safeParse(text).success;
 
 /** The contract allows no more. */
 const MOST_ITEMS = 200;
 
 /** Progress and result of a run of the owner, or `null`. The ID may be any text. */
-async function read(store: RunStore, db: Reader, runId: string): Promise<SyncRun | null> {
-  const run = isRunId(runId) ? await store.findRun(db, runId, MOST_ITEMS) : undefined;
+async function read(
+  store: RunStore,
+  db: Reader,
+  runId: string,
+): Promise<{ readonly run: SyncRun; readonly serverTime: Date } | null> {
+  const run = isId(runId) ? await store.findRun(db, runId, MOST_ITEMS) : undefined;
   const kind = run && kindOf(run);
   if (!kind) return null;
-  const { id, status, total, succeeded, failed } = run;
-  return {
+  const { id, status, total, succeeded, failed, serverTime } = run;
+  const answer: SyncRun = {
     ...{ id, kind, status, total, succeeded, failed },
     startedAt: run.startedAt.toISOString(),
     finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -218,6 +253,7 @@ async function read(store: RunStore, db: Reader, runId: string): Promise<SyncRun
       expectedAt: item.expectedAt?.toISOString() ?? null,
     })),
   };
+  return { run: answer, serverTime };
 }
 
 /** The run whose progress every page shows, or `null`. An automatic sync is never one (R-034). */
@@ -226,6 +262,15 @@ async function readActive(store: RunStore, db: Reader): Promise<ActiveRun | null
   const kind = run && kindOf(run);
   if (!kind) return null;
   return { id: run.id, kind, total: run.total, finished: run.succeeded + run.failed };
+}
+
+/**
+ * Starts a refresh of one app, or without an ID of every visible one, inside the caller's transaction. The ID
+ * may be any text. `null` if there is no such visible app. For the rest, see `startSyncRun`.
+ */
+async function refresh(tx: LockedTransaction, appId?: string): ReturnType<typeof startSyncRun> {
+  if (appId === undefined) return startSyncRun(tx, { kind: "refresh_all", appIds: "visible" });
+  return isId(appId) ? startSyncRun(tx, { kind: "refresh_app", appIds: [appId] }) : null;
 }
 
 /**
@@ -238,7 +283,7 @@ async function retry(
   tx: LockedTransaction,
   runId: string,
 ): ReturnType<typeof startSyncRun> {
-  const run = isRunId(runId) ? await store.findRun(tx, runId, 0) : undefined;
+  const run = isId(runId) ? await store.findRun(tx, runId, 0) : undefined;
   const kind = run && kindOf(run);
   if (!kind) return null;
   if (run.status === "queued" || run.status === "running") {
@@ -252,8 +297,11 @@ export function createSyncRuns(store: RunStore) {
   return {
     startItems: startItems.bind(null, store),
     endItems: endItems.bind(null, store),
+    endFinished: endFinished.bind(null, store),
+    stopLeftRuns: stopLeftRuns.bind(null, store),
     read: read.bind(null, store),
     readActive: readActive.bind(null, store),
+    refresh,
     retry: retry.bind(null, store),
   };
 }

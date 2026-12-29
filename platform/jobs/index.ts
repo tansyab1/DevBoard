@@ -15,3 +15,4 @@ export {
 } from "./queues";
 export type { SendOptions, SendResult } from "./send";
 export { startJobs, type Jobs, type JobsOptions } from "./start";
+export { webJobs } from "./web-jobs";

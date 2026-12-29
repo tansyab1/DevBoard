@@ -33,7 +33,7 @@ import { insertApp, present } from "./support/schema";
 
 vi.mock("@/features/sync/application/waiting-items", async (importOriginal) => {
   const original = await importOriginal<typeof WaitingItems>();
-  return { readWaitingItems: vi.fn(original.readWaitingItems) };
+  return { ...original, readWaitingItems: vi.fn(original.readWaitingItems) };
 });
 vi.mock("@/features/usage/application/ports/record-freshness", async (importOriginal) => {
   const original = await importOriginal<typeof RecordFreshness>();

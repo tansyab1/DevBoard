@@ -42,7 +42,9 @@ async function setUp() {
     jobs: { ...jobs, schedule, work: (handler) => Promise.resolve(void handlers.push(handler)) },
     ticks: createTickClock(() => 0),
     log: createLogger((line) => log.push(JSON.parse(line) as Record<string, unknown>)),
-  } as Pick<WorkerContext, "database" | "jobs" | "ticks" | "log"> as WorkerContext;
+    // No token is held here. After a deletion the tick asks for them (T-169).
+    tokens: { get: () => Promise.reject(new Error("no token")), drop: () => Promise.resolve([]) },
+  } as Pick<WorkerContext, "database" | "jobs" | "ticks" | "log" | "tokens"> as WorkerContext;
   const runOf = ({ run }: ReturnType<typeof tick>) =>
     run(null, { jobId: "", signal: new AbortController().signal, write: writeWithLock });
   const alone = tick(context);

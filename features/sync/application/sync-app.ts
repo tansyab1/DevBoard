@@ -479,7 +479,7 @@ async function tell(
  * Fails only if the result could not be stored, or if the signal has ended the work. A failed sync is no failed
  * job: its result is stored with the app.
  *
- * Limits, both without harm that lasts:
+ * Limits:
  * - If the worker dies after the result and before `endItems()`, the tick starts an item of the owner again. That
  *   is a second sync with its own requests, so its failure counts as a second one.
  * - An app can have one sync in each queue at the same time. An older failure can then overwrite a newer end

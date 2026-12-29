@@ -40,11 +40,18 @@ export let world: SyncWorld;
 export let ids: readonly number[];
 export let appIds: readonly string[];
 
+/** For a test that starts its own world. */
+export function setWorld(started: SyncWorld): void {
+  world = started;
+}
+
 /** Before each test. The three above are new then. */
 export async function setUp(postgres: TestPostgres): Promise<void> {
   world = await startSyncWorld(postgres, 3);
   ids = [0, 1, 2].map(world.repositoryOf);
   appIds = [0, 1, 2].map(world.appIdOf);
+  // So that no run imports what was granted later. That is in import.test.ts.
+  await world.setInstance({ status: "onboarding" });
 }
 
 export const handlerWith = (gateway: GithubGateway) => {

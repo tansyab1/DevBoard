@@ -17,16 +17,18 @@ import {
   storeDocuments,
 } from "@/features/repo-content/application";
 import { queueAppSync, startSyncRun } from "@/features/sync/application";
-import { queueStarBackfill } from "@/features/trends/application";
+import { queueStarBackfill, startTrends, writeSnapshot } from "@/features/trends/application";
 import { recordUsageEvent } from "@/features/usage/application";
-import { writeWithLock } from "@/platform/db/instance-lock";
+import { readInstanceState, writeWithLock } from "@/platform/db/instance-lock";
 import {
   activityItems,
   apps,
   githubUsers,
+  metricSnapshots,
   milestones,
   releases,
   repoDocuments,
+  starBackfills,
 } from "@/platform/db/schema";
 import { JOBS } from "@/platform/jobs";
 import { LOCK } from "./support/jobs";
@@ -502,6 +504,72 @@ describe("the daily full pass", () => {
     await world.run();
     expect(queueStarBackfill).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("the start of the trends", () => {
+  const repository = "GET /repos/{owner}/{repo}";
+  const backfills = () => world.owner.select().from(starBackfills);
+  const jobs = async () => (await world.queued(JOBS.starBackfill.queue)).map(({ data }) => data);
+  const starsAre = (stars: number) =>
+    world.control.updateRepository({ id: world.repositoryOf(), stars });
+  const expectOnce = async (stars: number) => {
+    const appId = world.appIdOf();
+    expect(await backfills()).toMatchObject([{ appId, status: "pending", totalAtStart: stars }]);
+    expect(await world.owner.select().from(metricSnapshots)).toMatchObject([{ appId, stars }]);
+    expect(await jobs()).toEqual([{ appId }]);
+  };
+
+  test("only the first sync writes the star total, the snapshot and the job", async () => {
+    starsAre(5);
+    await world.run();
+    await expectOnce(5);
+    starsAre(9);
+    await world.makeDue();
+    await world.run();
+    await world.run(SHARED);
+    expect((await world.row()).stars).toBe(9);
+    await expectOnce(5);
+  });
+
+  test("two first syncs that overlap write it once", async () => {
+    starsAre(5);
+    const gateway = world.interruptedAt(repository, () => world.run(SHARED));
+    await world.run(SCHEDULED, { gateway });
+    await expectOnce(5);
+  });
+
+  test("a first sync that is discarded or fails leaves it to the next one", async () => {
+    starsAre(5);
+    const visible = { visibility: "visible", hiddenAt: null } as const;
+    const hide = () => world.setApp({ visibility: "hidden", hiddenAt: new Date() });
+    await world.run(SCHEDULED, { gateway: world.interruptedAt(repository, hide) });
+    await world.setApp(visible);
+    // This one ends in its transaction, after the trends would have been written.
+    vi.mocked(queueStarBackfill).mockRejectedValueOnce(new Error("killed"));
+    await world.run();
+    expect([await backfills(), await jobs()]).toEqual([[], []]);
+    expect(await world.owner.select().from(metricSnapshots)).toEqual([]);
+    await world.makeDue();
+    await world.run();
+    await expectOnce(5);
+  });
+});
+
+test("the trends wait for a star total, and a day has one snapshot", async () => {
+  const appId = world.appIdOf();
+  const gone = "00000000-0000-7000-8000-000000000000";
+  const day = "2026-01-02";
+  const jobs = { send: vi.fn() };
+  const { dataGeneration: generation } = await readInstanceState(world.app);
+  const answers = await writeWithLock(world.app, { lock: "key share", generation }, async (tx) => [
+    await startTrends(tx, { appId, jobs }),
+    await startTrends(tx, { appId: gone, jobs }),
+    await writeSnapshot(tx, { appId: gone, day }),
+    await writeSnapshot(tx, { appId, day }),
+    await writeSnapshot(tx, { appId, day }),
+  ]);
+  expect(answers).toMatchObject({ value: [false, false, false, true, false] });
+  expect(jobs.send).not.toHaveBeenCalled();
 });
 
 describe("other features", () => {

@@ -110,6 +110,45 @@ async function ask(front: string, headers: OutgoingHttpHeaders, path = "/"): Pro
   return answer.statusCode ?? 0;
 }
 
+describe("Lighthouse CI repeats a failed run without a word", () => {
+  test.each([500, 503])("so a page that failed once with %i keeps failing", async (status) => {
+    let left = 1;
+    const { front } = await open((_request, response) => {
+      response.statusCode = left-- > 0 ? status : 200;
+      response.end("page");
+    });
+    expect((await fetch(front)).status).toBe(status);
+    expect((await fetch(front)).status).toBe(status);
+    expect((await fetch(front)).status).toBe(status);
+  });
+
+  test("also when DevBoard was gone for a moment", async () => {
+    let isGone = true;
+    const { front } = await open((question, response) => {
+      if (isGone) question.socket.destroy();
+      else response.end("page");
+    });
+    expect((await fetch(front)).status).toBe(502);
+    isGone = false;
+    expect((await fetch(front)).status).toBe(502);
+  });
+
+  test("another file, or an answer that is no failure of DevBoard, changes nothing", async () => {
+    let status = 500;
+    const { front } = await open((_request, response) => {
+      response.statusCode = status;
+      response.end("page");
+    });
+    expect((await fetch(`${front}/api/v1/apps`)).status).toBe(500);
+    status = 404;
+    expect((await fetch(front)).status).toBe(404);
+    expect((await fetch(front, { headers: { Origin: "https://other.example" } })).status).toBe(403);
+    status = 200;
+    expect((await fetch(front)).status).toBe(200);
+    expect((await fetch(`${front}/api/v1/apps`)).status).toBe(200);
+  });
+});
+
 describe("who may ask with the session of the owner", () => {
   test.each([
     ["another name", () => "evil.example"],

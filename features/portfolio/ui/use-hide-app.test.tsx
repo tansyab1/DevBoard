@@ -99,8 +99,11 @@ async function show(apps = appsOf(4), onError?: (error: Error) => void) {
     setOpen: (isOpen: boolean) => shown.rerender(pageOf(isOpen)),
     visitAgain: async (list: AppList) => {
       const next = Promise.resolve(list);
-      shown.rerender(pageOf(true, next));
-      await act(() => next);
+      // In one `act` that is awaited: React can forget a page that suspends in another one.
+      await act(async () => {
+        shown.rerender(pageOf(true, next));
+        await next;
+      });
     },
   };
 }

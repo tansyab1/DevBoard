@@ -1,22 +1,27 @@
+import { createPrivateKey } from "node:crypto";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import type { Database } from "@/platform/db";
 import { createOutboundFetch, OutboundError, type OutboundFetch } from "@/platform/http/outbound";
 import { createLogger, type Logger } from "@/platform/logging";
+import { INSTALLATION_ID } from "@/tools/fake-github/app";
 import { startFakeGithub, type FakeGithub } from "@/tools/fake-github/server";
+import { createBreaker } from "./breaker";
+import { createBudget } from "./budget";
 import {
   createGateway,
   GatewayError,
   isOutageFailure,
   type Breaker,
+  type GithubRequest,
   type GraphqlRequest,
   type Outcome,
   type RestRequest,
   type Suspicion,
 } from "./gateway";
 import { createPauseRecorder, createProbe } from "./probe";
-import { TokenError, type InstallationTokens } from "./tokens";
+import { createInstallationTokens, TokenError, type InstallationTokens } from "./tokens";
 
 const NOW = Date.parse("2026-12-29T12:00:00Z");
 const DAY = 86_400_000;
@@ -323,12 +328,11 @@ describe("the reservation", () => {
   test("it is settled once if the breaker or the log throws", async () => {
     const reason = new Error("broken part");
     const admits = breaker;
-    breaker = {
-      ...breaker,
-      admit: () => {
-        throw reason;
-      },
-    };
+    const admit = vi.fn(() => true).mockReturnValueOnce(true);
+    admit.mockImplementation(() => {
+      throw reason;
+    });
+    breaker = { ...breaker, admit };
     await expect(gateway().rest(read())).rejects.toBe(reason);
     expect(outcomes).toEqual([{ isSent: false }]);
 
@@ -343,6 +347,14 @@ describe("the reservation", () => {
     await expect(gateway().rest(read())).rejects.toBe(reason);
     expect(outcomes).toHaveLength(2);
     expect(outcomes[1]).toMatchObject({ isSent: true, status: 200 });
+  });
+
+  test("it is given back if the breaker opened while the budget waited", async () => {
+    const admit = vi.fn(() => false).mockReturnValueOnce(true);
+    breaker = { ...breaker, admit };
+    expect((await failureOf(gateway().rest(read()))).code).toBe("github_unavailable");
+    expect(steps).toEqual(["reserve"]);
+    expect(outcomes).toEqual([{ isSent: false }]);
   });
 
   test("the answer waits until it is settled", async () => {
@@ -436,5 +448,147 @@ describe("what GitHub says", () => {
     const one = gateway();
     for (let request = 0; request < 6; request++) await failureOf(one.rest(read()));
     expect(tokens.drop).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a pause while the token expires, with the real breaker and the real tokens", () => {
+  const PAUSE_MS = 30_000;
+  const APP = {
+    ...REPOSITORY,
+    appId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+    visibility: "visible" as const,
+    lastSyncedAt: new Date(NOW),
+    consecutiveFailures: 0,
+  };
+  const database = {
+    select: () => ({
+      from: () => Promise.resolve([{ id: INSTALLATION_ID, status: "connected" }]),
+    }),
+  } as unknown as Database;
+  let passed: number;
+  let onResume: ReturnType<typeof vi.fn<() => void>>;
+  /** Ends the wait for the next test of an open breaker. */
+  let nextTest: (() => void) | undefined;
+
+  const pass = (ms: number) => {
+    passed += ms;
+    fake.control.advanceClock({ ms });
+  };
+  const tokenRequests = () => fake.control.requests({ kind: "token" }).length;
+
+  function connected() {
+    const clock = {
+      now: () => Date.now() + passed,
+      wait: (ms: number) =>
+        ms < PAUSE_MS / 2
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => (nextTest = resolve)),
+    };
+    const options = { database, clock, random: () => 0, log, onResume, fetch: outbound };
+    return createGateway(
+      {
+        ...options,
+        config: { githubApiUrl: fake.urls.api },
+        tokens: createInstallationTokens({
+          ...options,
+          config: { githubAppId: Number(fake.credentials.appId), githubApiUrl: fake.urls.api },
+          appKey: createPrivateKey(fake.credentials.privateKey),
+          now: clock.now,
+        }),
+      },
+      {
+        createPauseRecorder,
+        createBudget,
+        createBreaker: (parts) => {
+          const real = createBreaker(parts);
+          return {
+            ...real,
+            test: (suspicion) => {
+              suspicions.push(suspicion);
+              return real.test(suspicion);
+            },
+          };
+        },
+        // What T-153 has to build: one attempt, as a request of the kind `probe`.
+        createProbe: ({ send }) => {
+          const ask = (request: GithubRequest) =>
+            send({ ...request, purpose: "probe", mayRetry: false }).then(
+              () => true,
+              (error: unknown) => !isOutageFailure(error),
+            );
+          return {
+            apps: () => Promise.resolve([APP, { ...APP, appId: "another", name: "other" }]),
+            ask: (request, repository = request.repository) =>
+              ask({ ...request, ...(repository && { repository }) }),
+            askRateLimit: () => ask(read({ route: "GET /rate_limit" })),
+          };
+        },
+      },
+    );
+  }
+
+  async function runTest() {
+    const requests = fake.control.requests({}).length;
+    const run = nextTest;
+    nextTest = undefined;
+    pass(PAUSE_MS);
+    run?.();
+    await vi.waitFor(() => {
+      expect(fake.control.requests({}).length).toBeGreaterThan(requests);
+      if (onResume.mock.calls.length === 0) expect(nextTest).toBeDefined();
+    });
+  }
+
+  beforeEach(() => {
+    passed = 0;
+    nextTest = undefined;
+    onResume = vi.fn<() => void>();
+  });
+
+  test("a pause ends although the token expired during it", async () => {
+    const one = connected();
+    const request = read({ repository: APP });
+    await one.rest(read({ route: "GET /rate_limit" }));
+    expect(tokenRequests()).toBe(1);
+    answerWith(502);
+    expect((await failureOf(one.rest(request))).code).toBe("github_unavailable");
+    await vi.waitFor(() => expect(nextTest).toBeDefined());
+    pass(2 * 60 * 60_000);
+
+    // A sync asks for no token during the pause.
+    expect((await failureOf(one.rest(request))).code).toBe("github_unavailable");
+    expect(tokenRequests()).toBe(1);
+
+    // The token requests of a test fail too. They leave, and start no other test.
+    await runTest();
+    const failed = tokenRequests();
+    expect(failed).toBeGreaterThan(1);
+    expect(onResume).not.toHaveBeenCalled();
+    expect(suspicions).toHaveLength(1);
+
+    fake.control.clearFaults();
+    await runTest();
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+    expect(tokenRequests()).toBe(failed + 1);
+    expect(suspicions).toHaveLength(1);
+    await expect(one.rest(read({ route: "GET /rate_limit" }))).resolves.toMatchObject({
+      isChanged: true,
+    });
+  });
+
+  test("an outage of the token request alone opens the breaker, and its end closes it", async () => {
+    const one = connected();
+    fake.control.addFault({ match: { kind: "token" }, effect: { type: "answer", status: 503 } });
+
+    const error = await failureOf(one.rest(read({ route: "GET /rate_limit" })));
+
+    expect(error).toMatchObject({ code: "github_unavailable", isAppFailure: false });
+    // The request, and the same once more as the test (R-032 rule 10).
+    expect(tokenRequests()).toBeGreaterThanOrEqual(2);
+    await vi.waitFor(() => expect(nextTest).toBeDefined());
+    fake.control.clearFaults();
+    await runTest();
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+    await expect(one.rest(read({ route: "GET /rate_limit" }))).resolves.toBeDefined();
   });
 });

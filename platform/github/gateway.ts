@@ -234,7 +234,10 @@ export interface Suspicion {
 
 /** Tells an outage of GitHub from a broken repository (R-032). */
 export interface Breaker {
-  /** Whether a request may leave now. Test requests (`probe`) may, also while it is open. */
+  /**
+   * Whether a request may leave now. Test requests (`probe`) may, also while it is open. Asked before the
+   * token is, and once more after the reservation, because that can wait.
+   */
   readonly admit: (request: RequestInfo) => boolean;
   /** A sync request got no answer, also not to its retries. Ends when the test has a result. */
   readonly test: (suspicion: Suspicion) => Promise<"closed" | "open">;
@@ -679,6 +682,8 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
   /** The token for one attempt. It is asked for before the reservation, as a request of its own. */
   async function tokenFor({ credential, info }: Call<unknown>, failedAt: number): Promise<string> {
     if (credential !== undefined) return credential;
+    // A sync asks for no token during a pause. A test request does: without one, the pause would never end.
+    if (!breaker.admit(info)) throw new GatewayError("github_unavailable");
     try {
       return await tokens.get();
     } catch (error) {

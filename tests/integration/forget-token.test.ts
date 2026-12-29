@@ -394,6 +394,23 @@ describe("the forgetter", () => {
     expect(rest).toHaveBeenCalledTimes(1);
   });
 
+  test("asks for every token at once, so one without an answer delays no other", async () => {
+    const answer = Promise.withResolvers<undefined>();
+    const twoTokens = () => Promise.resolve(["marker-one", "marker-two"]);
+    const { rest, forget } = setUp(noDatabase, twoTokens, () => answer.promise);
+    let hasEnded = false;
+    const forgetting = forget(3).then(() => {
+      hasEnded = true;
+    });
+    await vi.waitUntil(() => rest.mock.calls.length > 0);
+    // Whatever could still leave without an answer has left after this turn.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(rest).toHaveBeenCalledTimes(2);
+    expect(hasEnded).toBe(false);
+    answer.resolve(undefined);
+    await forgetting;
+  });
+
   test("sends the token as the credential of a request that is never repeated", async () => {
     const { rest, forget } = setUp(noDatabase, drop, () => undefined);
     await forget(3);

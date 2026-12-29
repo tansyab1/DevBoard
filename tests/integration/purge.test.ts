@@ -690,11 +690,14 @@ describe("a purge that fails", () => {
       throw Object.assign(new Error("Connection terminated"), { code: "ECONNRESET" });
     });
   }
-  test("a lost commit answer gives result_unknown", async () => {
+  test("a lost commit answer gives result_unknown, and the people still go", async () => {
+    await fill(await world.row(), 11);
     await hidden();
     loseCommit({ isDone: true });
     await refuse(await purge(), 503, "result_unknown");
     expect(events).toEqual([failed()]);
+    await runLater();
+    expect(await logins()).toEqual([]);
     // The same request again shows what has happened.
     await refuse(await purge(), 404, "not_found");
     expect(await appIds()).toEqual([world.appIdOf(1)]);

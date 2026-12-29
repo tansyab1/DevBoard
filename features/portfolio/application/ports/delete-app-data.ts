@@ -16,8 +16,9 @@ import {
  *
  * The order of the locks is that of plan.md §4.2: `instance_state` first, which the type of the transaction
  * proves, then the row of the app, then its children. Whoever writes a child has the row of the app before, so
- * a late write is either over, and deleted here, or waits and then finds no app. Call it for several apps in
- * the order of their ID. The people of the apps stay until `deleteUnusedPeople()`.
+ * a late write is either over, and deleted here, or waits and then finds no app. Use one
+ * transaction for each app, because a writer may take 10 seconds at most and an uninstall deletes every app.
+ * The people of the app stay until `deleteUnusedPeople()`.
  */
 type DeleteAppData = (
   tx: LockedTransaction<"no key update">,

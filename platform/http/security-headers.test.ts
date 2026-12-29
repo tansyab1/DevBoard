@@ -202,6 +202,19 @@ describe("proxy.ts", () => {
     },
   );
 
+  test.each(["/_global-error", "/_global-error?x=1", "/_global-error/"])(
+    "answers 404 to %s, which Next.js made at build time for everybody to store",
+    async (path) => {
+      const answer = ask(path, { host: OWN });
+
+      expect(answer.status).toBe(404);
+      expect(await answer.text()).toBe("");
+      expect(answer.headers.get("cache-control")).toBe("private, no-store");
+      expect(nonceOf(answer.headers)).toBeTruthy();
+      expect(ask(path, { host: "evil.test" }).status).toBe(421);
+    },
+  );
+
   test.each(["/healthz", "/readyz", "/healthz?x=1"])("lets %s through for every host", (path) => {
     expect(ask(path, { host: "10.0.0.7:3000" }).status).toBe(200);
   });

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -45,6 +46,11 @@ const PROBE = "/api/v1/probe";
 const SIGNED = { "X-Hub-Signature-256": "good", "Content-Type": "application/json" };
 /** What a handler of this test prints, so that a test sees whether one ran. */
 const HANDLED = "probe handler ran";
+const PREFETCHES: readonly Record<string, string>[] = [
+  { RSC: "1" },
+  { RSC: "1", "Next-Router-Prefetch": "1" },
+  { Purpose: "prefetch" },
+];
 const KB = 1_024;
 const MB = KB * KB;
 
@@ -100,6 +106,16 @@ const ROUTES: Record<string, string> = {
     }`,
 };
 
+/** Around the real root layout, which cannot fail on request. */
+const FAILING_LAYOUT = `
+  import { headers } from "next/headers";
+  import RealLayout, { metadata } from "./real-layout";
+  export { metadata };
+  export default async function Layout({ children }) {
+    if ((await headers()).has("x-fail-layout")) throw new Error("marker");
+    return <RealLayout>{children}</RealLayout>;
+  }`;
+
 const ENV = {
   PATH: process.env.PATH,
   NODE_ENV: "production",
@@ -144,6 +160,8 @@ function makeApp(): void {
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", paths: { "@/*": ["./*"] } } }),
   );
   symlinkSync(join(ROOT, "node_modules"), join(folder, "node_modules"));
+  renameSync(join(folder, "app/layout.tsx"), join(folder, "app/real-layout.tsx"));
+  write("app/layout.tsx", FAILING_LAYOUT);
   for (const [path, content] of Object.entries(ROUTES)) write(`app/${path}`, content);
 }
 
@@ -281,6 +299,46 @@ describe("the headers of a page", () => {
     }
   });
 
+  test("the error page that was made at build time cannot be opened, and is never stored", async () => {
+    const buildId = readFileSync(join(folder, ".next/BUILD_ID"), "utf8").trim();
+    const paths = [
+      "/_global-error",
+      "/_global-error?x=1",
+      "/_global-error/",
+      "/./_global-error",
+      "/x/../_global-error/",
+      "/_global%2Derror",
+      "/%5Fglobal-error",
+      "/_GLOBAL-ERROR",
+      "/_global-error.html",
+      "/_global-error.rsc",
+      `/_next/data/${buildId}/_global-error.json`,
+      `/_next/data/${buildId}/_global-error`,
+    ];
+    for (const path of paths) {
+      const answer = await ask(web, { path });
+      expect(answer.status, path).toBe(404);
+      expect(answer.headers["cache-control"], path).toMatch(/^private,.*no-store/);
+      // Next.js answers the last one before proxy.ts.
+      if (path !== paths.at(-1)) expectSecurityHeaders(answer);
+    }
+    for (const more of PREFETCHES) {
+      const answer = await ask(web, { path: "/_global-error", headers: { ...OWN, ...more } });
+      expect(answer.status).toBe(404);
+    }
+    expect((await ask(web, { path: "/_global-error", headers: FOREIGN })).status).toBe(421);
+  });
+
+  test("an error in the root layout still gives an error page, which is not stored", async () => {
+    const headers = { ...OWN, "X-Fail-Layout": "1" };
+    const answer = await ask(web, { path: "/sign-in", headers });
+
+    expect(answer.status).toBe(500);
+    expectSecurityHeaders(answer);
+    expect(answer.headers["cache-control"]).toMatch(/^private,.*no-store/);
+    expect(answer.text).not.toContain("marker");
+  });
+
   test("no header is sent twice", async () => {
     const questions: Question[] = [
       { path: "/sign-in" },
@@ -316,6 +374,11 @@ describe("the Host check", () => {
     for (const Host of ["", "localhost", "devboard.example:80", "devboard.example.evil.test"]) {
       const headers = { Host, "X-Forwarded-Host": OWN.Host, Forwarded: `host=${OWN.Host}` };
       expect((await ask(web, { path: "/sign-in", headers })).status, Host).toBe(421);
+    }
+    // A matcher in the examples of Next.js leaves these out.
+    for (const more of PREFETCHES) {
+      const answer = await ask(web, { path: "/sign-in", headers: { ...FOREIGN, ...more } });
+      expect(answer.status, JSON.stringify(more)).toBe(421);
     }
     for (const method of ["HEAD", "OPTIONS", "POST", "DELETE"]) {
       const answer = await ask(web, { method, path: "/sign-in", headers: FOREIGN });
@@ -672,6 +735,15 @@ describe("in a browser", () => {
     await page.getByRole("menuitemradio", { name: "Light" }).click();
     await expect.poll(isDark).toBe(false);
     await policy.check();
+
+    // React shows the global error page in the browser when the root layout has failed.
+    await page.setExtraHTTPHeaders({ "X-Fail-Layout": "1" });
+    expect((await page.goto("/sign-in"))?.status()).toBe(500);
+    const made = readFileSync(join(folder, ".next/server/app/_global-error.html"), "utf8");
+    const title = /<h1[^>]*>([^<]+)</.exec(made)?.[1] ?? "none";
+    await page.getByRole("heading", { level: 1, name: title }).waitFor();
+    await policy.check();
+    await page.setExtraHTTPHeaders({});
 
     // Shows that a violation would be seen: a script in the HTML of the server, without a nonce.
     await page.goto("/probe/injected");

@@ -3,6 +3,9 @@ import type { Options } from "rehype-sanitize";
 /** Every `id` starts with this, so none can stand for a name that a script reads (ADR-0006). */
 export const ID_PREFIX = "user-content-";
 
+/** The one form of the box in which a table scrolls. No word of the file is part of it. */
+export const TABLE_BOX = { role: "region", tabIndex: 0, ariaLabel: "Table" };
+
 /**
  * All that repository content may contain. What is not here is removed: an element goes and leaves its
  * text, an attribute goes completely. Do not start from the default list of the package, which also
@@ -10,7 +13,7 @@ export const ID_PREFIX = "user-content-";
  */
 export const ALLOWED: Options = {
   tagNames: [
-    ...["h3", "h4", "h5", "h6", "p", "br", "hr", "blockquote"],
+    ...["h3", "h4", "h5", "h6", "p", "br", "hr", "blockquote", "div"],
     ...["strong", "em", "del", "sup", "span", "a", "code", "pre"],
     ...["ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td"],
   ],
@@ -22,6 +25,7 @@ export const ALLOWED: Options = {
       ["id", /^user-content-/],
       ["ariaLabel", /^Back to reference [\d-]+$/],
     ],
+    div: Object.entries(TABLE_BOX),
     li: [["id", /^user-content-/]],
     ol: ["start"],
     span: [
@@ -30,6 +34,8 @@ export const ALLOWED: Options = {
       ["dir", "ltr"],
     ],
   },
+  // Whatever else a `div` had, it leaves with exactly this.
+  required: { div: TABLE_BOX },
   ancestors: {
     li: ["ul", "ol"],
     thead: ["table"],

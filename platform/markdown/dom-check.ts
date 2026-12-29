@@ -3,12 +3,29 @@ import type { Element as HastElement, Root, Text as HastText } from "hast";
 /** Every attribute that the output may have, by element. Written by hand, not read from the schema. */
 const ATTRIBUTES: Record<string, readonly string[]> = {
   a: ["href", "target", "rel", "id", "aria-label"],
+  div: ["role", "tabindex", "aria-label"],
   li: ["id"],
   ol: ["start"],
   span: ["class", "aria-hidden", "dir"],
 };
 const ELEMENTS = [
-  ...["a", "blockquote", "br", "code", "del", "em", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p"],
+  ...[
+    "a",
+    "blockquote",
+    "br",
+    "code",
+    "del",
+    "div",
+    "em",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "li",
+    "ol",
+    "p",
+  ],
   ...["pre", "span", "strong", "sup", "table", "tbody", "td", "th", "thead", "tr", "ul"],
 ];
 
@@ -27,13 +44,20 @@ export function findings(html: string): string[] {
     if (element.namespaceURI !== "http://www.w3.org/1999/xhtml") found.push(`foreign <${name}>`);
     for (const { name: key, value } of element.attributes) {
       if (!ATTRIBUTES[name]?.includes(key)) found.push(`<${name} ${key}>`);
-      if (!isSafeValue(key, value)) found.push(`${key}=${value}`);
+      if (!isSafeValue(key, value, name)) found.push(`${key}=${value}`);
     }
+    if (
+      name === "div" &&
+      !(element.children.length === 1 && element.querySelector(":scope > table"))
+    )
+      found.push("a box without a table");
+    if (name === "table" && element.parentElement?.localName !== "div")
+      found.push("a table without a box");
     return found;
   });
 }
 
-function isSafeValue(key: string, value: string): boolean {
+function isSafeValue(key: string, value: string, element: string): boolean {
   switch (key) {
     case "href":
       return /^(https?:\/\/|mailto:|#user-content-)/.test(value);
@@ -41,6 +65,12 @@ function isSafeValue(key: string, value: string): boolean {
       return value.startsWith("user-content-");
     case "class":
       return value === "sr-only";
+    case "role":
+      return value === "region";
+    case "tabindex":
+      return value === "0";
+    case "aria-label":
+      return element !== "div" || value === "Table";
     case "aria-hidden":
       return value === "true";
     case "dir":

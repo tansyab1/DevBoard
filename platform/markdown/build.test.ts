@@ -17,7 +17,7 @@ beforeAll(() => {
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 test(
-  "the command of build:worker keeps the thread file, and a bundle finds it",
+  "the command of build:worker keeps the file of the parse process, and a bundle finds it",
   () => {
     const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
       scripts: Record<string, string>;

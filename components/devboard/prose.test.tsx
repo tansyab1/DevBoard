@@ -1,5 +1,5 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { IntlProvider } from "@/i18n/intl-provider";
 import type { SanitisedHtml } from "@/lib/sanitised-html";
@@ -16,7 +16,7 @@ const HTML = `
   <ul><li>Export</li><li>Đồng bộ 🚀</li></ul>
   <pre><code>const answer = 42;</code></pre>
   <blockquote><p>Later</p></blockquote>
-  <table><thead><tr><th>Item</th></tr></thead><tbody><tr><td>One</td></tr></tbody></table>
+  <div role="region" tabindex="0" aria-label="Table"><table><thead><tr><th>Item</th></tr></thead><tbody><tr><td>One</td></tr></tbody></table></div>
 ` as SanitisedHtml;
 
 const SOURCE = "https://github.com/octo/app/blob/main/docs/roadmap.md";
@@ -87,6 +87,86 @@ it("inserts the stored HTML as it is", () => {
   const content = container.querySelector<HTMLElement>("[data-slot=prose-content]");
   expect(content?.innerHTML).toBe(HTML);
   expect(within(content as HTMLElement).getByRole("table")).toBeInTheDocument();
+});
+
+describe("the box around a table", () => {
+  /** A browser that tells the component when a size has changed. */
+  function withSizes() {
+    const observers = new Map<ResizeObserver, () => void>();
+    const observed: Element[] = [];
+    class Observer implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observers.set(this, () => callback([], this));
+      }
+      observe(element: Element) {
+        observed.push(element);
+      }
+      unobserve() {}
+      disconnect() {
+        observers.delete(this);
+      }
+    }
+    vi.stubGlobal("ResizeObserver", Observer);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(200);
+    const resize = (table: number) => {
+      width.mockReturnValue(table);
+      for (const report of observers.values()) report();
+    };
+    return { observers, observed, resize };
+  }
+  const box = () => screen.getByRole("table").parentElement as HTMLElement;
+  const attributes = () => box().getAttributeNames().sort();
+
+  it("is a region with a name and a stop for the keyboard only while it scrolls", () => {
+    const { observed, resize } = withSizes();
+    renderInTheme("light", page);
+    expect(observed).toEqual([box(), screen.getByRole("table")]);
+
+    resize(200);
+    expect(attributes()).toEqual([]);
+    resize(201);
+    expect(screen.getByRole("region", { name: "Table" })).toBe(box());
+    expect(box()).toHaveAttribute("tabindex", "0");
+    resize(200);
+    expect(attributes()).toEqual([]);
+  });
+
+  it("is watched no longer than it is shown, and then as it was stored", () => {
+    const { observers, resize } = withSizes();
+    const { container, unmount } = renderInTheme("light", page);
+    const content = container.querySelector("[data-slot=prose-content]");
+    resize(200);
+    unmount();
+    expect(observers.size).toBe(0);
+    expect(content?.innerHTML).toBe(HTML);
+  });
+
+  it("is found again when other HTML is shown", () => {
+    const { observers, resize } = withSizes();
+    const { rerender } = renderInTheme("light", page);
+    const other = HTML.replace("One", "Two") as SanitisedHtml;
+    rerender(
+      <IntlProvider messages={{ appDetail: CATALOGUE.appDetail, common: CATALOGUE.common }}>
+        <Prose html={other} sourcePath="docs/roadmap.md" sourceHref={SOURCE} />
+      </IntlProvider>,
+    );
+    expect(screen.getByRole("cell", { name: "Two" })).toBeInTheDocument();
+    expect(observers.size).toBe(1);
+    resize(200);
+    expect(attributes()).toEqual([]);
+  });
+
+  it("has a window of its own, in which words stay whole and no cell is wider than it", () => {
+    const { container } = renderInTheme("light", page);
+    expect(container.querySelector("[data-slot=prose-content]")).toHaveClass(
+      "[&_div]:relative",
+      "[&_div]:overflow-x-auto",
+      "[&_div]:@container",
+      "[&_div]:wrap-break-word",
+      "[&_:is(th,td)]:max-w-[100cqi]",
+    );
+  });
 });
 
 it("refuses HTML that nobody marked as sanitised", () => {

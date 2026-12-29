@@ -1,5 +1,6 @@
 import type { Element, ElementContent, Root, RootContent } from "hast";
 import { visit } from "unist-util-visit";
+import { TABLE_BOX } from "./allow-list";
 import { isVisible, unnamedHost } from "./link-text";
 import { GITHUB_HOST, linkResolver, type RepositoryFile } from "./links";
 
@@ -20,13 +21,13 @@ type Rewrite = (element: Element, context: Context) => ElementContent[];
 
 /**
  * What DevBoard changes in the tree before it is sanitised (ADR-0006, step 3). An element without an
- * entry stays as it is. A box around wide tables would be an entry for `table`, plus its element and
- * attributes in `allow-list.ts`.
+ * entry stays as it is.
  */
 const REWRITES: Readonly<Partial<Record<string, Rewrite>>> = {
   a: rewriteLink,
   img: rewriteImage,
   input: rewriteCheckbox,
+  table: boxTable,
 };
 
 export function rewrite(file: RepositoryFile): (tree: Root) => Root {
@@ -98,6 +99,12 @@ function rewriteCheckbox({ properties }: Element): ElementContent[] {
     span({ className: ["sr-only"] }, properties.checked ? "Done:" : "To do:"),
     span({ ariaHidden: "true" }, properties.checked ? "☑" : "☐"),
   ];
+}
+
+/** Every table gets the box, because only a browser knows whether it is too wide for the text. */
+function boxTable(table: Element, context: Context): ElementContent[] {
+  const inner = { ...table, children: inside(table, context) };
+  return [{ type: "element", tagName: "div", properties: { ...TABLE_BOX }, children: [inner] }];
 }
 
 function link(href: string, children: ElementContent[]): Element {

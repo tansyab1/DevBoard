@@ -6,7 +6,7 @@ import { unified } from "unified";
 import { describe, expect, test } from "vitest";
 import { ALLOWED } from "./allow-list";
 import { pipeline } from "./pipeline";
-import { findings } from "./dom-check";
+import { findings, parseHtml } from "./dom-check";
 import { rewrite } from "./rewrite";
 
 const FILE = { owner: "octo", repo: "app", ref: "main", path: "README.md" };
@@ -28,7 +28,7 @@ describe("the allow-list alone", () => {
   });
 
   test.each([
-    ...["h1", "h2", "div", "section", "svg", "math", "iframe", "object", "form", "button"],
+    ...["h1", "h2", "section", "svg", "math", "iframe", "object", "form", "button"],
     ...["textarea", "select", "template", "noscript", "title", "base", "link", "meta", "details"],
   ])("<%s> goes and leaves its text", (name) => {
     expect(sanitised(element(name))).toBe("text");
@@ -80,6 +80,34 @@ describe("the allow-list alone", () => {
     expect(findings(output.replace(' class=""', ""))).toEqual([]);
   });
 
+  test.each<Properties>([
+    {},
+    { role: "dialog", tabIndex: 5, ariaLabel: "Sign in" },
+    { role: "region", tabIndex: -1, ariaLabel: "table" },
+    {
+      className: ["fixed"],
+      id: "user-content-x",
+      style: "position: fixed",
+      title: "x",
+      dir: "rtl",
+    },
+    {
+      role: "region",
+      tabIndex: 0,
+      ariaLabel: "Table",
+      ariaHidden: "true",
+      contentEditable: "true",
+    },
+  ])("a box has the one form of the box for a table: %j", (properties) => {
+    const output = sanitised(element("div", properties)).replace(' class=""', "");
+    const { attributes } = parseHtml(output).firstElementChild ?? { attributes: [] };
+    expect(Object.fromEntries([...attributes].map(({ name, value }) => [name, value]))).toEqual({
+      role: "region",
+      tabindex: "0",
+      "aria-label": "Table",
+    });
+  });
+
   test("the schemes are checked twice, so neither check alone keeps out javascript:", () => {
     const anyHref = { ...ALLOWED, attributes: { a: ["href"] } };
     const steps = unified().use(rehypeSanitize, anyHref).freeze();
@@ -115,6 +143,12 @@ test("the rewrite leaves nodes that it does not know to the allow-list", () => {
 
 test.each([
   ["<img src=x onerror=y>", ["<img>", "<img src>", "<img onerror>"]],
+  [
+    '<div role="dialog" tabindex="5" aria-label="Sign in" class="sr-only"><table></table></div>',
+    ["role=dialog", "tabindex=5", "aria-label=Sign in", "<div class>"],
+  ],
+  ["<div><p>a</p></div>", ["a box without a table"]],
+  ["<table></table>", ["a table without a box"]],
   ["<svg></svg>", ["<svg>", "foreign <svg>"]],
   ['<a href="javascript:x">a</a>', ["href=javascript:x"]],
   [

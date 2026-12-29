@@ -32,7 +32,7 @@ const BOUNDED = 'ulimit -t "$1" && shift && exec env -i "$@"';
 /** Node's permission model. `render.worker.ts` looks for it too. */
 export const PERMISSION = "--permission";
 
-interface ThreadFile {
+interface ChildFile {
   readonly url: URL;
   readonly execArgv: string[];
 }
@@ -46,7 +46,7 @@ interface ThreadFile {
  * and signals to this process are not. Node does not call this a protection against malicious code. In
  * development it is off, because the loader needs more.
  */
-export function threadFile(moduleUrl: string): ThreadFile {
+export function childFile(moduleUrl: string): ChildFile {
   if (moduleUrl.endsWith(".ts")) {
     return { url: new URL("./render.worker.ts", moduleUrl), execArgv: ["--import", "tsx"] };
   }
@@ -95,7 +95,7 @@ function toResult(text: string): MarkdownResult {
 }
 
 /** `undefined` when the system gives no process, for example because it has no memory for one. */
-function start({ url, execArgv }: ThreadFile, { timeMs, memoryMb }: typeof LIMITS) {
+function start({ url, execArgv }: ChildFile, { timeMs, memoryMb }: typeof LIMITS) {
   const node = [
     process.execPath,
     `--max-old-space-size=${memoryMb}`,
@@ -144,15 +144,15 @@ function answerOf(child: ChildProcess): Promise<MarkdownResult> {
  *
  * The process has ended when the result is there, so two of them never use memory at the same time.
  */
-export async function renderInThread(
+export async function renderInProcess(
   markdown: string,
   file: RepositoryFile,
   limits = LIMITS,
-  thread = threadFile(import.meta.url),
+  program = childFile(import.meta.url),
 ): Promise<MarkdownResult> {
   const { promise: tooSlow, resolve } = Promise.withResolvers<MarkdownResult>();
   const timer = setTimeout(() => resolve({ ok: false, code: "too_slow" }), limits.timeMs);
-  const child = start(thread, limits);
+  const child = start(program, limits);
   if (!child) {
     clearTimeout(timer);
     return FAILED;
@@ -172,3 +172,6 @@ export async function renderInThread(
     await ended;
   }
 }
+
+/** The old names, which tests/system/markdown-process.test.ts still imports. */
+export { childFile as threadFile, renderInProcess as renderInThread };

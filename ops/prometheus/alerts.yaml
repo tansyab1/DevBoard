@@ -1,0 +1,115 @@
+# Example alerts for DevBoard (docs/architecture/architecture.md, section 8). Nothing loads this file by itself:
+# add it to `rule_files` of your own Prometheus, and set up how alerts reach you.
+#
+# The worker answers GET /metrics on port 9464, and only inside the network of the containers. No Compose file
+# publishes the port, so Prometheus has to join that network. The rules expect this name of the job:
+#
+#   scrape_configs:
+#     - job_name: devboard-worker
+#       static_configs:
+#         - targets: ["worker:9464"]
+#
+# Two of the alerts do NOTHING until you supply their values, because DevBoard does not have them:
+# - DevBoardWebNotReady needs `probe_success` of a blackbox exporter that asks /readyz of `web`, scraped with the
+#   job name `devboard-readyz`.
+# - DevBoardBackupOld needs `devboard_backup_last_success_timestamp_seconds`, the time of the last successful
+#   backup in seconds since 1970, for example from the textfile collector of a node exporter.
+#
+# tests/system/alerts.test.ts checks this file and runs alerts.test.yaml.
+groups:
+  - name: devboard
+    rules:
+      # A standby has no metrics and counts as down, so this asks whether any worker answers. That also finds a
+      # target that is gone. It is the alert for every stop of the worker, planned or not, of 5 minutes or more.
+      - alert: DevBoardWorkerMissing
+        expr: absent(up{job="devboard-worker"} == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: No DevBoard worker has answered for 5 minutes.
+          description: Nothing is synced. Look at `docker compose ps` and at the logs of `worker`.
+
+      # The age leaves out the time of pauses: rate limits, outages of GitHub and stops of the worker. What DevBoard's
+      # own budget delays counts. For long pauses there is DevBoardNoSync.
+      # `last_over_time` bridges a failed scrape and a restart, which would otherwise start the 10 minutes again.
+      - alert: DevBoardSyncOld
+        expr: max(last_over_time(sync_age_seconds_max{job="devboard-worker"}[10m])) > 1800
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The data of an app is older than 30 minutes, without counting pauses.
+          description: The Sync center shows which app it is and why.
+
+      # A sync is due every 15 minutes at the latest. Without one for 30 minutes, 90 minutes long, something holds
+      # them up: a pause that does not end, or a worker that starts again and again. A pause of GitHub's hourly
+      # limit is shorter. Without an app that was synced there is no age, and so no alert.
+      - alert: DevBoardNoSync
+        expr: >-
+          sum(increase(sync_duration_seconds_count{job="devboard-worker"}[30m])) == 0
+          and on () count(present_over_time(sync_age_seconds_max{job="devboard-worker"}[30m])) > 0
+        for: 90m
+        labels:
+          severity: warning
+        annotations:
+          summary: No sync has ended for about 2 hours.
+          description: >-
+            Look for a pause in the Sync center, for an outage at githubstatus.com, and for restarts in the logs of
+            `worker`.
+
+      # With few apps, one failure in an hour is more than 10% and fires. To hear only of 3 or more, add this (`increase` is not a whole number):
+      #   and sum(increase(sync_failures_total{job="devboard-worker"}[1h])) > 2.5
+      - alert: DevBoardSyncFailures
+        expr: >-
+          sum(increase(sync_failures_total{job="devboard-worker"}[1h]))
+          / sum(increase(sync_duration_seconds_count{job="devboard-worker"}[1h])) > 0.1
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 10% of the syncs of the last hour failed.
+          description: The Sync center shows the reasons.
+
+      # DevBoard itself stops at half, so something else uses the same limit.
+      - alert: DevBoardBudgetOverHalf
+        expr: max by (resource) (github_budget_used_ratio{job="devboard-worker"}) > 0.5
+        labels:
+          severity: warning
+        annotations:
+          summary: More than half of an hourly limit of GitHub is used.
+          description: DevBoard waits for the next hour before it syncs more.
+
+      # The metric knows classes and not single codes, so 404 counts as well. Therefore a quarter of all requests
+      # and more than 20 of them. A pause by GitHub starts with a few refusals and stays below that.
+      - alert: DevBoardGithubErrors
+        expr: >-
+          sum(increase(github_requests_total{job="devboard-worker", status=~"4xx|5xx"}[15m])) > 20
+          and
+          sum(increase(github_requests_total{job="devboard-worker", status=~"4xx|5xx"}[15m]))
+          / sum(increase(github_requests_total{job="devboard-worker"}[15m])) > 0.25
+        labels:
+          severity: warning
+        annotations:
+          summary: GitHub refuses requests or answers with errors.
+          description: >-
+            Look at the connection in the settings: the access may be revoked or suspended. With 5xx, look at
+            githubstatus.com.
+
+      # Needs a blackbox exporter, see above. One or two failed scrapes of it do not start the 5 minutes again.
+      - alert: DevBoardWebNotReady
+        expr: last_over_time(probe_success{job="devboard-readyz"}[3m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: /readyz has failed for 5 minutes.
+          description: Look at `docker compose ps` and at the logs of `web` and `db`.
+
+      # Needs a value that you supply, see above.
+      - alert: DevBoardBackupOld
+        expr: time() - devboard_backup_last_success_timestamp_seconds > 26 * 3600
+        labels:
+          severity: critical
+        annotations:
+          summary: The last successful backup is older than 26 hours.
+          description: Look at the exit code in the logs of `backup`.

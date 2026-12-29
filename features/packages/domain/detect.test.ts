@@ -94,10 +94,16 @@ describe("the name rules", () => {
     "https://example.com/x",
   ])("npm cannot have %j", (name) => expect(isNpm(name)).toBe(false));
 
-  test.each(["a", "7", "Demo_Kit", "zope.interface", "a--b", "A.b-C_d", "x".repeat(214)])(
-    "PyPI can have %s",
-    (name) => expect(isPypi(name)).toBe(true),
-  );
+  test.each([
+    "a",
+    "7",
+    "Demo_Kit",
+    "zope.interface",
+    "a--b",
+    "A.b-C_d",
+    "node_modules",
+    "x".repeat(214),
+  ])("PyPI can have %s", (name) => expect(isPypi(name)).toBe(true));
 
   test.each([
     "",

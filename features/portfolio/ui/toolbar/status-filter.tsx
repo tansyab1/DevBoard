@@ -56,7 +56,12 @@ export function StatusFilter({ apps, status, onChoose }: StatusFilterProps) {
         {choices.map(({ value, label }) => {
           const Icon = ICONS[value];
           return (
-            <ToggleGroupItem key={value} value={value} className="px-2 tabular-nums">
+            // Narrow enough for one line at 768 px, also with 200 apps.
+            <ToggleGroupItem
+              key={value}
+              value={value}
+              className="gap-1 px-1.5 tabular-nums max-lg:text-xs"
+            >
               {Icon && <Icon aria-hidden="true" />}
               {label}
             </ToggleGroupItem>

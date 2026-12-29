@@ -37,12 +37,20 @@ export function NoMatch({ state, onClearSearch, onClearFilters }: NoMatchProps) 
         actions={
           <>
             {query !== "" && (
-              <Button variant="outline" onClick={onClearSearch}>
+              <Button
+                variant="outline"
+                className="max-md:h-(--density-control-lg)"
+                onClick={onClearSearch}
+              >
                 {t("common.clearSearch")}
               </Button>
             )}
             {status && (
-              <Button variant="outline" onClick={onClearFilters}>
+              <Button
+                variant="outline"
+                className="max-md:h-(--density-control-lg)"
+                onClick={onClearFilters}
+              >
                 {t("common.clearFilters")}
               </Button>
             )}

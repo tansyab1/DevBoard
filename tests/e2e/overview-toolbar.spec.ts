@@ -1,0 +1,195 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import type { Page } from "@playwright/test";
+import { removeApps, storeApps } from "./support/apps";
+import { expect, test } from "./support/test";
+import { expectNoOverflow } from "./support/widths";
+
+test.use({ app: "signed-in" });
+
+const HEIGHT = 900;
+/** The part of the page that Next.js asks for when it moves with the server. */
+const isAsked = (url: string) => !/\/_next\/static\/|\/api\/client-metrics/.test(url);
+
+test.afterEach(({ stack }) => removeApps(stack));
+
+const main = (page: Page) => page.getByRole("main");
+const field = (page: Page) => main(page).getByRole("searchbox", { name: "Filter apps" });
+const status = (page: Page, name: RegExp) =>
+  main(page).getByRole("radiogroup", { name: "Status" }).getByRole("radio", { name });
+const rows = (page: Page) => page.locator("tr[data-index]");
+const search = (page: Page) => new URL(page.url()).search;
+const said = (page: Page) => main(page).locator("[aria-live=polite]").filter({ hasText: "shown" });
+
+/** Every text that the first list shows, also one that is there for one frame only. */
+async function recordRows(page: Page) {
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(globalThis, { seenRows: seen });
+    new MutationObserver(() => {
+      for (const row of document.querySelectorAll("tr[data-app]"))
+        seen.add(row.querySelector("th, td")?.textContent ?? "");
+    }).observe(document, { childList: true, subtree: true });
+  });
+  return () =>
+    page.evaluate(() => [...(globalThis as unknown as { seenRows: Set<string> }).seenRows]);
+}
+
+test("the address decides from the first paint on, and no other row shows", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 60);
+  const seen = await recordRows(page);
+  await page.goto("/?sort=name&q=app-5");
+  await expect(rows(page)).toHaveCount(9);
+  await expect(field(page)).toHaveValue("app-5");
+  const names = await seen();
+  expect(names.length).toBeGreaterThan(0);
+  expect(names.filter((name) => !name.includes("app-5"))).toEqual([]);
+
+  const before = await rows(page).allInnerTexts();
+  await page.reload();
+  await expect(rows(page)).toHaveCount(9);
+  expect(await rows(page).allInnerTexts()).toEqual(before);
+});
+
+test("an address of anybody shows the overview with the defaults", async ({ page, stack }) => {
+  await storeApps(stack, 12);
+  for (const address of [
+    "?sort=foo&status=bar",
+    "?sort=name&sort=activity&status=idea&status=building&q=a&q=b",
+    `?q=${"x".repeat(4_000)}`,
+    "?q=%E0%A4%A&status=%",
+  ]) {
+    const answer = await page.goto(`/${address}`);
+    expect(answer?.status(), address.slice(0, 40)).toBe(200);
+    await expect(rows(page), address.slice(0, 40)).toHaveCount(12);
+    await expect(field(page)).toHaveValue("");
+    await expect(status(page, /^All/)).toBeChecked();
+  }
+  await page.goto(`/?q=${encodeURIComponent("<img src=x onerror=alert(1)>")}`);
+  await expect(main(page).getByText('No apps match "<img src=x onerror=alert(1)>".')).toBeVisible();
+});
+
+test("typing asks the server for nothing, and no log and no event holds the text", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 60);
+  await page.goto("/", { waitUntil: "networkidle" });
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    sent.push(`${request.url()} ${request.postData() ?? ""}`);
+  });
+  await field(page).pressSequentially("quokkasecret", { delay: 60 });
+  await expect(main(page).getByText('No apps match "quokkasecret".')).toBeVisible();
+  await expect.poll(() => search(page)).toBe("?q=quokkasecret");
+  await field(page).fill("app-1");
+  await status(page, /^All/).focus();
+  await expect.poll(() => search(page)).toBe("?q=app-1");
+  await page.waitForLoadState("networkidle");
+  expect(sent.filter(isAsked)).toEqual([]);
+  expect(sent.filter((each) => each.includes("quokka"))).toEqual([]);
+
+  // A new visit does send the address. The proxy has no access log (Caddyfile), so the app is left.
+  await page.goto("/?q=quokkareload");
+  await expect(main(page).getByText('No apps match "quokkareload".')).toBeVisible();
+  const { stdout, stderr } = await promisify(execFile)("docker", ["logs", stack.containers.web]);
+  expect(stdout + stderr).not.toBe("");
+  expect(stdout + stderr).not.toContain("quokka");
+});
+
+test("Back and Forward follow each choice, and a link to the overview resets it", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 40);
+  await page.setViewportSize({ width: 1440, height: HEIGHT });
+  await page.goto("/");
+  await expect(rows(page)).toHaveCount(40);
+  await field(page).fill("app-1");
+  await main(page).getByRole("columnheader", { name: "App" }).getByRole("button").click();
+  await expect.poll(() => search(page)).toBe("?sort=name&q=app-1");
+  const sorted = await rows(page).allInnerTexts();
+  expect(sorted.length).toBeGreaterThan(3);
+
+  await page.goBack();
+  await expect.poll(() => search(page)).toBe("?q=app-1");
+  await expect(field(page)).toHaveValue("app-1");
+  expect(await rows(page).allInnerTexts()).not.toEqual(sorted);
+  await page.goForward();
+  await expect.poll(() => rows(page).allInnerTexts()).toEqual(sorted);
+
+  await page.getByRole("link", { name: "Overview" }).first().click();
+  await expect.poll(() => search(page)).toBe("");
+  await expect(rows(page)).toHaveCount(40);
+  await expect(field(page)).toHaveValue("");
+});
+
+test("more than 100 apps before the search and few after it: the field and the view stay", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 200);
+  await page.setViewportSize({ width: 1024, height: HEIGHT });
+  await page.goto("/");
+  await expect(main(page).getByText("200 apps", { exact: true })).toBeVisible();
+  await expect.poll(() => rows(page).count()).toBeLessThan(200);
+
+  await field(page).pressSequentially("app-19");
+  await expect(rows(page)).toHaveCount(9);
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toBeInViewport();
+  await expect(said(page)).toHaveText("9 apps shown");
+
+  await field(page).fill("");
+  await expect.poll(() => rows(page).count()).toBeGreaterThan(15);
+  await expect(field(page)).toBeFocused();
+  await expect(said(page)).toHaveText("200 apps shown");
+
+  // From far down: the field has scrolled away, and the owner goes back to it with the keyboard.
+  await page.evaluate(() => window.scrollTo({ top: 6_000, behavior: "instant" }));
+  await field(page).focus();
+  await page.keyboard.type("app-198");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toBeInViewport();
+  await expect(field(page)).toBeInViewport();
+});
+
+test("no match: Clear search empties the field and the address, and keeps the focus", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 12);
+  await page.goto("/?q=zzz");
+  await expect(main(page).getByText('No apps match "zzz".')).toBeVisible();
+  await main(page).getByRole("button", { name: "Clear search" }).last().press("Enter");
+  await expect(rows(page)).toHaveCount(12);
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("");
+  expect(search(page)).toBe("");
+});
+
+test("one line, two or three, and stacked: the toolbar fits at every width", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 200);
+  await page.goto("/");
+  await expect(status(page, /^All \(200\)/)).toBeVisible();
+  await expectNoOverflow(page);
+  const toolbar = field(page).locator("xpath=ancestor::div[contains(@class,'flex-wrap')]");
+  for (const [width, height] of [
+    // ux-spec.md S2, with controls of 36 px instead of 32.
+    [320, 252],
+    [768, 124],
+    [1024, 124],
+    [1439, 80],
+    [1440, 80],
+  ] as const) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    const box = await toolbar.boundingBox();
+    expect(box?.height, `at ${width} px`).toBeLessThanOrEqual(height);
+  }
+});

@@ -217,6 +217,25 @@ describe("status and sort", () => {
     expect(field()).toHaveValue("a");
   });
 
+  it("a choice that leaves the focus in the field keeps the text for Back too", async () => {
+    show("/");
+    await user.type(field(), "a");
+    fireEvent.click(screen.getByRole("button", { name: "App" }));
+    expect(window.location.search).toBe("?sort=name&q=a");
+    await goBack();
+    expect(window.location.search).toBe("?q=a");
+  });
+
+  it("a late word of Next.js about an address of the toolbar changes nothing", async () => {
+    show("/");
+    await user.type(field(), "no");
+    wait(1_000);
+    expect(window.location.search).toBe("?q=no");
+    await user.type(field(), "te");
+    act(() => address.listeners.forEach((listener) => listener()));
+    expect(field()).toHaveValue("note");
+  });
+
   it("Back drops a text that is not written yet", () => {
     show("/?q=maps");
     follow("/");

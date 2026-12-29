@@ -41,7 +41,6 @@ export function createUrlStore(search: string) {
   /** Back, Forward or a link: the address decides. */
   const adopt = () => {
     if (window.location.pathname !== page) return;
-    stopWaiting();
     known = window.location.search;
     set(parseUrlState(known));
   };

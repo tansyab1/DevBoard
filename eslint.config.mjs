@@ -173,6 +173,11 @@ export default defineConfig(
     rules: { "devboard/no-process-env": ["error", { allow: ["NEXT_RUNTIME"] }] },
   },
   {
+    files: ["platform/http/security-headers.ts"],
+    // The kind of the build, which Next.js replaces at build time too (ADR-0006).
+    rules: { "devboard/no-process-env": ["error", { allow: ["NODE_ENV"] }] },
+  },
+  {
     files: ["platform/config/**"],
     rules: { "devboard/no-process-env": "off" },
   },

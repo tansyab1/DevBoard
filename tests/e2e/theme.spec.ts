@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Page, Response } from "@playwright/test";
 import { expectNoAxeViolations } from "@/tests/a11y/support/axe";
 import { withSteadyNavigation } from "./support/navigation";
 import { expect, test } from "./support/test";
@@ -215,38 +215,26 @@ test.describe("without JavaScript", () => {
 });
 
 test.describe("under a policy with a nonce", () => {
-  const NONCE = "dGhlbWUtdGVzdC1ub25jZQ==";
-  const POLICY = `script-src 'self' 'nonce-${NONCE}' 'strict-dynamic'; object-src 'none'; base-uri 'none'`;
-
-  /**
-   * What `proxy.ts` (T-011) will do: the policy in the request, where Next.js reads the nonce for its own
-   * scripts, and in the answer; and the nonce for the theme script in `x-nonce`.
-   */
-  const actAsProxy = (page: Page, headers: Readonly<Record<string, string>>) =>
-    page.route(
-      (url) => url.pathname === "/" || url.pathname === "/sign-in",
-      async (route) => {
-        const sent = { ...route.request().headers(), "content-security-policy": POLICY };
-        const response = await route.fetch({ headers: { ...sent, ...headers }, maxRedirects: 0 });
-        const answer = { ...response.headers(), "content-security-policy": POLICY };
-        await route.fulfill({ response, headers: answer });
-      },
-    );
+  const nonceOf = (answer: Response | null) =>
+    /'nonce-([^']+)'/.exec(answer?.headers()["content-security-policy"] ?? "")?.[1];
 
   test("the inline theme script carries the nonce and runs", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
-    await actAsProxy(page, { "x-nonce": NONCE });
+    const nonces = new Set<string | undefined>();
 
     for (const address of PAGES) {
       const releaseScripts = await holdScripts(page);
-      await page.goto(address, { waitUntil: "commit" });
+      const nonce = nonceOf(await page.goto(address, { waitUntil: "commit" }));
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       expect(await isDark(page)).toBe(true);
-      const nonce = page.locator("head script:not([src])").first();
-      expect(await nonce.evaluate((script: HTMLScriptElement) => script.nonce)).toBe(NONCE);
+      expect(nonce).toBeTruthy();
+      const script = page.locator("head script:not([src])").first();
+      expect(await script.evaluate((element: HTMLScriptElement) => element.nonce)).toBe(nonce);
+      nonces.add(nonce);
       releaseScripts();
       await page.waitForLoadState("load");
     }
+    expect(nonces.size).toBe(PAGES.length);
     // The fixture fails this test for any violation of the policy.
   });
 
@@ -255,7 +243,13 @@ test.describe("under a policy with a nonce", () => {
     const context = await browser.newContext({ colorScheme: "dark" });
     const policy = await watchPolicy(context);
     const page = withSteadyNavigation(await context.newPage());
-    await actAsProxy(page, {});
+    // Only the theme script loses its nonce. The policy and all other scripts stay as the server sent them.
+    await page.route("**/sign-in", async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const body = html.replace(/<script nonce="[^"]+">/, "<script>");
+      await route.fulfill({ response, body });
+    });
     const releaseScripts = await holdScripts(page);
 
     await page.goto("/sign-in", { waitUntil: "commit" });

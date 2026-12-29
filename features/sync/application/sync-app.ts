@@ -158,16 +158,14 @@ async function readPlan(db: Database, appId: string) {
 }
 
 /** From the one that may use most of the budget. */
-const PURPOSES: readonly SharedPurpose[] = ["manual", "import", "webhook"];
+const BY_BUDGET: readonly Trigger[] = ["manual", "import", "webhook", "scheduled"];
 
 /**
  * Who pays: the job or a run that waits for the app, whichever may use more. The runs alone do not say it: an
  * unhide has the priority of a manual refresh (ADR-0007), and no run.
  */
-function purposeOfSync(job: SyncJob["purpose"], trigger: Trigger): SyncJob["purpose"] {
-  if (job === "scheduled") return job;
-  return PURPOSES.find((one) => one === job || one === trigger) ?? job;
-}
+const purposeOfSync = (job: SyncJob["purpose"], trigger: Trigger): Trigger =>
+  BY_BUDGET.indexOf(job) < BY_BUDGET.indexOf(trigger) ? job : trigger;
 
 // --- The reads -----------------------------------------------------------------------------------
 
@@ -410,10 +408,9 @@ const isExplained = (error: unknown, signal: AbortSignal): boolean =>
 
 /** A status that was found while the sync was reading. The store then rolls back (R-003). */
 async function assertAllowed(transaction: Transaction): Promise<void> {
-  const [connection] = await transaction
-    .select({ status: githubConnection.status })
-    .from(githubConnection);
-  if (connection?.status === "excess_permissions") throw new TokenError("excess_permissions");
+  const isExcess = eq(githubConnection.status, "excess_permissions");
+  const isRefused = (await transaction.$count(githubConnection, isExcess)) > 0;
+  if (isRefused) throw new TokenError("excess_permissions");
 }
 
 /** Reads and stores. If a request fails, this fails too, and nothing is stored. */

@@ -12,13 +12,23 @@ import {
 } from "./support/app-sync";
 import { startSyncRun } from "@/features/sync/application";
 import { syncErrorState } from "@/features/sync/domain/error-state";
-import { deleteWithLock, writeWithLock } from "@/platform/db/instance-lock";
+import {
+  deleteWithLock,
+  InstanceLockTimeoutError,
+  writeWithLock,
+} from "@/platform/db/instance-lock";
 import { apps, milestones, releases, repoDocuments } from "@/platform/db/schema";
 import { GatewayError, type GithubGateway } from "@/platform/github/gateway";
 import { TokenError } from "@/platform/github/tokens";
 import { JobFailure, JOBS } from "@/platform/jobs";
 import { metrics } from "@/platform/metrics";
-import { deleteEverything, tablesWithRows } from "@/tests/support/deletion-race";
+import {
+  backendOf,
+  deleteEverything,
+  tablesWithRows,
+  track,
+  waitBehind,
+} from "@/tests/support/deletion-race";
 import type { WorkerContext } from "@/worker/context";
 import { tick } from "@/worker/handlers/tick";
 import { LOCK, UNTIL } from "./support/jobs";
@@ -33,8 +43,8 @@ beforeEach(async () => {
 
 const REPOSITORY = "GET /repos/{owner}/{repo}";
 const ISSUES = `${REPOSITORY}/issues`;
-/** The last request of a sync that found nothing to download. */
-const LAST = `${REPOSITORY}/milestones`;
+/** The last request of a sync after `fill()`: its one file. */
+const LAST = `${REPOSITORY}/git/blobs/{file_sha}`;
 const RECONCILE = JOBS.installationReconcile.queue;
 const MARKER = "MARKER-private-text";
 
@@ -456,6 +466,27 @@ describe("while a sync runs", () => {
     expect(await world.row()).toMatchObject({ lastAttemptAt: null, consecutiveFailures: 0 });
     expect(await world.events()).toEqual([]);
     expect(await world.queued(JOBS.appEnrich.queue)).toEqual([]);
+  });
+
+  test("an app that is purged before the first request is not asked for", async () => {
+    const { settled } = await world.owner.transaction(async (purge) => {
+      await purge.delete(apps).where(eq(apps.id, world.appIdOf()));
+      const running = track(world.run(SHARED));
+      await waitBehind(world.owner, await backendOf(purge), running, "wait for the purge");
+      return running;
+    });
+    expect(await settled).toMatchObject({ status: "fulfilled" });
+    expect(world.requests()).toEqual([]);
+    expect(await world.runItems()).toEqual([]);
+  });
+
+  test("a sync that could not write because a deletion took too long counts nothing", async () => {
+    const before = await world.row();
+    await startRun();
+    await world.run(SHARED, { gateway: failing(new InstanceLockTimeoutError()) });
+    expect(await world.row()).toEqual(before);
+    expect(await world.runItems()).toMatchObject([{ run: "running", status: "waiting" }]);
+    expect(world.logged).toHaveLength(1);
   });
 
   test("an app that is purged meanwhile leaves nothing, and its run ends", async () => {

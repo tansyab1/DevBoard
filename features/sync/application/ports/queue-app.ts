@@ -9,8 +9,8 @@ import { JOBS, type Jobs } from "@/platform/jobs";
  * It has the priority of a manual refresh (ADR-0007), and so it also pays like one. To queue it together with
  * the change of the visibility, write that change in `writeWithLock()` and call this with the same
  * transaction, after the change, because job rows are locked last (plan.md §4.2). `send()` uses no connection
- * of its own, so an undone change leaves no job. `jobs` comes from `startJobs()`, in `web` with
- * `process: "web"`.
+ * of its own, so an undone change leaves no job. `jobs` comes from `webJobs()`, which has
+ * to be called before the transaction.
  */
 type QueueAppSync = (
   tx: LockedTransaction,

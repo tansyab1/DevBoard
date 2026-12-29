@@ -177,11 +177,20 @@ describe("a sync", () => {
       ...{ id: world.repositoryOf(), name: "renamed", updatedAt: at(0) },
     });
     world.content({ items: [{ title: "Bug", number: 1, updatedAt: at(0) }], commits: 1 });
-    await world.run();
+    const names: (string | undefined)[] = [];
+    const gateway = world.watched({
+      asked: (_name, { repository }) => names.push(repository?.name),
+    });
+    await world.run(SCHEDULED, { gateway });
     expect(await world.row()).toMatchObject({ name: "renamed", consecutiveFailures: 0 });
+    // GitHub would send every further request on, and each of them costs another one.
+    expect(names.length).toBeGreaterThan(3);
+    expect(new Set(names.slice(1))).toEqual(new Set(["renamed"]));
     expect((await world.items())[0]?.url).toBe("https://github.com/demo-owner/renamed/issues/1");
   });
 });
+
+const REPOSITORY = "GET /repos/{owner}/{repo}";
 
 const startRun = (kind: "refresh_app" | "import") =>
   writeWithLock(world.app, LOCK, (transaction) =>
@@ -212,6 +221,16 @@ describe("what is read again", () => {
     await world.run();
     expect(world.requests().filter((name) => name === "DefaultBranch")).toHaveLength(1);
     expect((await world.row()).openIssues).toBe(2);
+
+    // The probe of the repository says "not changed", because no number of it is another one.
+    await world.makeDue();
+    world.content({ items: [{ title: "Bug" }, { title: "Two again", updatedAt: at(0) }] });
+    await world.run(SCHEDULED, {
+      gateway: world.watched({
+        answered: (name, answer) => (name === REPOSITORY ? { isChanged: false } : answer),
+      }),
+    });
+    expect(world.requests().filter((name) => name === "DefaultBranch")).toHaveLength(1);
 
     await world.makeDue();
     push({ "ROADMAP.md": "# New" });
@@ -591,6 +610,15 @@ describe("the queues", () => {
     await send("manual");
     // The last request joins with less.
     expect(await payersOf(SHARED, { priority: "webhook" })).toEqual(["manual"]);
+  });
+
+  test("a job whose row is gone pays as little as one without a priority", async () => {
+    const [shared] = world.handlers.filter(({ job }) => job.queue === SHARED);
+    const { signal } = new AbortController();
+    const jobId = crypto.randomUUID();
+    await present(shared).run({ appId: world.appIdOf() }, { jobId, signal, write: writeWithLock });
+    expect(await world.events()).toMatchObject([{ fields: { trigger: "webhook" } }]);
+    expect(world.lines.some(({ purpose }) => purpose === "webhook")).toBe(true);
   });
 
   test("an app that became visible again is synced as a manual refresh, in the transaction of the change", async () => {

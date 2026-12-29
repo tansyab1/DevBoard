@@ -164,13 +164,15 @@ const isOfOwner = ({ config }: Run, { account }: Installation) =>
  * second one.
  *
  * OPEN (question 17 to the user): an App that was reinstalled has a new installation, and this counts as access
- * that goes on. Then the two lists decide about each repository. To delete everything instead, remove the search.
+ * that goes on. Then the two lists decide about each repository. The last search is for one that came back during
+ * the wait. To delete everything instead, remove both searches.
  */
 async function lookAgain(run: Run, storedId: number): Promise<Installation | "uninstalled"> {
   const reinstalled = await searchInstallation(run);
   if (reinstalled) return reinstalled;
   await run.wait(SECOND_LOOK_MS, run.signal);
-  return readInstallation(run, storedId);
+  const second = await readInstallation(run, storedId);
+  return second === "uninstalled" ? ((await searchInstallation(run)) ?? second) : second;
 }
 
 async function readInstallation(run: Run, id: number): Promise<Installation | "uninstalled"> {

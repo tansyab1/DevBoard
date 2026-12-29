@@ -515,7 +515,20 @@ describe("access that is gone", () => {
     expect(await connection()).toMatchObject({ installationId: 78 });
   });
 
+  test("an App that is reinstalled during the wait keeps its apps", async () => {
+    await reconcile();
+    vi.spyOn(world.context.clock, "wait").mockImplementation(() => {
+      install(77);
+      return Promise.resolve();
+    });
+    world.control.removeInstallation({ id: INSTALLATION_ID });
+    await reconcile();
+    expect(await stored()).toEqual(ids);
+    expect(await connection()).toMatchObject({ installationId: 77, status: "connected" });
+  });
+
   test.each([
+    ["the last search fails", () => failing(SEARCH, new GatewayError("server_error"), 2)],
     ["the search fails", () => failing(SEARCH, new GatewayError("server_error"))],
     ["the second look fails", () => failing(INSTALLATION, new GatewayError("timeout"), 2)],
     ["GET /app fails after the second look", () => failing(APP, new GatewayError("timeout"), 2)],

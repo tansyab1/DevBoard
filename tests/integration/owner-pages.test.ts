@@ -2,6 +2,12 @@ import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import OwnerLayout from "@/app/(owner)/layout";
 import OverviewPage, { generateMetadata } from "@/app/(owner)/page";
+import * as account from "@/app/(owner)/settings/account/page";
+import * as appearance from "@/app/(owner)/settings/appearance/page";
+import * as apps from "@/app/(owner)/settings/apps/page";
+import SettingsLayout from "@/app/(owner)/settings/layout";
+import SettingsPage from "@/app/(owner)/settings/page";
+import * as sync from "@/app/(owner)/settings/sync/page";
 import { createSessionToken, sessionCookie } from "@/features/auth/domain/session";
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import type * as DatabaseModule from "@/platform/db";
@@ -51,6 +57,11 @@ const PARTS = [
   ["the layout", () => OwnerLayout({ children: "page" })],
   ["the overview", () => OverviewPage()],
   ["the metadata of the overview", () => generateMetadata()],
+  ["the layout of the settings", () => SettingsLayout({ children: "page" })],
+  ...Object.entries({ sync, apps, appearance, account }).flatMap(([name, page]) => [
+    [`settings, ${name}`, () => page.default()] as const,
+    [`the metadata of settings, ${name}`, () => page.generateMetadata()] as const,
+  ]),
 ] as const;
 
 describe.each(PARTS)("%s", (_, render) => {
@@ -101,4 +112,14 @@ test("the shell gets the time of the database", async () => {
   );
   expect(Number(rows[0]?.late)).toBeGreaterThanOrEqual(0);
   expect(Number(rows[0]?.late)).toBeLessThan(60);
+});
+
+test("/settings sends a visitor to the sign-in page and the owner to the first settings", async () => {
+  from();
+  await expect(SettingsPage()).rejects.toMatchObject(TO_SIGN_IN);
+
+  from(await signIn());
+  await expect(SettingsPage()).rejects.toMatchObject({
+    digest: "NEXT_REDIRECT;replace;/settings/sync;307;",
+  });
 });

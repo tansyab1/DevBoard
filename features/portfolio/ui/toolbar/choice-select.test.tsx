@@ -108,6 +108,20 @@ describe("when the menu arrives", () => {
     expect(control()).toHaveTextContent("Second");
   });
 
+  it("it waits when the focus comes back at once, as with a click on the focused control", async () => {
+    show();
+    act(() => control().focus());
+    const before = control();
+    await arrive();
+    act(() => {
+      before.blur();
+      before.focus();
+    });
+    await settle();
+    expect(control()).toBe(before);
+    expect(before).toHaveFocus();
+  });
+
   it("it waits when only the window lost the focus", async () => {
     show();
     act(() => control().focus());

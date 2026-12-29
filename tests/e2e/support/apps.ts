@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { syncPeriodMs } from "@/features/sync/domain/slots";
 import { docker } from "@/tests/system/support/stack";
 import type { World } from "@/tools/fake-github/app";
@@ -113,6 +114,14 @@ export async function closePullRequest(stack: RunningStack, number: number): Pro
 
 export async function removeApp(stack: RunningStack, number: number): Promise<void> {
   await runSql(stack, `delete from apps where github_repo_id = ${FIRST_ID + number}`);
+}
+
+/**
+ * DevBoard takes 60 writes a minute from all tests together, and each visit of the overview reports itself with
+ * one. A test that is not about the report answers it here, so that hiding an app is not refused with 429.
+ */
+export async function answerVisits(page: Page): Promise<void> {
+  await page.route("**/api/v1/usage-events", (route) => route.fulfill({ status: 204 }));
 }
 
 /** Removes what `storeApps()` has stored. The tests of a run share one database. */

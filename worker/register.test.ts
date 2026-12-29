@@ -101,7 +101,13 @@ test("each stub ends its job without work", async () => {
     write: write as never,
   };
   vi.mocked(writeWithLock).mockClear();
-  const finished = ["schedule-tick", "app-sync-scheduled", "app-sync", "maintenance"];
+  const finished = [
+    "schedule-tick",
+    "installation-reconcile",
+    "app-sync-scheduled",
+    "app-sync",
+    "maintenance",
+  ];
   const stubs = handlers.filter(({ job }) => !finished.includes(job.queue));
   for (const { job, run } of stubs) {
     const payload = job.key === undefined ? null : { appId: randomUUID() };

@@ -59,8 +59,10 @@ async function databaseTime(database: Database): Promise<Date> {
 }
 
 /**
- * Whether the last run that did all its work started more than 24 hours ago (ADR-0004). pg-boss keeps a job
- * for 24 hours after its end, so a run without a row is older than that, or there was none.
+ * Whether the last run that ended without a failure started more than 24 hours ago (ADR-0004). That includes
+ * a run that had nothing to do or stopped early without an error: on an instance that is not set up, without
+ * a record of the last 14 days, or because all data was deleted. pg-boss keeps a job for 24 hours after its
+ * end, so a run without a row is older than that, or there was none.
  */
 export async function isMaintenanceDue(database: Pick<Database, "execute">): Promise<boolean> {
   const { rows } = await database.execute(sql`
@@ -82,23 +84,25 @@ export async function runMaintenance(run: MaintenanceRun): Promise<void> {
   const { database, log, now } = run;
   const { status, dataGeneration } = await readInstanceState(database);
   if (status === "unconfigured") return;
-  if (!(await hasRecentRecord(database, now))) {
-    log.warn("maintenance does nothing without a record of the last 14 days");
-    return;
-  }
   const failed: string[] = [];
   const steps = createSteps(run, dataGeneration, failed);
   const store = totalsStore(database);
+  const clean = ({ table, isOld, hasApp }: OldRows) =>
+    steps.attempt("retention", () =>
+      steps.inBatches(async (transaction) => {
+        if (hasApp) await lockApps(transaction);
+        return deleteBatch(transaction, sql`${table}`, isOld);
+      }),
+    );
   try {
-    await addUpFinishedDays(store, steps, now);
-    await deleteOldUsage(store, steps, now);
-    for (const { table, isOld, hasApp } of oldRows(database, now)) {
-      await steps.attempt("retention", () =>
-        steps.inBatches(async (transaction) => {
-          if (hasApp) await lockApps(transaction);
-          return deleteBatch(transaction, sql`${table}`, isOld);
-        }),
-      );
+    // Refused by the same clock already. If it was ahead for a while, the owner has to sign in again.
+    await clean(expiredSessions(now));
+    if (await hasRecentRecord(database, now)) {
+      await addUpFinishedDays(store, steps, now);
+      await deleteOldUsage(store, steps, now);
+      for (const rows of oldRows(database, now)) await clean(rows);
+    } else {
+      log.warn("maintenance deletes only expired sessions without a record of the last 14 days");
     }
   } catch (error) {
     if (error instanceof DataDeletedError) return;
@@ -134,7 +138,6 @@ function createSteps(
         log.error("a step of maintenance failed", { step }, error);
       }
     },
-    onUncovered: (day) => log.warn("raw events stay, because their totals miss some", { day }),
   };
 }
 
@@ -145,7 +148,16 @@ interface OldRows {
   readonly hasApp?: true;
 }
 
-/** The periods of architecture §6 for all but usage data. "Older than" leaves a row at the limit itself. */
+/** The opposite of `isSessionActive()`: these sessions are refused already. */
+const expiredSessions = (now: Date): OldRows => ({
+  table: sessions,
+  isOld: or(
+    lte(sessions.lastSeenAt, daysBefore(now, IDLE_LIMIT_HOURS / HOURS_PER_DAY)),
+    lte(sessions.absoluteExpiresAt, now),
+  ),
+});
+
+/** The periods of architecture §6 for all but usage data and sessions. "Older than" leaves a row at the limit itself. */
 function oldRows(database: Database, now: Date): readonly OldRows[] {
   const newer = alias(activityItems, "newer");
   const tenthNewer = database
@@ -175,14 +187,6 @@ function oldRows(database: Database, now: Date): readonly OldRows[] {
     .where(eq(syncRunItems.runId, syncRuns.id));
 
   return [
-    // The opposite of `isSessionActive()`: these sessions are refused already.
-    {
-      table: sessions,
-      isOld: or(
-        lte(sessions.lastSeenAt, daysBefore(now, IDLE_LIMIT_HOURS / HOURS_PER_DAY)),
-        lte(sessions.absoluteExpiresAt, now),
-      ),
-    },
     {
       table: activityItems,
       isOld: and(

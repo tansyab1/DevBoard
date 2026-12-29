@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, gte, lt, not, sql, type SQL } from "drizzle-orm";
+import { and, gte, lt, not, sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { apps, usageDailyStats, usageEvents } from "@/platform/db/schema";
@@ -7,7 +7,7 @@ import { daysBefore, usageLimit, type DayTotals, type TotalsStore } from "../app
 
 /** ADR-0007: a deletion of all data waits for a batch at most. */
 export const BATCH_ROWS = 5_000;
-/** Longer than any stop that `maintenance` can catch up without doubt, and as long as raw events stay. */
+/** See `hasRecentRecord()`. As long as raw events stay. */
 const RECENT_DAYS = 14;
 
 const utcDay = (time: Date): string => time.toISOString().slice(0, 10);
@@ -25,7 +25,14 @@ const isOfDay = (day: string) =>
 
 /**
  * Whether anything was recorded on one of the 14 days before today. If not, the instance was off for long,
- * or its clock is wrong. Nothing stored tells the two apart, but the day after a long stop has records.
+ * or its clock is wrong, and nothing stored tells the two apart.
+ *
+ * This protects against a clock that jumps by more than 14 days, and for one night only. What is recorded
+ * after the jump has the wrong time too, so if the clock is still far ahead on the second night, that night
+ * deletes everything that is too old by the wrong clock. A clock that is up to 14 days ahead is not noticed.
+ *
+ * After 14 days without a record, for example with the worker switched off, old data stays until something is
+ * recorded again. The totals of each night count as records, so a worker that runs goes on cleaning up.
  */
 export async function hasRecentRecord(db: Pick<Database, "select">, now: Date): Promise<boolean> {
   const today = startOf(utcDay(now));
@@ -108,10 +115,10 @@ export const totalsStore = (db: Database): TotalsStore => ({
   },
 
   /** A trigger that nobody knows gives a metric that the database refuses, so its day gets no totals. */
-  async addUp(day) {
+  async addUp(transaction, day) {
     const { event, fields, occurredAt } = usageEvents;
     const [start, end] = [startOf(day), endOf(day)];
-    const { rows } = await db.execute<{ metric: string; value: number }>(sql`
+    const { rows } = await transaction.execute<{ metric: string; value: number }>(sql`
       select ${event} || '_' || coalesce(${fields}->>'trigger', 'unknown') as metric,
         count(*)::double precision as value
       from ${usageEvents}
@@ -127,11 +134,6 @@ export const totalsStore = (db: Database): TotalsStore => ({
     return Object.fromEntries(rows.map(({ metric, value }) => [metric, value]));
   },
 
-  async readTotals(day) {
-    const rows = await db.select().from(usageDailyStats).where(eq(usageDailyStats.day, day));
-    return Object.fromEntries(rows.map(({ metric, value }) => [metric, value]));
-  },
-
   async storeTotals(transaction, day, totals) {
     const rows = Object.entries(totals).map(([metric, value]) => ({
       day,
@@ -143,7 +145,7 @@ export const totalsStore = (db: Database): TotalsStore => ({
       .values(rows)
       .onConflictDoUpdate({
         target: [usageDailyStats.day, usageDailyStats.metric],
-        // The raw events may be gone already, for example after a rollback of the migration.
+        // Some raw events may be gone already: deleted in batches, or before a rollback of the migration.
         set: { value: sql`greatest(${usageDailyStats.value}, excluded.value)` },
       });
   },

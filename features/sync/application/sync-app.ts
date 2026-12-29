@@ -52,7 +52,7 @@ import { JobFailure, JOBS, type Jobs, type SharedPurpose } from "@/platform/jobs
 import type { Logger } from "@/platform/logging";
 import { metrics } from "@/platform/metrics";
 import type { SyncErrorCode } from "../domain/error-state";
-import { isDue } from "../domain/slots";
+import { isDue, isFullPassDue } from "../domain/slots";
 import type { FinishedSync, ResultWriter } from "./record-result";
 import type { createSyncRuns, RunItemEnd, RunningItems, Trigger } from "./runs";
 
@@ -135,7 +135,6 @@ export interface SyncJob {
 // --- What is known before the first request ------------------------------------------------------
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 /** ADR-0005, "Up to where issues and pull requests are read". */
 const OVERLAP_MS = 10 * MINUTE_MS;
 /** From this number of failures in a row on, each request has one attempt (ADR-0005). */
@@ -475,12 +474,6 @@ async function tell(
   });
 }
 
-/** Whether a scheduled sync has to read everything. A time in the future is from before a clock was set back. */
-function isFullPassDue({ lastFullSyncAt, startedAt }: Start): boolean {
-  if (!lastFullSyncAt || lastFullSyncAt > startedAt) return true;
-  return startedAt.getTime() - lastFullSyncAt.getTime() >= DAY_MS;
-}
-
 /**
  * Fails only if the result could not be stored, or if the signal has ended the work. A failed sync is no failed
  * job: its result is stored with the app.
@@ -512,7 +505,7 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
     owner: plan.owner,
     purpose: purposeOfSync(job.purpose, running.trigger),
     mayRetry: plan.consecutiveFailures < FAILURES_WITHOUT_RETRY,
-    isFullPass: isScheduled && isFullPassDue(start),
+    isFullPass: isScheduled && isFullPassDue(start.lastFullSyncAt, start.startedAt),
     signal,
   }).catch((error: unknown) => {
     // The error of a statement holds its parameters. The logger leaves them out, and nothing else gets it.

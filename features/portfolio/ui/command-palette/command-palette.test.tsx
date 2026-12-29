@@ -497,6 +497,35 @@ describe("App search unavailable (R-044)", () => {
     },
   );
 
+  it("moves the focus from the field to the first entry when the part does not come", async () => {
+    const part = Promise.withResolvers<never>();
+    vi.mocked(loadPalette).mockReturnValue(part.promise);
+    show();
+    pressOpen();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("textbox", { name: "Search apps and actions" }), "over");
+    await act(() => Promise.resolve(part.reject(new Error("chunk"))));
+
+    const first = await screen.findByRole("button", { name: "Overview" });
+    expect(first).toHaveFocus();
+    // The dialog moves a lost focus to itself one step later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(first).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(address.pushed).toEqual(["/"]));
+  });
+
+  it("leaves the focus where it is if it is not in the field", async () => {
+    const part = Promise.withResolvers<never>();
+    vi.mocked(loadPalette).mockReturnValue(part.promise);
+    show();
+    pressOpen();
+    act(() => dialog()?.focus());
+    await act(() => Promise.resolve(part.reject(new Error("chunk"))));
+    await screen.findByRole("button", { name: "Overview" });
+    expect(dialog()).toHaveFocus();
+  });
+
   it("keeps what the owner types while the part loads", async () => {
     const part = Promise.withResolvers<Awaited<ReturnType<typeof loadPalette>>>();
     const real = await vi.importActual<{ loadPalette: typeof loadPalette }>("./load-palette");
@@ -624,6 +653,22 @@ describe("actions", () => {
       expect(options().filter((name) => name?.startsWith("Hide"))).toEqual([]);
     },
   );
+
+  it("does only the first of two entries that are pressed before the palette is gone", async () => {
+    show();
+    await open();
+    const [first, second] = [/^Settings › Appearance$/, /^Toggle theme$/].map((name) =>
+      screen.getByRole("option", { name }),
+    ) as [HTMLElement, HTMLElement];
+    act(() => {
+      fireEvent.click(first);
+      fireEvent.click(second);
+    });
+    await waitFor(() => expect(address.pushed).toEqual(["/settings/appearance"]));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(address.pushed).toEqual(["/settings/appearance"]);
+    expect(action).not.toHaveBeenCalled();
+  });
 
   it("hides the app and focuses the heading of the overview (R-007)", async () => {
     address.path = "/apps/octo/app-1";

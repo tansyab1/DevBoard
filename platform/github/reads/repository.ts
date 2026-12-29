@@ -57,6 +57,10 @@ const IS_SYNC: Readonly<Record<Purpose, boolean>> = {
   revoke: false,
 };
 
+/** Another repository has the name now. */
+export const anotherRepository = (purpose: Purpose): GatewayError =>
+  new GatewayError("not_found", { isAppFailure: IS_SYNC[purpose] });
+
 /**
  * The facts about a repository. GitHub leads an old name to the new one, so the names can differ from those
  * that were asked for.
@@ -80,9 +84,7 @@ export async function readRepository(
   });
   if (!answer.isChanged) return answer;
   const { data, validator } = answer;
-  if (data.id !== options.repositoryId) {
-    throw new GatewayError("not_found", { isAppFailure: IS_SYNC[options.purpose] });
-  }
+  if (data.id !== options.repositoryId) throw anotherRepository(options.purpose);
   return { isChanged: true, data, validator };
 }
 
@@ -95,7 +97,8 @@ const listSchema = z
  *
  * `isComplete` is `false` if the counts of GitHub and the list do not fit, because the grant changed during the
  * read. It stays `true` if one repository left and another came between two answers: then one that is still
- * granted can be missing. So confirm each missing repository by itself before its data is deleted.
+ * granted can be missing. So before anything is deleted, confirm the missing ones by a second complete list.
+ * Reading a repository by its name confirms nothing: GitHub gives every public one, also without a grant.
  */
 export async function readInstallationRepositories(
   gateway: GithubGateway,

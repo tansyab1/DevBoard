@@ -32,7 +32,7 @@ export const PAGE_SIZE = 100;
  */
 const PARTS = 10;
 /** 50,000 items. A list that goes on longer is not believed. */
-const MOST_PAGES = 500;
+export const MOST_PAGES = 500;
 
 /** The parts of the options that belong into a request. The rest could be read as something else. */
 export const requestOptions = ({ purpose, mayRetry, signal, repository }: ReadOptions) => ({

@@ -198,6 +198,76 @@ describe("the first response of the owner", () => {
     ]);
   });
 
+  test("the owner's review is found behind many of others", async () => {
+    const others = Array.from({ length: 12 }, () => ({ author: "somebody", at: OPENED }));
+    put({ kind: "pull", title: "Busy", reviews: [...others, { author: OWNER, at: ANSWERED }] });
+    expect(await answeredAt("pull_request")).toEqual(new Date(ANSWERED));
+  });
+
+  test("no more comments are read for items of the owner and of bots, which never wait", async () => {
+    const long = [...comments(30), answer(OWNER)];
+    put(
+      { title: "Of a bot", author: "helper[bot]", comments: long },
+      { kind: "pull", title: "Of a bot", author: "helper[bot]", comments: long },
+      { title: "Of the owner", author: OWNER, comments: long },
+      { kind: "pull", title: "Of the owner", author: OWNER, comments: long },
+      { title: "Of a deleted account", author: null, comments: long },
+      { kind: "pull", title: "Answered early", author: "helper[bot]", comments: [answer(OWNER)] },
+    );
+
+    const items = await readAll();
+
+    expect(operations()).toEqual(["Issues", "PullRequests", "IssueComments"]);
+    const answered = items.filter((item) => item.firstOwnerResponseAt !== null);
+    // What came with the item is still given.
+    expect(answered.map(({ number }) => number).toSorted()).toEqual([5, 6]);
+  });
+
+  describe("a review does not hide an earlier comment", () => {
+    const LATER = "2026-12-09T10:00:00Z";
+    const read = async (more: object, reviewedAt: string) => {
+      put({ kind: "pull", title: "Pull", reviews: [{ author: OWNER, at: reviewedAt }], ...more });
+      const [item] = await readAll();
+      const pages = operations().filter((name) => name === "PullRequestComments").length;
+      return { at: item?.firstOwnerResponseAt, pages };
+    };
+    const at = (time: string, count: number) =>
+      Array.from({ length: count }, () => ({ author: "somebody", at: time }));
+
+    test("comment 25 counts, and not the review a week later", async () => {
+      const long = [...comments(24), answer(OWNER), ...at(ANSWERED, 60)];
+      expect(await read({ comments: long }, LATER)).toEqual({ at: new Date(ANSWERED), pages: 1 });
+    });
+
+    test("no more pages are read than up to the review", async () => {
+      const long = [...comments(50), ...at(LATER, 60), answer(OWNER, LATER)];
+      expect(await read({ comments: long }, ANSWERED)).toEqual({
+        at: new Date(ANSWERED),
+        pages: 2,
+      });
+    });
+
+    test("no page is read if the first comments go up to the review", async () => {
+      const long = [...comments(19), ...at(LATER, 60)];
+      expect(await read({ comments: long }, ANSWERED)).toEqual({
+        at: new Date(ANSWERED),
+        pages: 0,
+      });
+    });
+
+    test("the review counts if the comments end without one of the owner", async () => {
+      expect(await read({ comments: comments(30) }, LATER)).toEqual({
+        at: new Date(LATER),
+        pages: 1,
+      });
+    });
+
+    test("the review counts if an earlier comment is behind the first 120", async () => {
+      const long = [...comments(120), answer(OWNER), ...comments(30)];
+      expect(await read({ comments: long }, LATER)).toEqual({ at: new Date(LATER), pages: 5 });
+    });
+  });
+
   test("the earliest answer of any kind counts", async () => {
     const [early, late] = ["2026-12-03T10:00:00Z", "2026-12-04T10:00:00Z"];
     const review = (at: string) => ({ author: OWNER, at });
@@ -498,6 +568,42 @@ describe("what fails the read", () => {
   });
 });
 
+describe("an item that is deleted while its comments are read", () => {
+  /** The gateway, with something that happens at GitHub after both lists were read. */
+  const afterLists = (change: () => void): GithubGateway => ({
+    ...gateway,
+    graphql: async (request) => {
+      const read = await gateway.graphql(request);
+      if (request.operation === "PullRequests") change();
+      return read;
+    },
+  });
+  const long = [...comments(30), answer(OWNER)];
+  const read = (change: () => void) =>
+    readActivity(afterLists(change), { ...target, changedSince: null });
+
+  test("is left out, and the others stay", async () => {
+    put({ title: "Gone", comments: long }, { title: "Here", comments: long });
+
+    const items = await read(() => put({ number: 2, title: "Here", comments: long }));
+
+    expect(items).toMatchObject([{ number: 2, firstOwnerResponseAt: new Date(ANSWERED) }]);
+    expect(operations().slice(2)).toEqual(["IssueComments", "Repository", "IssueComments"]);
+  });
+
+  test("is left out too if GitHub names no error", async () => {
+    put({ title: "Gone", comments: long });
+    const data = { repository: { databaseId: repositoryId, item: null } };
+    expect(await read(() => answerTo("IssueComments", { data }))).toEqual([]);
+  });
+
+  test("fails the read if the repository is gone", async () => {
+    put({ title: "Gone", comments: long });
+    const gone = read(() => fake.control.removeRepository({ id: repositoryId }));
+    expect(await failureOf(gone)).toMatchObject({ code: "not_found", isAppFailure: true });
+  });
+});
+
 describe("one item", () => {
   test("an item is read by its number, also one that GitHub deleted or moved", async () => {
     put({ title: "Here", comments: [...comments(25), answer(OWNER)] });
@@ -600,6 +706,14 @@ describe("what is sent", () => {
     expect(inspect(error, { depth: null })).not.toContain(MARKER);
     expect(bodies).toEqual([]);
   });
+
+  test("a wrong login of the owner is not sent for a list either", async () => {
+    const owner = { id: 1, login: `${MARKER}" ) { x }` };
+    const error = await failureOf(readActivity(gateway, { ...target, owner, changedSince: null }));
+    expect(error.code).toBe("invalid_request");
+    expect(inspect(error, { depth: null })).not.toContain(MARKER);
+    expect(bodies).toEqual([]);
+  });
 });
 
 describe("the items of an author", () => {
@@ -622,6 +736,12 @@ describe("the items of an author", () => {
     expect(queries()).toEqual([
       { creator: "one", state: "all", sort: "created", direction: "asc", per_page: "100" },
     ]);
+  });
+
+  test("an author with more than 100 items causes one request", async () => {
+    put(...Array.from({ length: 101 }, () => ({ title: "One of many", author: "one" })));
+    expect(await read("one")).toHaveLength(100);
+    expect(queries()).toHaveLength(1);
   });
 
   test("a refused search is unknown, and not the same as no items", async () => {

@@ -50,15 +50,17 @@ const responder = z
 
 export interface Reply {
   readonly userId: number | null;
-  /** `null` if a review was not submitted yet. */
-  readonly at: Date | null;
+  readonly at: Date;
 }
 const comment = z
   .looseObject({ author: responder, createdAt: time })
   .transform(({ author, createdAt }): Reply => ({ userId: author, at: createdAt }));
 const review = z
   .looseObject({ author: responder, submittedAt: time.nullable() })
-  .transform(({ author, submittedAt }): Reply => ({ userId: author, at: submittedAt }));
+  .transform(({ author, submittedAt }): Reply[] =>
+    // The owner sees a review that is not submitted yet, but nobody else does.
+    submittedAt === null ? [] : [{ userId: author, at: submittedAt }],
+  );
 
 export const commentPage = connectionPage(comment);
 
@@ -121,8 +123,8 @@ export const issueSchema = commonSchema
     },
     /** Not checked. */
     address: node.url,
-    responses: node.comments.nodes,
-    nextComments: node.comments.next,
+    comments: node.comments,
+    reviews: [],
   }));
 
 export const pullRequestSchema = commonSchema
@@ -145,8 +147,8 @@ export const pullRequestSchema = commonSchema
     },
     /** Not checked. */
     address: node.url,
-    responses: [...node.comments.nodes, ...node.reviews.nodes],
-    nextComments: node.comments.next,
+    comments: node.comments,
+    reviews: node.reviews.nodes.flat(),
   }));
 
 /** An item as it was read, before anybody looked for the response of the owner. */

@@ -217,6 +217,17 @@ it("the address of an app is encoded", () => {
   );
 });
 
+it("the menu refreshes this app, once the page can do it", async () => {
+  const onRefresh = vi.fn();
+  show({ onRefresh });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Actions for octo/app-1" }));
+
+  await user.click(screen.getByRole("menuitem", { name: "Refresh app" }));
+
+  expect(onRefresh).toHaveBeenCalledExactlyOnceWith("id-1");
+});
+
 describe("the state of the sync", () => {
   const failing = appOf(1, {
     freshness: { state: "error", lastSyncedAt: NOW, errorCode: "github_error" },

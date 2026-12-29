@@ -1,0 +1,116 @@
+"use client";
+
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
+import { useCallback } from "react";
+import { toast } from "@/components/ui/sonner";
+import { ApiError, callApi, NoAnswerError } from "@/platform/http/client";
+import type { AppList } from "./overview-table/app-list";
+import type { OverviewApp } from "./overview-table/view";
+import { focusRestoredApp } from "./restored-app";
+import {
+  APP_LIST,
+  changed,
+  newestChanges,
+  VISIBILITY,
+  type VisibilityChange,
+} from "./visibility-changes";
+
+/**
+ * Hides an app at once, with "Undo" for 10 seconds (R-007). The caller moves the focus before, because the
+ * row is gone after it. It works on when the component that called it is gone.
+ */
+export function useHideApp(): (app: OverviewApp) => void {
+  const client = useQueryClient();
+  const t = useTranslations("appActions");
+  const common = useTranslations("common");
+
+  return useCallback(
+    (app) => {
+      const name = `${app.owner}/${app.name}`;
+
+      const showDone = (change: VisibilityChange) =>
+        replaceMessage(
+          app.id,
+          change.visibility === "hidden"
+            ? toast.success(t("hidden", { app: name }), {
+                action: {
+                  label: common("undo"),
+                  onClick: () => void run({ ...change, visibility: "visible" }),
+                },
+              })
+            : toast.success(t("restored", { app: name })),
+        );
+
+      const run = async (change: VisibilityChange) => {
+        const isHide = change.visibility === "hidden";
+        client.setQueryData<AppList>(APP_LIST, (list) => list && changed(list, change));
+        showDone(change);
+        if (!isHide) focusRestoredApp(app.id);
+
+        const error = await send(client, change);
+        // A newer request for this app says how it ends. Without a session, the page is being left.
+        if (error === "superseded" || isSignedOut(error)) return;
+        if (!error) return void client.invalidateQueries();
+
+        const back = { ...change, visibility: isHide ? "visible" : "hidden" } as const;
+        client.setQueryData<AppList>(APP_LIST, (list) => list && changed(list, back));
+        focusRestoredApp(undefined);
+        replaceMessage(
+          app.id,
+          toast.error(t(isHide ? "hideFailed" : "unhideFailed", { app: name }), {
+            action: { label: common("retry"), onClick: () => void run(change) },
+          }),
+        );
+
+        const newest = newestChanges(client).get(app.id);
+        await client.invalidateQueries();
+        // Without an answer, the server can have done it all the same.
+        if (!(error instanceof NoAnswerError) || newest !== newestChanges(client).get(app.id))
+          return;
+        if (visibilityNow(client, app.id) !== change.visibility) return;
+        showDone(change);
+      };
+
+      const ids = client.getQueryData<AppList>(APP_LIST)?.apps.map(({ id }) => id) ?? [];
+      const before = ids.slice(0, Math.max(0, ids.indexOf(app.id)));
+      void run({ app, visibility: "hidden", before });
+    },
+    [client, t, common],
+  );
+}
+
+/** Requests for the same app wait for each other, so "Undo" never overtakes a slow hide. */
+async function send(client: QueryClient, change: VisibilityChange) {
+  const { id } = change.app;
+  const mutation = client
+    .getMutationCache()
+    .build<unknown, Error, VisibilityChange, unknown>(client, {
+      mutationKey: VISIBILITY,
+      scope: { id: `${VISIBILITY.join()}:${id}` },
+      // Without a connection it fails at once. It would wait else, and nobody would hear of it.
+      networkMode: "always",
+      mutationFn: ({ visibility }) =>
+        callApi("patch", "/api/v1/apps/{appId}", { path: { appId: id }, body: { visibility } }),
+    });
+  const error = await mutation.execute(change).then(
+    () => undefined,
+    (reason: Error) => reason,
+  );
+  return newestChanges(client).get(id) === mutation ? error : "superseded";
+}
+
+const isSignedOut = (error: Error | undefined) =>
+  error instanceof ApiError && error.code === "unauthenticated";
+
+const visibilityNow = (client: QueryClient, id: string): OverviewApp["visibility"] =>
+  client.getQueryData<AppList>(APP_LIST)?.apps.some((app) => app.id === id) ? "visible" : "hidden";
+
+/** The message of each app that shows now. An older one would say the opposite. */
+const messages = new Map<string, string | number>();
+
+function replaceMessage(id: string, message: string | number): void {
+  const old = messages.get(id);
+  if (old !== undefined) toast.dismiss(old);
+  messages.set(id, message);
+}

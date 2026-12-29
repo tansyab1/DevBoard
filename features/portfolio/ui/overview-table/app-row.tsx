@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { isWebAddress } from "@/lib/web-address";
 import { RowActions } from "../slots/row-actions";
 import type { ListFacts, OverviewApp } from "./view";
 
@@ -107,7 +108,7 @@ export const AppRow = memo(function AppRow({
       <TableCell>
         <div className={cn(ABOVE_ROW_LINK, "flex justify-end gap-2")}>
           <AppLinks links={app.links} />
-          <RowActions app={app} />
+          <RowActions app={app} facts={facts} />
         </div>
       </TableCell>
     </TableRow>
@@ -138,6 +139,7 @@ function NameAndRepository({ app: { owner, name }, id }: { app: OverviewApp; id:
     <span className="flex items-baseline gap-2">
       <Link
         id={id}
+        data-slot="app-link"
         href={`/apps/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`}
         prefetch={false}
         className="min-w-0 font-semibold wrap-anywhere after:absolute after:inset-0"
@@ -291,10 +293,6 @@ function IconLink({
     </Tooltip>
   );
 }
-
-/** The address of the live site is free text on GitHub and in `.devboard.yml`. */
-const isWebAddress = (url: string): boolean =>
-  URL.canParse(url) && ["https:", "http:"].includes(new URL(url).protocol);
 
 /** "—", with what is missing for screen readers. */
 function Missing({ children }: { children: ReactNode }) {

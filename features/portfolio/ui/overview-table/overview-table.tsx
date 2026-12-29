@@ -1,6 +1,15 @@
 "use client";
 
-import { type FocusEvent, type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { focusHeading } from "../restored-app";
 import { mountedRows } from "./mounted-rows";
 import {
   likelyHeightOf,
@@ -28,7 +37,10 @@ export function OverviewTable({ view, facts }: OverviewTableProps) {
   // Once: a list that grows while it is open must not lose the rows that the reader sees.
   const [isLong] = useState(facts.appCount > MOST_ROWS_WITHOUT_WINDOW);
   const listRef = useRef<HTMLTableSectionElement>(null);
-  const [focusedId, setFocusedId] = useState<string>();
+  const [lastFocused, setFocusedId] = useState<string>();
+  const { restored } = facts;
+  // Its row must be in the page to take the focus.
+  const focusedId = restored?.id ?? lastFocused;
   const [rowWindow, setRowWindow] = useState<RowWindow>();
   const { part, hasFailed } = useRowWindowPart(isLong, listRef, setFocusedId);
 
@@ -41,6 +53,20 @@ export function OverviewTable({ view, facts }: OverviewTableProps) {
       ? placesNow(rowWindow, ids)
       : firstPlaces(apps, ids.indexOf(focusedId ?? ""));
   useScrollAnchor(listRef, part === undefined);
+
+  useEffect(() => {
+    if (!restored) return;
+    const links = document.querySelectorAll<HTMLElement>("tr[data-app] [data-slot=app-link]");
+    const link = [...links].find(
+      (each) => each.closest<HTMLElement>("[data-app]")?.dataset.app === restored.id,
+    );
+    const isLeftOut = !ids.includes(restored.id);
+    // Its row comes with the next window.
+    if (!link && !isLeftOut) return;
+    if (link) link.focus();
+    else focusHeading();
+    restored.onFocused();
+  }, [restored, ids, rowWindow]);
 
   const keep = useCallback(({ currentTarget, target }: FocusEvent | MouseEvent) => {
     // React tells the row also of what happens in its open breakdown, which stands elsewhere in the page.
@@ -79,7 +105,10 @@ const allRows = (apps: readonly OverviewApp[]): Places => ({
   after: 0,
 });
 
-/** A long list until its part is there. It has the height of all rows, so nothing jumps. */
+/**
+ * A long list until its part is there. It has the height of all rows, so nothing jumps. A reader who scrolls
+ * past the first rows in that time sees an empty place, for 3 seconds at most (`use-row-window-part.ts`).
+ */
 function firstPlaces(apps: readonly OverviewApp[], focused: number): Places {
   const heightOf = (from: number, to: number) =>
     apps.slice(from, to).reduce((sum, app) => sum + likelyHeightOf(app), 0);

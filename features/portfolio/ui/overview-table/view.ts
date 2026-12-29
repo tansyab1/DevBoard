@@ -33,4 +33,8 @@ export interface ListFacts {
   readonly onOtherScore: () => void;
   /** Opens the sync center for this app. Without it "Sync failed" is plain text. */
   readonly onShowSync?: ((appId: string) => void) | undefined;
+  /** Refreshes this app. Without it the menu has no "Refresh app". */
+  readonly onRefresh?: ((appId: string) => void) | undefined;
+  /** An app that "Undo" has just brought back. The list that shows focuses its link. */
+  readonly restored?: { readonly id: string; readonly onFocused: () => void } | undefined;
 }

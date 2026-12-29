@@ -163,6 +163,19 @@ it("shows every row if the part takes too long, and stays with that", async () =
   }
 });
 
+it("a page that is left waits for nothing", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    show();
+    const waiting = vi.getTimerCount();
+    cleanup();
+    expect(vi.getTimerCount()).toBeLessThan(waiting);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("a part that answers after the page is left changes nothing", async () => {
   const error = vi.spyOn(console, "error");
   show();
@@ -174,7 +187,17 @@ it("a part that answers after the page is left changes nothing", async () => {
   expect(error).not.toHaveBeenCalled();
 });
 
-it("a short list does not ask for the part, and keeps its place in every browser", () => {
+it("a short list does not ask for the part", () => {
+  show(20);
+
+  expect(loadRowWindow).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["a short list", 20, "all"],
+  ["a long list before its part is there", 150, "start"],
+  ["a long list after its part has failed", 150, "all"],
+])("%s keeps its place in every browser", async (_what, count, holds) => {
   vi.stubGlobal("scrollY", 500);
   const scrollBy = vi.fn();
   vi.stubGlobal("scrollBy", scrollBy);
@@ -194,11 +217,13 @@ it("a short list does not ask for the part, and keeps its place in every browser
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     () => ({ top, bottom: 200 }) as DOMRect,
   );
-  show(20);
+  show(count);
+  if (count > 100 && holds === "all") part.reject(new Error("gone"));
+  await act(() => Promise.resolve());
+  expect(document.querySelector("tbody")).toHaveAttribute("data-rows", holds);
 
   top = -44;
   act(() => resized([], {} as ResizeObserver));
 
-  expect(loadRowWindow).not.toHaveBeenCalled();
   expect(scrollBy).toHaveBeenCalledWith({ top: 56, behavior: "instant" });
 });

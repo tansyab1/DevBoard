@@ -720,7 +720,6 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | Text for another repository | What the owner reads when another repository has the name of the app now. It counts as a failed sync, but no approved text names it, and "repository access revoked" would be wrong | T-053 stores `github_error` ("GitHub returned an error") until then |
 | A token that GitHub refuses for a long time | It counts against no app, so no app shows "Sync failed". Only the age of the data and the stale banner tell the owner | None |
 | Order of the releases | GitHub's list may be in the order of creation. A draft that is older than 10 newer releases and is published today could then be missing among the first 10 that DevBoard reads, against R-021 ("the 10 newest published ones") | T-136 checks the real order |
-| **`build/devboard` does not compile at 39e173f** | `platform/github/graphql/nodes.ts` (T-049) imports `page` from `platform/github/reads/fields.ts`; b3ca87e (T-048) replaced it by `pageOf()`. Each branch was fine alone | T-052, T-053, T-172 and every full run |
 | Control characters and marks of direction in titles, descriptions, tags and names | No approved text covers them. Isolated today: title, app and author in `InboxItem`, and the name in the owner menu (`bdi`, `dir="auto"`). The hosts of links in Markdown are covered too. Nothing covers the descriptions, tags, milestones and names on S2, S3 and S6 | T-073, T-074, T-079, T-081, T-084, T-090, T-101 |
 
 ## 7. Gaps in the approved documents

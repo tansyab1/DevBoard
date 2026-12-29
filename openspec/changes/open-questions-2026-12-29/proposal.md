@@ -66,8 +66,8 @@ L is checked by the tests of T-173. M and X have no criterion.
 - [ ] P: T-153, T-058
 - [ ] R and U: T-053, T-099
 - [ ] T: T-047, T-157
-- [x] V in the REST reads: T-048 (b3ca87e)
-- [ ] V in the GraphQL read of the items, and in the store: T-049, T-052
+- [x] V in the reads: T-048 (b3ca87e), T-049 (daa58ec)
+- [ ] V in the store: T-052
 - [ ] W: T-092
 - [ ] X: T-136
 

@@ -128,6 +128,27 @@ describe("readiness", () => {
     if (socket && !socket.closed) await once(socket, "close");
   });
 
+  test("a full pool gives 503 in time, and the pool is complete again afterwards", async () => {
+    const { $client: pool } = connectWebTo((await postgres.createDatabase()).appUrl);
+    const size = pool.options.max;
+    const clients = await Promise.all(Array.from({ length: size }, () => pool.connect()));
+    holdTime();
+
+    const answers = Promise.all([get("/readyz"), get("/readyz")]);
+    await vi.waitUntil(() => pool.waitingCount === 1);
+    await vi.advanceTimersByTimeAsync(LIMIT_MS);
+    for (const answer of await answers) await expectStatus(answer, "/readyz", 503);
+    expect(pool.waitingCount).toBe(1);
+    vi.useRealTimers();
+
+    // The check still waits, gets this connection late, and gives it back.
+    for (const client of clients) client.release();
+    await vi.waitUntil(() => pool.waitingCount === 0 && pool.idleCount === size);
+    expect(pool.totalCount).toBe(size);
+    await expectStatus(await get("/readyz"), "/readyz", 200);
+    expect(pool.idleCount).toBe(size);
+  });
+
   test("a database that falls silent costs no connection, and readyz recovers", async () => {
     const { url, server, state } = await proxyTo(
       (await postgres.createDatabase()).appUrl,

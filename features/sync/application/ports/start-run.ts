@@ -15,13 +15,14 @@ const STARTED_BY: Readonly<Record<Kind, StartedBy>> = {
 /**
  * Starts a run for the apps inside the caller's transaction, or returns the matching run that is
  * still active (`isNew: false`). `null` means that there is no run: no app of the list is visible.
+ * `"visible"` stands for the list of all visible apps.
  *
  * An app must be stored before this call. Afterwards the caller queues one `app-sync` for each of the
  * returned `appIds`, in their order. They are empty if the run is not new.
  */
 type StartSyncRun = (
   tx: LockedTransaction,
-  input: { readonly kind: Kind; readonly appIds: readonly string[] },
+  input: { readonly kind: Kind; readonly appIds: readonly string[] | "visible" },
 ) => Promise<{
   readonly runId: string;
   readonly isNew: boolean;

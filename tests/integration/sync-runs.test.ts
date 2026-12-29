@@ -78,7 +78,7 @@ const begin = (appId: string, automatic: "scheduled" | "webhook" = "webhook") =>
 async function sync(appId: string, end: RunItemEnd, automatic?: "scheduled" | "webhook") {
   await runs.endItems(db, present(await begin(appId, automatic)), end);
 }
-const read = async (runId: string) => present(await runs.read(db, runId));
+const read = async (runId: string) => present(await runs.read(db, runId)).run;
 const itemOf = async (runId: string, appId: string) =>
   present((await read(runId)).items.find((item) => item.appId === appId));
 const allRuns = () => db.select().from(syncRuns).orderBy(syncRuns.startedAt);
@@ -190,6 +190,16 @@ describe("progress and result", () => {
     expect(await read(left)).toMatchObject({ status: "completed", total: 0 });
   });
 
+  test("the time of the answer is that of the database", async () => {
+    const runId = await newRun("refresh_all", await addApps(1));
+    const { rows } = await db.execute<{ now: string }>(sql`select clock_timestamp()::text as now`);
+
+    const { serverTime } = present(await runs.read(db, runId));
+
+    expect(serverTime.getTime()).toBeGreaterThanOrEqual(Date.parse(present(rows[0]).now) - 1);
+    expect(serverTime.getTime()).toBeLessThan(Date.parse(present(rows[0]).now) + 60_000);
+  });
+
   test("an unknown run is not found, whatever its ID looks like", async () => {
     expect(await runs.read(db, NO_ID)).toBeNull();
     expect(await runs.read(db, "no-uuid")).toBeNull();
@@ -258,6 +268,36 @@ describe("a start", () => {
     await remove(app);
 
     expect(await startRun("import", [other])).toMatchObject({ isNew: true });
+  });
+});
+
+describe("a refresh by the owner", () => {
+  async function refresh(appId?: string) {
+    const result = await inLock(db, (tx) => runs.refresh(tx, appId));
+    return result.outcome === "written" ? result.value : result;
+  }
+
+  test("all apps means every visible one, in the order of their IDs", async () => {
+    const [first, second, hidden] = (await addApps(3)) as [string, string, string];
+    await hide(hidden);
+
+    const started = present(await refresh());
+
+    expect(started).toMatchObject({ isNew: true, appIds: [first, second].toSorted() });
+    expect(await read((started as { runId: string }).runId)).toMatchObject({ kind: "refresh_all" });
+    expect(await refresh()).toEqual({ ...started, isNew: false, appIds: [] });
+  });
+
+  test("one app gets a run of its own, and one that is unknown or hidden gets none", async () => {
+    const [appId, hidden] = (await addApps(2)) as [string, string];
+    await hide(hidden);
+
+    const started = present(await refresh(appId)) as { runId: string };
+    expect(await read(started.runId)).toMatchObject({ kind: "refresh_app", total: 1 });
+
+    for (const unknown of [hidden, NO_ID, "no-uuid", "", "\0"]) {
+      expect(await refresh(unknown)).toBeNull();
+    }
   });
 });
 

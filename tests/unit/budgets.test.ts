@@ -131,6 +131,8 @@ describe("the configured budgets equal constitution §3", () => {
       "first-contentful-paint": ["error", "median", fcp],
       "total-blocking-time": ["error", "median", tbt],
       "cumulative-layout-shift": ["error", "median", cls],
+      // Not a budget: a page that lost a file gives scores that say nothing, also in one run of five.
+      "errors-in-console": ["error", "pessimistic", 1],
     });
   });
 
@@ -201,6 +203,7 @@ describe("lighthouserc.json", () => {
           "largest-contentful-paint": metric(2_000),
           "total-blocking-time": metric(100),
           "cumulative-layout-shift": metric(0),
+          "errors-in-console": { score: 1 },
         },
       };
       writeFileSync(join(folder, `.lighthouseci/lhr-${run}-1.json`), JSON.stringify(report));

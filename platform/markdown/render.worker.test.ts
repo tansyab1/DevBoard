@@ -23,6 +23,9 @@ beforeEach(() => {
 });
 afterEach(() => written.mockClear());
 
+const execArgv = [...process.execArgv];
+afterEach(() => void (process.execArgv = [...execArgv]));
+
 const input = (text: string) =>
   vi.spyOn(process, "stdin", "get").mockReturnValue(Readable.from([text]) as typeof process.stdin);
 
@@ -39,4 +42,12 @@ test("the thread that watches the parent starts before the parse and does not ke
   expect(started.threads[0]?.code).toContain("SIGKILL");
   expect(started.threads[0]?.unref).toHaveBeenCalledOnce();
   expect(written).not.toHaveBeenCalled();
+});
+
+test("with the permission model it starts no thread, which would escape the model", async () => {
+  process.execArgv = [...execArgv, "--permission"];
+  input(JSON.stringify({ markdown: "*hi*", file: FILE }));
+  await import("./render.worker");
+  expect(started.threads).toEqual([]);
+  expect(written).toHaveBeenCalledOnce();
 });

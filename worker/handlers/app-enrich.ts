@@ -1,8 +1,11 @@
+import { refreshFirstTime } from "@/features/inbox/application/first-time";
 import { refreshPackageVersions } from "@/features/packages/application";
 import { refreshClosedItems } from "@/features/trends/application/closed-items";
 import {
   readEnrichTarget,
   refreshContributors,
+  requestOf,
+  storeOfApp,
   type EnrichTarget,
 } from "@/features/trends/application/contributors";
 import { GatewayError } from "@/platform/github/gateway";
@@ -11,8 +14,9 @@ import { JobFailure, JOBS, type JobErrorCode } from "@/platform/jobs";
 import type { MakeHandler } from "./make-handler";
 
 /**
- * Contributors, closed items and package versions of one app (ADR-0004). A part that fails does not stop the
- * others, but it fails the job at the end. The sync that asked for the job has ended long before.
+ * Contributors, closed items, first-time check and package versions of one app (ADR-0004). The check comes
+ * after the closed items, because an earlier item that is stored saves it a request. A part that fails does not
+ * stop the others, but it fails the job at the end. The sync that asked for the job has ended long before.
  *
  * A failed job is not tried again, also when there was no budget (ADR-0004). What is missing comes with the next
  * sync that finds a change. For an app without changes that is the daily full pass, which reads without validators
@@ -28,6 +32,12 @@ export const appEnrich: MakeHandler = (worker) =>
     const steps = {
       contributors: (target: EnrichTarget) => refreshContributors(context, target),
       closed_items: (target: EnrichTarget) => refreshClosedItems(context, target),
+      first_time: (target: EnrichTarget) =>
+        refreshFirstTime({
+          ...{ database, gateway, appId, turn: target.syncGeneration },
+          request: requestOf(target, context),
+          store: (store) => storeOfApp(context, target, store),
+        }),
       package_versions: () => refreshPackageVersions({ appId }),
     };
     const failed: JobErrorCode[] = [];

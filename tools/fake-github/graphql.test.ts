@@ -473,6 +473,31 @@ describe("what DevBoard reads", () => {
     });
   });
 
+  test("an account that an import made up is a Mannequin, with an ID only if a query asks for its type", async () => {
+    fake.control.putContent({
+      repository: NAME,
+      items: [{ title: "Moved", author: "mannequin-old" }],
+    });
+    const query = `query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) { issue(number: 1) { author {
+        __typename login ... on User { databaseId } ... on Bot { databaseId }
+        ... on Mannequin { id }
+      } } }
+    }`;
+
+    expect(await dataOf(query, HERE)).toEqual({
+      repository: {
+        issue: {
+          author: {
+            __typename: "Mannequin",
+            login: "mannequin-old",
+            id: expect.any(String) as string,
+          },
+        },
+      },
+    });
+  });
+
   test("releases and milestones", async () => {
     fake.control.putContent({
       repository: NAME,

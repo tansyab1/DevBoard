@@ -18,6 +18,8 @@ const page = (account?: RefusedAccount) => (
   </IntlProvider>
 );
 
+const signInLink = () => screen.getByRole("link", { name: "Sign in with another account" });
+
 describe.each(THEMES)("AccessDenied in the %s theme", (theme) => {
   it.each([STRANGER, undefined])("has no axe violations for %j", async (account) => {
     const { container } = renderInTheme(theme, page(account));
@@ -62,10 +64,23 @@ describe("AccessDenied", () => {
     expect(container.querySelector("[data-slot=avatar]")).toBeNull();
   });
 
+  it("the button asks for another account", () => {
+    renderInTheme("light", page(STRANGER));
+
+    expect(signInLink()).toHaveAttribute("href", "/auth/github/start?account=other");
+  });
+
+  it.each([STRANGER, undefined])("the button is the only link on the page for %j", (account) => {
+    const { container } = renderInTheme("light", page(account));
+
+    expect([...container.querySelectorAll("a, area, form, button")]).toEqual([signInLink()]);
+    expect(container.innerHTML).not.toMatch(/github\.com/i);
+    expect(Object.values(CATALOGUE.accessDenied)).not.toContain("What is DevBoard?");
+  });
+
   it("starts the sign-in again with a plain link and the same loading state", () => {
     renderInTheme("light", page(STRANGER));
-    const link = screen.getByRole("link", { name: "Sign in with another account" });
-    expect(link).toHaveAttribute("href", "/auth/github/start");
+    const link = signInLink();
 
     window.addEventListener("click", (event) => event.preventDefault(), { once: true });
     fireEvent.click(link);

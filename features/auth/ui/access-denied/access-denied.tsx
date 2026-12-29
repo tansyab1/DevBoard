@@ -36,7 +36,7 @@ export function AccessDenied({ account }: { account?: RefusedAccount | undefined
               </h1>
               {account ? <RefusedPerson account={account} /> : <p>{t("bodyWithoutLogin")}</p>}
             </div>
-            <SignInButton label={t("signInAgain")} />
+            <SignInButton label={t("signInAgain")} choosesAccount />
           </CardContent>
         </Card>
       </div>

@@ -44,12 +44,14 @@ const tokenSchema = z.looseObject({ access_token: z.string().min(1) });
 
 const callbackOf = (appUrl: string): string => `${appUrl}/auth/github/callback`;
 
-/** A new attempt, and the page of GitHub where the browser goes to agree. */
-export async function beginSignIn({
-  appUrl,
-  githubWebUrl,
-  githubClientId,
-}: GithubConfig): Promise<{ readonly attempt: Attempt; readonly address: string }> {
+/**
+ * A new attempt, and the page of GitHub where the browser goes to agree. With `choosesAccount`, GitHub shows
+ * its account picker first. Without it, GitHub agrees at once for the account that is signed in there.
+ */
+export async function beginSignIn(
+  { appUrl, githubWebUrl, githubClientId }: GithubConfig,
+  { choosesAccount }: { readonly choosesAccount: boolean },
+): Promise<{ readonly attempt: Attempt; readonly address: string }> {
   const attempt = {
     state: oauth.generateRandomState(),
     verifier: oauth.generateRandomCodeVerifier(),
@@ -60,6 +62,7 @@ export async function beginSignIn({
     state: attempt.state,
     code_challenge: await oauth.calculatePKCECodeChallenge(attempt.verifier),
     code_challenge_method: "S256",
+    ...(choosesAccount && { prompt: "select_account" }),
   });
   return { attempt, address: `${githubWebUrl}/login/oauth/authorize?${query}` };
 }

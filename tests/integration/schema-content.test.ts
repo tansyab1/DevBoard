@@ -481,7 +481,7 @@ describe("history and usage", () => {
   });
 
   test("usage_daily_stats accepts only the listed metric names, with freshness_checks_in_limit and freshness_healthy_passed", async () => {
-    // Without later migrations: `totals_done` belongs to RF-2, which is undecided, and T-114 would add it.
+    // Without later migrations: `totals_done` belongs to RF-2 (accepted on 2026-12-29), and T-114 adds it.
     const database = await postgres.createDatabase({ migrated: false });
     await applyMigrations({ connectionString: database.ownerUrl }, upToContent);
     const insert = (metric: string, value = 1) =>

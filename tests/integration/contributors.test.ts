@@ -308,7 +308,9 @@ describe("the job", () => {
     world.content({ contributors: people(2), items: [closedItem(2, 3)] });
     await enrich();
     expect([await countOf(), await numbers()]).toEqual([2, [2]]);
-    expect(vi.mocked(refreshPackageVersions).mock.calls).toEqual([[{ appId: world.appIdOf() }]]);
+    expect(refreshPackageVersions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ appId: world.appIdOf() }),
+    );
   });
 
   test("it costs 1 request and 3 queries, and one more query for each further 33 closed items", async () => {

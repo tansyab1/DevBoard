@@ -1,5 +1,6 @@
 import { refreshFirstTime } from "@/features/inbox/application/first-time";
 import { refreshPackageVersions } from "@/features/packages/application";
+import { createRegistryClient } from "@/features/packages/infrastructure/registry";
 import { refreshClosedItems } from "@/features/trends/application/closed-items";
 import {
   readEnrichTarget,
@@ -10,6 +11,7 @@ import {
 } from "@/features/trends/application/contributors";
 import { GatewayError } from "@/platform/github/gateway";
 import { TokenError } from "@/platform/github/tokens";
+import { createOutboundFetch } from "@/platform/http/outbound";
 import { JobFailure, JOBS, type JobErrorCode } from "@/platform/jobs";
 import type { MakeHandler } from "./make-handler";
 
@@ -27,7 +29,7 @@ import type { MakeHandler } from "./make-handler";
  */
 export const appEnrich: MakeHandler = (worker) =>
   JOBS.appEnrich.handledBy(async ({ appId }, { signal, write }) => {
-    const { database, gateway, log } = worker;
+    const { database, gateway, config, log } = worker;
     const context = { database, gateway, signal, write };
     const steps = {
       contributors: (target: EnrichTarget) => refreshContributors(context, target),
@@ -38,7 +40,18 @@ export const appEnrich: MakeHandler = (worker) =>
           request: requestOf(target, context),
           store: (store) => storeOfApp(context, target, store),
         }),
-      package_versions: () => refreshPackageVersions({ appId }),
+      package_versions: (target: EnrichTarget) =>
+        refreshPackageVersions({
+          ...{ database, gateway, appId },
+          // A client of its own with a fixed list of hosts, which knows no token of GitHub (ADR-0006).
+          ask: (item, options) =>
+            createRegistryClient({ config, log, fetch: createOutboundFetch(config) })(
+              item,
+              options,
+            ),
+          request: requestOf(target, context),
+          store: (store) => storeOfApp(context, target, store),
+        }),
     };
     const failed: JobErrorCode[] = [];
     for (const [step, run] of Object.entries(steps)) {

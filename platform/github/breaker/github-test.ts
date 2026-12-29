@@ -54,9 +54,11 @@ interface Plan {
 }
 
 /**
- * Sends the request to healthy apps, one step after the other, and none twice. Fails if there is no answer and
- * the apps could not be read or a request not be made. During a pause with fewer than 2 healthy apps,
- * `GET /rate_limit` decides also then, or one app that cannot be asked would keep the pause for ever.
+ * Sends the request to healthy apps, one step after the other, and none twice. Fails if the apps cannot be
+ * read, or if nobody answers and not everybody could be asked. During a pause there are two exceptions:
+ * - One app that was asked and gave no answer is enough for a failed test (rule 5).
+ * - With fewer than 2 healthy apps `GET /rate_limit` decides (rule 4), or one app that cannot be asked
+ *   would keep the pause for ever.
  */
 async function testApps(
   { probe, random, onProblem }: TestOptions,
@@ -66,20 +68,23 @@ async function testApps(
   const healthy = (await probe.apps()).filter(isHealthy);
   let unasked = healthy;
   let problems: readonly unknown[] = [];
+  let tried = 0;
   for (const count of steps) {
     const candidates = unasked.filter((app) => !isLeftOut(app));
     const chosen = chooseApps(candidates, count, random);
     unasked = unasked.filter((app) => !chosen.includes(app));
     const step = await askAll(chosen.map((app) => probe.ask(request, app)));
     if (step.isAnswered) return ANSWERED;
+    tried += chosen.length;
     problems = [...problems, ...step.problems];
   }
   const hasEnough = healthy.length >= ENOUGH_HEALTHY_APPS;
   const hasProblem = problems.length > 0;
-  if (hasProblem && (hasEnough || !isDuringPause)) throw problems[0];
-  if (hasEnough) return NOT_ANSWERED;
-  if (await probe.askRateLimit()) return ANSWERED;
+  const isNobodyAsked = tried === problems.length;
+  if (hasProblem && (!isDuringPause || (hasEnough && isNobodyAsked))) throw problems[0];
+  if (!hasEnough && (await probe.askRateLimit())) return ANSWERED;
   if (hasProblem) onProblem(problems[0]);
+  if (hasEnough) return NOT_ANSWERED;
   return { isAnswered: false, isRateLimitAnswered: false };
 }
 

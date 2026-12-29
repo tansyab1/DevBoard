@@ -53,9 +53,33 @@ test("during a pause, rate_limit decides when the only healthy app cannot be ask
   expect(onProblem).toHaveBeenCalledExactlyOnceWith(problem);
 });
 
+test("during a pause, one app that gave no answer makes the test a failed one", async () => {
+  ask.mockResolvedValueOnce(false);
+  // Not asked yet, so the breaker asks for the kind of the pause.
+  await expect(testAgain(options, request)).resolves.toEqual({
+    isAnswered: false,
+    isRateLimitAnswered: undefined,
+  });
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(onProblem).toHaveBeenCalledExactlyOnceWith(problem);
+});
+
+test("if the apps cannot be read, rate_limit does not stand for them", async () => {
+  const unread = { ...options, probe: { ...probe, apps: () => Promise.reject(problem) } };
+  askRateLimit.mockResolvedValue(true);
+  await expect(testAgain(unread, request)).rejects.toBe(problem);
+  expect(askRateLimit).not.toHaveBeenCalled();
+});
+
 test("with 2 healthy apps rate_limit does not stand for one that cannot be asked", async () => {
   await expect(testAgain(options, request)).rejects.toBe(problem);
   expect(askRateLimit).not.toHaveBeenCalled();
+});
+
+test("a first test with an app that cannot be asked has no result, also if another gave no answer", async () => {
+  apps = [appOf(1), appOf(2), appOf(3)];
+  ask.mockResolvedValueOnce(false);
+  await expect(testFirst(options, request, () => [appOf(1)])).rejects.toBe(problem);
 });
 
 test("a first test does not ask rate_limit for an app that cannot be asked", async () => {
@@ -63,4 +87,11 @@ test("a first test does not ask rate_limit for an app that cannot be asked", asy
   apps = [appOf(2)];
   await expect(testFirst(options, request, () => [appOf(1)])).rejects.toBe(problem);
   expect(askRateLimit).not.toHaveBeenCalled();
+});
+
+test("a repository that has no ID yet is known by its name", async () => {
+  apps = [appOf(1), appOf(2), { ...appOf(3), owner: "other", name: "app-1" }];
+  ask.mockResolvedValue(false);
+  await testFirst(options, request, () => [{ owner: "Octo", name: "App-1" }]);
+  expect(ask.mock.calls.map(([, repository]) => repository)).toEqual([apps[1], apps[2]]);
 });

@@ -72,8 +72,10 @@ export const createBreaker: CreateBreaker = (options) => {
     while (!result?.isAnswered) {
       // Runs beside the next question, and needs no wall clock, which can jump.
       const pauseEnd = hasWaited(PAUSE_MS);
-      // Asked also if the test could not be made, or the pause would keep a wrong kind (rule 6).
-      const isPartial = result?.isRateLimitAnswered ?? (await tryTest(() => probe.askRateLimit()));
+      // Only a failed test asks for the kind (rule 5). If nobody could be asked, GitHub may work, and a
+      // pause that is partial stays partial.
+      const isPartial =
+        result && (result.isRateLimitAnswered ?? (await tryTest(() => probe.askRateLimit())));
       if (kind === undefined) {
         const startedKind = isPartial ? "outage_partial" : "outage";
         kind = startedKind;

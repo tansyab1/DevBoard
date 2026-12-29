@@ -1,8 +1,9 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Suspense, useCallback, useId, useMemo } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo } from "react";
 import { FreshnessIndicator } from "@/components/devboard/freshness-indicator";
+import { focusHeading, useRestoredApp } from "../restored-app";
 import { Cards } from "../slots/cards";
 import { States } from "../slots/states";
 import { Strip } from "../slots/strip";
@@ -79,14 +80,25 @@ function Apps({ initial, start }: OverviewProps & { start: number }) {
   useOverviewViewed(start, data?.apps.length);
 
   const loadAgain = useCallback(() => void refetch(), [refetch]);
+  const [restoredId, onFocused] = useRestoredApp();
+  // Its row comes one step after the wish.
+  const isBack = data?.apps.some(({ id }) => id === restoredId) ?? false;
+  useEffect(() => {
+    // A filter leaves out every app, so there is no list that could focus it.
+    if (!isBack || document.querySelector("[data-slot=overview-list]")) return;
+    focusHeading();
+    onFocused();
+  }, [isBack, onFocused]);
+
   const facts = useMemo<ListFacts>(
     () => ({
       appCount: data?.apps.length ?? 0,
       highestScore: highestScoreOf(data?.apps ?? []),
       refreshingApps: new Set(data?.refresh?.appIds),
       onOtherScore: loadAgain,
+      restored: isBack && restoredId !== undefined ? { id: restoredId, onFocused } : undefined,
     }),
-    [data, loadAgain],
+    [data, loadAgain, isBack, restoredId, onFocused],
   );
 
   if (!data) {

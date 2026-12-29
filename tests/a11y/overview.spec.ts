@@ -30,6 +30,23 @@ test("the overview: no axe finding in both layouts and themes, also with a break
       await expect(page.getByRole("dialog", { name: "Attention score" })).toBeVisible();
       await expectNoAxeViolations(page);
       await page.keyboard.press("Escape");
+
+      const menu = page.getByRole("button", { name: /^Actions for/ }).first();
+      await menu.click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await expectNoAxeViolations(page);
+      await page.getByRole("menuitem", { name: "Hide app" }).click();
+      // The message waits under the pointer. axe can take longer than its 10 seconds.
+      await page.getByRole("button", { name: "Undo" }).hover();
+      await expectNoAxeViolations(page);
+      await page.getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByText(/ restored\.$/)).toBeVisible();
+      await expectNoAxeViolations(page);
+      await page
+        .getByRole("region", { name: "Notifications" })
+        .getByRole("button", { name: "Close" })
+        .last()
+        .click();
     }
     const small = await page.evaluate(
       (least) =>
@@ -74,6 +91,8 @@ for (const width of [768, 1440]) {
     page,
     stack,
   }) => {
+    // About 500 stops, and the way back.
+    test.setTimeout(360_000);
     await storeApps(stack, 101);
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/");

@@ -16,6 +16,7 @@ import { appOf, appsOf, hoursAgo, NOW } from "./apps.fixture";
 import { Overview } from "./overview";
 
 vi.mock("@/platform/http/client", { spy: true });
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock("../slots/states", () => ({ States: vi.fn(() => null) }));
 
 // Loaded before, so that no test waits for the first import of a part that loads on demand.

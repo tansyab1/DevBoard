@@ -3,9 +3,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { use, useEffect } from "react";
 import { useServerClock } from "@/lib/datetime/server-clock-provider";
+import { APP_LIST, withRunningChanges } from "../visibility-changes";
 import { type AppList, loadAppList } from "./app-list";
 
-const APP_LIST = ["apps", "visible"];
 /** The list loads again when the owner comes back to the page after this time. */
 const FRESH_MS = 60_000;
 
@@ -15,8 +15,10 @@ export function useAppList(initial: Promise<AppList | null>) {
   const first = use(initial);
   return useQuery({
     queryKey: APP_LIST,
-    queryFn: ({ signal }) =>
-      loadAppList(client.getQueryData<AppList>(APP_LIST)?.refresh?.runId, signal),
+    queryFn: async ({ signal }) => {
+      const runId = client.getQueryData<AppList>(APP_LIST)?.refresh?.runId;
+      return withRunningChanges(client, await loadAppList(runId, signal));
+    },
     initialData: first ?? undefined,
     staleTime: FRESH_MS,
   });
@@ -32,7 +34,7 @@ export function useServerAnswers(initial: Promise<AppList | null>, list: AppList
   useEffect(() => {
     if (!first) return;
     client.setQueryData<AppList>(APP_LIST, (known) =>
-      known && known.serverTime >= first.serverTime ? known : first,
+      known && known.serverTime >= first.serverTime ? known : withRunningChanges(client, first),
     );
   }, [client, first]);
 

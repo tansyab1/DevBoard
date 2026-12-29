@@ -10,8 +10,9 @@ import { instanceState } from "./schema";
  * check the state, and only then hand the transaction to the writer.
  *
  * Every writer keeps this order, or it can deadlock with another one: this lock, then the app rows by ID,
- * then runs, items and people by ID and the other children, and job rows last. Inside `write`, never call
- * GitHub, and never call one of these functions again: it would wait on a second connection for the first.
+ * then runs, items and people by ID and the other children, and job rows last. Only a deletion locks the
+ * table by name, before its row. Inside `write`, never call GitHub, and never call one of these functions
+ * again: it would wait on a second connection for the first.
  */
 
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -105,8 +106,9 @@ export function signInWithLock<T>(db: Database, write: Write<T, "key share">): P
 }
 
 /**
- * Only for "Sign out everywhere" and "Delete all data": waits for every writer and blocks new ones. With
- * `timeLeftMs`, this time replaces the limits of the pool and covers the wait and every statement.
+ * Only for "Sign out everywhere" and "Delete all data": waits for the writers before it, and later ones
+ * queue behind it, also while it still waits. If it gives up, they go on at once. With `timeLeftMs`, this
+ * time replaces the limits of the pool and covers the wait and every statement.
  */
 export function deleteWithLock<T>(
   db: Database,
@@ -154,11 +156,22 @@ async function transactionWithLock<T, M extends LockMode>(
 
 async function lockState(transaction: Transaction, mode: LockMode): Promise<InstanceState> {
   try {
+    if (mode === "update") await lockTable(transaction);
     return onlyRow(await transaction.select(CHECKED).from(instanceState).for(mode));
   } catch (error) {
     if (WAIT_ENDED.includes(errorCode(error) ?? "")) throw new InstanceLockTimeoutError();
     throw error;
   }
+}
+
+/**
+ * Shared row locks do not queue behind a `FOR UPDATE` that waits, so writers that overlap could pass a
+ * deletion until it gives up. Table locks do queue, and every row lock brings one that conflicts with this.
+ * The row is free afterwards, so the deletion waits only once. PostgreSQL's manual does not promise the
+ * queue; the tests do (`document-gaps-m0`, DG-6).
+ */
+async function lockTable(transaction: Transaction): Promise<void> {
+  await transaction.execute(sql`lock table ${instanceState} in exclusive mode`);
 }
 
 async function setDeadline(transaction: Transaction, timeLeftMs: number): Promise<void> {

@@ -240,7 +240,11 @@ describe("a file that cannot be shown", () => {
     // PostgreSQL cannot store the character 0. What replaces it has 3 bytes.
     const { sync, row, downloads } = await setUp({ [ROADMAP]: "\0".repeat(400_000) });
     expect(await sync()).toBe(1);
-    expect(await row()).toMatchObject({ byteSize: 400_000, source: null, warningCode: "too_large" });
+    expect(await row()).toMatchObject({
+      byteSize: 400_000,
+      source: null,
+      warningCode: "too_large",
+    });
     expect(await sync()).toBe(0);
     expect(downloads()).toBe(1);
   });
@@ -510,17 +514,15 @@ describe("the transaction", () => {
     // The same file and the same release, so that only the app tells them apart.
     await owner.insert(repoDocuments).values({ ...present(await row()), appId: other });
     const release = { publishedAt: new Date(0), isPrerelease: false, url: "https://github.com/" };
-    await owner
-      .insert(releases)
-      .values(
-        [appId, other].map((id) => ({
-          ...release,
-          appId: id,
-          githubReleaseId: 1,
-          tag: "v1",
-          notesSource: "Same",
-        })),
-      );
+    await owner.insert(releases).values(
+      [appId, other].map((id) => ({
+        ...release,
+        appId: id,
+        githubReleaseId: 1,
+        tag: "v1",
+        notesSource: "Same",
+      })),
+    );
     await makeOld();
     const ofOther = () =>
       Promise.all([
@@ -532,6 +534,7 @@ describe("the transaction", () => {
 
     expect(await sync(null)).toBe(1);
     expect(render).toHaveBeenCalledTimes(2);
+    push({ [ROADMAP]: "Changed" });
     expect(await sync()).toBe(1);
     push({});
     expect(await sync()).toBe(1);

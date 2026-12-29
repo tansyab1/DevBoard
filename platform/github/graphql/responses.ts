@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { GithubGateway } from "../gateway";
-import { id, ownerLogin } from "../reads/fields";
+import { id, ownerLogin, pageOf } from "../reads/fields";
 import {
   COMMENTS_ARGUMENT,
   COMMENTS_FIELDS,
@@ -23,6 +23,8 @@ export const ownerSchema = z.object({ id, login: ownerLogin });
 /** An issue or a pull request, with what the inbox needs to know (R-027, R-030). */
 export type ActivityItem = Readonly<
   ItemNode["facts"] & {
+    /** Always on GitHub's own host. */
+    url: string;
     /**
      * The first comment or review of the owner. `null` if there is none, also if the item has more than 120
      * comments and none of the first 120 is one. Comments of the owner on their own items count here too.
@@ -89,5 +91,11 @@ export async function withResponse(
   options: ActivityOptions,
   node: ItemNode,
 ): Promise<ActivityItem> {
-  return { ...node.facts, firstOwnerResponseAt: await findResponse(gateway, options, node) };
+  const { facts, address } = node;
+  const path = facts.kind === "issue" ? "issues" : "pull";
+  return {
+    ...facts,
+    url: pageOf(address, options.repository, path, facts.number),
+    firstOwnerResponseAt: await findResponse(gateway, options, node),
+  };
 }

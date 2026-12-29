@@ -6,11 +6,15 @@ let waits: number[];
 let lines: string[];
 /** Waits this many times, and then the worker stops. */
 let mostWaits: number;
+let refusals: number;
 const options = {
   clock: {
     now: () => 0,
     wait: (ms: number) => {
-      if (waits.length === mostWaits) return Promise.reject(new Error("stopped"));
+      if (waits.length === mostWaits) {
+        // Then it stays silent, so that tries after the stop fail the test and do not hang it.
+        return refusals++ < 5 ? Promise.reject(new Error("stopped")) : new Promise<void>(() => {});
+      }
       waits.push(ms / 1_000);
       return Promise.resolve();
     },
@@ -18,7 +22,7 @@ const options = {
   log: createLogger((line) => lines.push(line)),
 };
 beforeEach(() => {
-  [waits, lines, mostWaits] = [[], [], Infinity];
+  [waits, lines, mostWaits, refusals] = [[], [], Infinity, 0];
 });
 
 test("the wait before a new try grows to a minute, and a later write waits for its turn", async () => {

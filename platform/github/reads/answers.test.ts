@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
-import type { GithubGateway, RestRequest } from "../gateway";
+import { githubPage } from "@/lib/github-addresses";
+import { OutboundError } from "@/platform/http/outbound";
+import { MAX_SOURCE_BYTES } from "@/platform/markdown";
+import { GatewayError, type GithubGateway, type RestRequest } from "../gateway";
 import {
   readBlob,
   readContributors,
@@ -120,11 +123,13 @@ describe("the documented answers", () => {
 
 describe("texts and addresses of strangers", () => {
   const readIssue = async (change: Json) => {
-    const read = await readItems(
-      gatewayWith([{ ...first("issues"), pull_request: undefined, ...change }]),
-      open,
-    );
-    return read.issues[0];
+    const body = { ...first("issues"), pull_request: undefined, ...change };
+    const read = await readItems(gatewayWith([body]), open);
+    return [...read.issues, ...read.pullRequests][0];
+  };
+  const readRelease = async (change: Json) => {
+    const read = await readReleases(gatewayWith([{ ...first("releases"), ...change }]), target);
+    return read.isChanged ? read.data[0] : undefined;
   };
   const readFacts = async (change: Json) => {
     const body = { ...(fixture("repository") as Json), ...change };
@@ -134,6 +139,34 @@ describe("texts and addresses of strangers", () => {
 
   test("PostgreSQL cannot store the character 0, so it is replaced", async () => {
     expect(await readIssue({ title: "a\0b" })).toMatchObject({ title: "a\uFFFDb" });
+    expect(await readFacts({ description: "a\0b", topics: ["a\0b"] })).toMatchObject({
+      description: "a\uFFFDb",
+      topics: ["a\uFFFDb"],
+    });
+    expect(await readRelease({ tag_name: "a\0b", body: "a\0b" })).toMatchObject({
+      tag: "a\uFFFDb",
+      notes: "a\uFFFDb",
+    });
+  });
+
+  test("the limit of 1 MB is that of the text that is stored", async () => {
+    // One byte becomes three.
+    const grown = `${"x".repeat(MAX_SOURCE_BYTES - 2)}\0`;
+    expect(await readRelease({ body: grown })).toMatchObject({
+      notes: null,
+      areNotesTooLarge: true,
+    });
+    expect(await readRelease({ body: grown.slice(1) })).toMatchObject({ areNotesTooLarge: false });
+
+    const sha = "a".repeat(40);
+    const file = (text: string) => {
+      const bytes = Buffer.from(text);
+      const blob = { sha, size: bytes.length, encoding: "base64" };
+      const gateway = gatewayWith({ ...blob, content: bytes.toString("base64") });
+      return readBlob(gateway, { ...target, sha, byteSize: bytes.length });
+    };
+    expect(await file(grown)).toEqual({ isTooLarge: true });
+    expect(await file(grown.slice(1))).toMatchObject({ isTooLarge: false });
   });
 
   test("a pull request that is null means an issue", async () => {
@@ -143,15 +176,45 @@ describe("texts and addresses of strangers", () => {
     });
   });
 
-  test.each([
+  const FOREIGN = [
     "javascript:alert(1)",
     "http://github.com/a/b/issues/1",
     "https://github.com.evil.example/a",
     "https://evil@github.com/a",
     "no address",
+    "",
     `https://github.com/${"a".repeat(2_048)}`,
-  ])("a link is only taken to a page of GitHub: %s", async (address) => {
-    expect(await readIssue({ html_url: address })).toMatchObject({ url: null });
+  ];
+  test.each(FOREIGN)("an address that is none of GitHub is replaced: %s", async (address) => {
+    const own = "https://github.com/octocat/Hello-World";
+    const change = { html_url: address };
+    expect(await readIssue(change)).toMatchObject({ url: `${own}/issues/1347` });
+    expect(await readIssue({ ...change, pull_request: {} })).toMatchObject({
+      url: `${own}/pull/1347`,
+    });
+    expect(await readRelease(change)).toMatchObject({ url: `${own}/releases/tag/v1.0.0` });
+    const milestones = gatewayWith([{ ...first("milestones"), ...change }]);
+    expect(await readMilestones(milestones, target)).toMatchObject({
+      data: [{ url: `${own}/milestone/1` }],
+    });
+  });
+
+  test("an address of GitHub is taken as it is", async () => {
+    const url = "https://github.com/octocat/renamed/issues/1347";
+    expect(await readIssue({ html_url: url })).toMatchObject({ url });
+  });
+
+  test.each([
+    ["@scope/app@1.0", "%40scope%2Fapp%401.0"],
+    ["v1?a=b#c", "v1%3Fa%3Db%23c"],
+    ["\\\\evil.example", "%5C%5Cevil.example"],
+    ["日本", "%E6%97%A5%E6%9C%AC"],
+    ["\uD800", "%EF%BF%BD"],
+  ])("a tag cannot lead the replaced address away: %j", async (tag, encoded) => {
+    const release = await readRelease({ tag_name: tag, html_url: "" });
+    const url = release?.url ?? "";
+    expect(url).toBe(`https://github.com/octocat/Hello-World/releases/tag/${encoded}`);
+    expect(githubPage(url)).toBe(url);
   });
 
   test("a bot is known by its type or its name", async () => {
@@ -215,6 +278,17 @@ describe("texts and addresses of strangers", () => {
     { stargazers_count: -1 },
   ])("a repository with a wrong field is refused", async (change) => {
     await expect(readFacts(change)).rejects.toBeInstanceOf(z.ZodError);
+  });
+
+  test("releases are given newest first, in whatever order they arrive", async () => {
+    const release = first("releases");
+    const published = [3, 1, 4, 2].map((day) => ({
+      ...release,
+      id: day,
+      published_at: `2026-12-0${day}T10:00:00Z`,
+    }));
+    const read = await readReleases(gatewayWith(published), target);
+    expect(read.isChanged && read.data.map(({ id }) => id)).toEqual([4, 3, 2, 1]);
   });
 
   test("a release without a date of publication is none", async () => {
@@ -286,6 +360,107 @@ describe("pages", () => {
     } as unknown as GithubGateway;
     await expect(readItems(circle, open)).rejects.toMatchObject({ code: "invalid_response" });
     expect(count).toBeLessThan(4);
+  });
+
+  test.each([
+    [[2, 2], true],
+    [[2, 3], false],
+    [[3, 2], false],
+    [[3, 3], false],
+    [[1, 1], false],
+  ])("two repositories on pages that count %j: complete is %s", async (totals, isComplete) => {
+    const body = fixture("repository") as Json;
+    const pages = totals.map((total_count, index) => ({
+      total_count,
+      repositories: [{ ...body, id: index + 1 }],
+    }));
+    const read = readInstallationRepositories(gatewayWith(...pages), { purpose: "reconcile" });
+    expect((await read).isComplete).toBe(isComplete);
+  });
+
+  test("a chain of ever new pages ends with an error", async () => {
+    let count = 0;
+    const endless = {
+      rest: () =>
+        Promise.resolve({
+          isChanged: true,
+          data: { items: [] },
+          validator: VALIDATOR,
+          nextPage: { page: String(++count + 1) },
+        }),
+    } as unknown as GithubGateway;
+    await expect(readItems(endless, open)).rejects.toMatchObject({ code: "invalid_response" });
+    expect(count).toBe(500);
+  });
+
+  test("a short first page with a next one gives no validator", async () => {
+    const milestone = first("milestones");
+    const gateway = gatewayWith([milestone], [{ ...milestone, id: 2, number: 2 }]);
+    expect(await readMilestones(gateway, target)).toMatchObject({
+      data: [{ number: 1 }, { number: 2 }],
+      validator: { etag: null, lastModified: null },
+    });
+  });
+
+  /** The issues 1 to 25, by cursors as GitHub gives them for long lists. Only `limit` fit in an answer. */
+  const byCursor = (limit: number, isWithPage: boolean) => {
+    const sent: string[] = [];
+    const rest = ({ schema, parameters = {} }: RestRequest) => {
+      const { per_page: size, after = 0, page = 1 } = parameters;
+      sent.push(`${Number(size)} after ${Number(after)}, page ${Number(page)}`);
+      if (Number(size) > limit) {
+        const cause = new OutboundError("too_large", "api.github.com");
+        return Promise.reject(new GatewayError("invalid_response", { cause }));
+      }
+      const end = Math.min(25, Number(after) + Number(size));
+      const items = Array.from({ length: end - Number(after) }, (_, index) => {
+        const number = Number(after) + index + 1;
+        return { ...issue, id: number, number };
+      });
+      const next = { after: String(end), ...(isWithPage && { page: String(Number(page) + 1) }) };
+      const nextPage = end < 25 ? next : null;
+      const data = schema.parse(items);
+      return Promise.resolve({ isChanged: true, data, validator: VALIDATOR, nextPage });
+    };
+    return { sent, gateway: { rest } as unknown as GithubGateway };
+  };
+
+  test.each([true, false])(
+    "cursors go on where the last answer ended (page: %s)",
+    async (isWithPage) => {
+      const { gateway, sent } = byCursor(10, isWithPage);
+      const { pullRequests } = await readItems(gateway, open);
+      expect(pullRequests.map(({ number }) => number)).toEqual(
+        Array.from({ length: 25 }, (_, index) => index + 1),
+      );
+      const page = (number: number) => (isWithPage ? number : 1);
+      expect(sent).toEqual([
+        "100 after 0, page 1",
+        "10 after 0, page 1",
+        `10 after 10, page ${page(2)}`,
+        `10 after 20, page ${page(3)}`,
+      ]);
+    },
+  );
+
+  test("items that are too large ten at a time are read one by one", async () => {
+    const { gateway, sent } = byCursor(1, true);
+    const { pullRequests } = await readItems(gateway, open);
+    expect(pullRequests).toHaveLength(25);
+    expect(sent.slice(0, 4)).toEqual([
+      "100 after 0, page 1",
+      "10 after 0, page 1",
+      "1 after 0, page 1",
+      "1 after 1, page 2",
+    ]);
+    // Back to ten, then one by one again.
+    expect(sent.slice(12, 14)).toEqual(["10 after 10, page 2", "1 after 10, page 11"]);
+  });
+
+  test("one item that is too large fails the read", async () => {
+    const { gateway, sent } = byCursor(0, true);
+    await expect(readItems(gateway, open)).rejects.toMatchObject({ code: "invalid_response" });
+    expect(sent).toHaveLength(3);
   });
 
   test("the signal and the choice about retries reach every request", async () => {

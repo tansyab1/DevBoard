@@ -1,8 +1,7 @@
 import { z } from "zod";
-import type { GithubGateway } from "../gateway";
-import { id, itemNumber, page, personFields, time, title, toPerson } from "./fields";
+import type { GithubGateway, Repository } from "../gateway";
+import { id, itemNumber, pageOf, personFields, time, title, toPerson } from "./fields";
 import {
-  PAGE_SIZE,
   readPages,
   requestOptions,
   type Probed,
@@ -13,42 +12,40 @@ import {
 const ROUTE = "GET /repos/{owner}/{repo}/issues";
 
 /** GitHub calls a pull request an issue too. Only the key `pull_request` tells them apart. */
-const itemSchema = z
-  .looseObject({
-    id,
-    number: itemNumber,
-    title,
-    user: personFields.nullish(),
-    state: z.enum(["open", "closed"]),
-    draft: z.boolean().default(false),
-    pull_request: z.looseObject({ merged_at: time.nullish() }).nullish(),
-    created_at: time,
-    updated_at: time,
-    closed_at: time.nullable(),
-    html_url: page,
-  })
-  .transform((body) => {
-    const mergedAt = body.pull_request?.merged_at ?? null;
-    return {
-      id: body.id,
-      number: body.number,
-      kind: body.pull_request ? ("pull_request" as const) : ("issue" as const),
-      title: body.title,
-      /** `null` if the account was deleted. */
-      author: body.user ? toPerson(body.user) : null,
-      state: mergedAt ? ("merged" as const) : body.state,
-      isDraft: body.draft,
-      openedAt: body.created_at,
-      updatedAt: body.updated_at,
-      closedAt: body.closed_at,
-      mergedAt,
-      /** `null` if it is no address of GitHub. */
-      url: body.html_url,
-    };
-  });
-export type Item = Readonly<z.infer<typeof itemSchema>>;
-
-const listSchema = z.array(itemSchema).transform((items) => ({ items }));
+const itemSchema = (repository: Repository) =>
+  z
+    .looseObject({
+      id,
+      number: itemNumber,
+      title,
+      user: personFields.nullish(),
+      state: z.enum(["open", "closed"]),
+      draft: z.boolean().default(false),
+      pull_request: z.looseObject({ merged_at: time.nullish() }).nullish(),
+      created_at: time,
+      updated_at: time,
+      closed_at: time.nullable(),
+      html_url: z.string(),
+    })
+    .transform((body) => {
+      const mergedAt = body.pull_request?.merged_at ?? null;
+      return {
+        id: body.id,
+        number: body.number,
+        kind: body.pull_request ? ("pull_request" as const) : ("issue" as const),
+        title: body.title,
+        /** `null` if the account was deleted. */
+        author: body.user ? toPerson(body.user) : null,
+        state: mergedAt ? ("merged" as const) : body.state,
+        isDraft: body.draft,
+        openedAt: body.created_at,
+        updatedAt: body.updated_at,
+        closedAt: body.closed_at,
+        mergedAt,
+        url: pageOf(body.html_url, repository, body.pull_request ? "pull" : "issues", body.number),
+      };
+    });
+export type Item = Readonly<z.infer<ReturnType<typeof itemSchema>>>;
 
 export interface ItemFilter {
   readonly state: "open" | "closed" | "all";
@@ -63,7 +60,10 @@ export interface ItemFilter {
 /** GitHub takes whole seconds. The part that is cut off makes the time earlier, so nothing is missed. */
 const toSeconds = (date: Date): string => date.toISOString().replace(/\.\d+Z$/, "Z");
 
-/** Issues and pull requests, oldest first. */
+/**
+ * Issues and pull requests, oldest first. `isComplete` only says that all pages were read: an open item can
+ * be missing if another one was closed meanwhile (ADR-0005 reads it by its number).
+ */
 export async function readItems(
   gateway: GithubGateway,
   options: ReadOptions & ItemFilter,
@@ -78,7 +78,6 @@ export async function readItems(
     // New items come last, so they move none to another page.
     sort: "created",
     direction: "asc",
-    per_page: PAGE_SIZE,
     ...(creator !== undefined && { creator }),
     ...(since && { since: toSeconds(since) }),
   };
@@ -86,7 +85,7 @@ export async function readItems(
     ...requestOptions(options),
     route: ROUTE,
     parameters,
-    schema: listSchema,
+    schema: z.array(itemSchema(options.repository)).transform((items) => ({ items })),
   } as const;
   const { items, isComplete } = await readPages(gateway, request, maxPages);
   return {

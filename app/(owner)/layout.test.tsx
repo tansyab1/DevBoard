@@ -33,7 +33,10 @@ vi.mock("next/headers", () => ({
   headers: () => Promise.resolve(new Headers()),
 }));
 vi.mock("@/lib/leave-owner-pages");
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
+  useRouter: () => ({ push: () => undefined }),
+}));
 vi.mock("@/platform/config", () => ({ getConfig: () => ({ appUrl: mocks.appUrl() }) }));
 
 const NOW = new Date("2026-12-24T09:00:00Z");

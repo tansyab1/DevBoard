@@ -198,7 +198,10 @@ export async function lockApp(
   // A time after the start is of a newer sync only if it was stored since the start. If it was there before,
   // the clock of the database was set back.
   const isStoredSince = app.time?.getTime() !== start[written]?.getTime();
-  const isNewer = app.time !== null && app.time > start.startedAt;
+  // The same result can come twice. As a failure it would count twice.
+  const isNewer =
+    app.time !== null &&
+    (written === "lastAttemptAt" ? app.time >= start.startedAt : app.time > start.startedAt);
   return isStoredSince && isNewer ? "newer_sync" : null;
 }
 

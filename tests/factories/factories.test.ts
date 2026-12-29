@@ -129,6 +129,34 @@ describe("the load fixture", () => {
     expect(buildLoadFixture({ now: NOW, seed: 2 })).not.toEqual(fixture);
   });
 
+  it("a smaller one has the first apps with all that belongs to them", () => {
+    const small = buildLoadFixture({ now: NOW, apps: 50 });
+    const ids = new Set(small.apps.map(({ id }) => id));
+    expect(small.apps).toEqual(fixture.apps.slice(0, 50));
+    expect(small.githubUsers).toEqual(fixture.githubUsers);
+    for (const table of [
+      "activityItems",
+      "appContributors",
+      "releases",
+      "milestones",
+      "packages",
+      "metricSnapshots",
+    ] as const) {
+      expect(small[table].length, table).toBeGreaterThan(0);
+      expect(small[table], table).toEqual(fixture[table].filter(({ appId }) => ids.has(appId)));
+    }
+  });
+
+  it("50 apps have what makes a row of the overview long", () => {
+    const { apps, releases } = buildLoadFixture({ now: NOW, apps: 50 });
+    expect(Math.max(...apps.map(({ name }) => name.length))).toBe(100);
+    expect(
+      apps.filter(({ description }) => (description?.length ?? 0) > 200).length,
+    ).toBeGreaterThan(0);
+    expect(new Set(releases.map(({ appId }) => appId)).size).toBeGreaterThan(30);
+    expect(apps.some(({ consecutiveFailures }) => consecutiveFailures === 3)).toBe(true);
+  });
+
   it("some apps have much activity, many have little, and some have none", () => {
     const perApp = new Map(fixture.apps.map((app) => [app.id, { all: 0, open: 0 }]));
     for (const item of fixture.activityItems) {

@@ -91,9 +91,17 @@ const parts = <T>(rows: readonly T[]): T[][] =>
     rows.slice(part * ROWS_PER_TRANSACTION, (part + 1) * ROWS_PER_TRANSACTION),
   );
 
+export interface LoadFixtureOptions extends FactoryOptions {
+  /** Only the first ones, with all that belongs to them. They are the busiest. */
+  readonly apps?: number;
+}
+
 /** All rows, without a database. The same seed and time give the same rows. */
-export function buildLoadFixture(options: FactoryOptions) {
-  const { now, seed = 1 } = options;
+export function buildLoadFixture(options: LoadFixtureOptions) {
+  const { now, seed = 1, apps: count = LOAD_FIXTURE_COUNTS.apps } = options;
+  if (!Number.isInteger(count) || count < 1 || count > LOAD_FIXTURE_COUNTS.apps) {
+    throw new RangeError(`The fixture has 1 to ${LOAD_FIXTURE_COUNTS.apps} apps.`);
+  }
   const random = createRandom(seed);
   const within = (days: number, earliest?: Date): Date => {
     const from = Math.max(now.getTime() - days * DAY_MS, earliest?.getTime() ?? 0);
@@ -112,7 +120,7 @@ export function buildLoadFixture(options: FactoryOptions) {
   const apps = withOpenIssues(named, activityItems);
   const synced = apps.slice(0, SYNCED_APPS);
 
-  return {
+  const all = {
     apps,
     githubUsers,
     activityItems,
@@ -127,6 +135,21 @@ export function buildLoadFixture(options: FactoryOptions) {
       .map((app, index) => buildPackage(tools, app, index)),
     metricSnapshots: synced.flatMap((app) => buildSnapshots(tools, app)),
   };
+  if (count === apps.length) return all;
+  const kept = apps.slice(0, count);
+  const ids = new Set(kept.map(({ id }) => id));
+  const ofKept = <Row extends { appId: string }>(rows: readonly Row[]) =>
+    rows.filter(({ appId }) => ids.has(appId));
+  return {
+    apps: kept,
+    githubUsers,
+    activityItems: ofKept(all.activityItems),
+    appContributors: ofKept(all.appContributors),
+    releases: ofKept(all.releases),
+    milestones: ofKept(all.milestones),
+    packages: ofKept(all.packages),
+    metricSnapshots: ofKept(all.metricSnapshots),
+  };
 }
 
 export type LoadFixture = ReturnType<typeof buildLoadFixture>;
@@ -137,7 +160,7 @@ export type LoadFixture = ReturnType<typeof buildLoadFixture>;
  */
 export async function loadFixture(
   database: Database,
-  options: FactoryOptions,
+  options: LoadFixtureOptions,
 ): Promise<LoadFixture> {
   await assertEmptyTestDatabase(database);
   const fixture = buildLoadFixture(options);

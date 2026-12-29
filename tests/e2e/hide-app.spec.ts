@@ -1,8 +1,9 @@
 import type { Page } from "@playwright/test";
-import { removeApps, storeApps } from "./support/apps";
+import { answerVisits, removeApps, storeApps } from "./support/apps";
 import { expect, test } from "./support/test";
 
 test.use({ app: "signed-in" });
+test.beforeEach(({ page }) => answerVisits(page));
 test.afterEach(({ stack }) => removeApps(stack));
 
 const row = (page: Page, index: number) =>

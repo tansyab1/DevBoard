@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import OwnerLayout from "@/app/(owner)/layout";
+import * as onboarding from "@/app/(owner)/onboarding/page";
 import OverviewPage, { generateMetadata } from "@/app/(owner)/page";
 import * as account from "@/app/(owner)/settings/account/page";
 import * as appearance from "@/app/(owner)/settings/appearance/page";
@@ -58,6 +59,11 @@ const from = (token?: string) => {
   pageHeaders.mockResolvedValue(new Headers({ ...newClient(), ...(cookie && { cookie }) }));
 };
 
+/** The onboarding at `?step=`. */
+const at = (step?: string | string[]) => ({
+  searchParams: Promise.resolve(step === undefined ? {} : { step }),
+});
+
 /** Everything of this folder that Next.js renders for a request. */
 const PARTS = [
   ["the layout", () => OwnerLayout({ children: "page" })],
@@ -68,6 +74,8 @@ const PARTS = [
     [`settings, ${name}`, () => page.default()] as const,
     [`the metadata of settings, ${name}`, () => page.generateMetadata()] as const,
   ]),
+  ["the onboarding", () => onboarding.default(at("connect"))],
+  ["the metadata of the onboarding", () => onboarding.generateMetadata(at("connect"))],
 ] as const;
 
 describe.each(PARTS)("%s", (_, render) => {
@@ -118,6 +126,69 @@ test("the shell gets the time of the database", async () => {
   );
   expect(Number(rows[0]?.late)).toBeGreaterThanOrEqual(0);
   expect(Number(rows[0]?.late)).toBeLessThan(60);
+});
+
+describe("the steps of the onboarding", () => {
+  /** What the step Connect gets from the server. */
+  async function readConnect(step?: string | string[]) {
+    from(await signIn());
+    const page = JSON.stringify(await onboarding.default(at(step)));
+    const [, status] = /"initial":(?:null|\{"status":"([a-z_]+)")/.exec(page) ?? [];
+    return {
+      hasStep: page.includes('"initial":'),
+      status,
+      isReturn: page.includes('"isReturn":true'),
+    };
+  }
+  const store = (status: "connected" | "suspended") =>
+    signInWithLock(db, (tx) => tx.insert(schema.githubConnection).values({ status }));
+
+  test("Connect opens for no step and for an unknown one, and knows the way back from GitHub", async () => {
+    const first = { hasStep: true, status: "not_installed", isReturn: false };
+    expect(await readConnect()).toEqual(first);
+    expect(await readConnect("elsewhere")).toEqual(first);
+    expect(await readConnect(["scope", "import"])).toEqual(first);
+    expect(await readConnect("connect")).toEqual({ ...first, isReturn: true });
+  });
+
+  test("the stored state comes with the page", async () => {
+    await store("suspended");
+    expect(await readConnect()).toMatchObject({ status: "suspended" });
+  });
+
+  test("Scope needs a connection, Import does not", async () => {
+    await expect(readConnect("scope")).rejects.toMatchObject({
+      digest: "NEXT_REDIRECT;replace;/onboarding;307;",
+    });
+    expect(await readConnect("import")).toMatchObject({ hasStep: false });
+
+    await store("connected");
+    expect(await readConnect("scope")).toMatchObject({ hasStep: false });
+  });
+
+  test("a state that cannot be read leaves the page to the browser", async () => {
+    const token = await signIn();
+    from(token);
+    await database.owner.execute(sql`alter table github_connection rename to moved`);
+    const log = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+    const page = JSON.stringify(await onboarding.default(at()));
+
+    expect(page).toContain('"initial":null');
+    expect(log).toHaveBeenCalledOnce();
+  });
+
+  test("each step has a title", async () => {
+    from(await signIn());
+    const titles = [];
+    for (const step of [undefined, "scope", "import"])
+      titles.push((await onboarding.generateMetadata(at(step))).title);
+    expect(titles).toEqual([
+      "Connect GitHub · Set up DevBoard",
+      "Choose repositories · Set up DevBoard",
+      "Import · Set up DevBoard",
+    ]);
+  });
 });
 
 describe("the apps of the overview", () => {

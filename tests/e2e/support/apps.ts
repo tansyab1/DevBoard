@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { syncPeriodMs } from "@/features/sync/domain/slots";
 import { docker } from "@/tests/system/support/stack";
 import type { World } from "@/tools/fake-github/app";
@@ -130,6 +131,8 @@ export async function removeApp(stack: RunningStack, number: number): Promise<vo
 /** The longest name, description, topics and licence that GitHub allows. The name is this one afterwards. */
 export async function makeLong(stack: RunningStack, number: number): Promise<string> {
   const name = "W".repeat(100);
+  // At GitHub too, or a comparison with it would bring the old name back.
+  await githubControl(stack.controlUrl).send("updateRepository", { id: FIRST_ID + number, name });
   await changeApp(
     stack,
     number,
@@ -139,6 +142,14 @@ export async function makeLong(stack: RunningStack, number: number): Promise<str
      topics = (select array_agg(repeat('w', 48) || n) from generate_series(10, 29) n)`,
   );
   return name;
+}
+
+/**
+ * DevBoard takes 60 writes a minute from all tests together, and each visit of the overview reports itself with
+ * one. A test that is not about the report answers it here, so that hiding an app is not refused with 429.
+ */
+export async function answerVisits(page: Page): Promise<void> {
+  await page.route("**/api/v1/usage-events", (route) => route.fulfill({ status: 204 }));
 }
 
 /** Removes what `storeApps()` has stored. The tests of a run share one database. */

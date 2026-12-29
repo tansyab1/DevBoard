@@ -44,9 +44,13 @@ export class LoadStack extends Stack {
     }
   }
 
-  /** 200 apps with 20,000 issues and pull requests (tests/load/fixture.ts). Only before a sign-in. */
-  loadFixture(): Promise<string> {
-    return this.compose(["run", "--rm", "--no-TTY", "--no-deps", "load-fixture"]);
+  /**
+   * 200 apps with 20,000 issues and pull requests (tests/load/fixture.ts), or the first ones of them. Only
+   * before a sign-in.
+   */
+  loadFixture(apps?: number): Promise<string> {
+    const env: Record<string, string> = apps === undefined ? {} : { LOAD_APPS: String(apps) };
+    return this.compose(["run", "--rm", "--no-TTY", "--no-deps", "load-fixture"], { env });
   }
 
   /** The authority of the certificate is not known yet, and this reads nothing but a status. */

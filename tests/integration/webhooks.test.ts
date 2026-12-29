@@ -486,6 +486,18 @@ describe("the state of the instance", () => {
     lines.length = 0;
     state.isSilent = true;
     await expectQuickFailure();
+
+    // The work still waits. When it fails after the answer, the log says why, and nothing of the delivery.
+    for (const cleanUp of cleanUps.splice(0).toReversed()) await cleanUp();
+    await vi.waitUntil(() => lines.length > 1, UNTIL);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatchObject({
+      level: "error",
+      msg: "a delivery failed after its answer",
+      requestId: lines[0]?.requestId,
+    });
+    expect(lines[1]).toHaveProperty("err.class");
+    expect(JSON.stringify(lines[1])).not.toContain(String(REPOSITORY));
   });
 });
 

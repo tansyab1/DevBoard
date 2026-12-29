@@ -1,9 +1,17 @@
 import type { Page } from "@playwright/test";
-import { changeApp, makeLong, movePackages, removeApps, storeApps } from "./support/apps";
+import {
+  answerVisits,
+  changeApp,
+  makeLong,
+  movePackages,
+  removeApps,
+  storeApps,
+} from "./support/apps";
 import { expect, test } from "./support/test";
 import { expectNoOverflow } from "./support/widths";
 
 test.use({ app: "signed-in" });
+test.beforeEach(({ page }) => answerVisits(page));
 test.afterEach(({ stack }) => removeApps(stack));
 
 const main = (page: Page) => page.getByRole("main");
@@ -137,8 +145,8 @@ test("Undo after a hide shows the app in a list of 200", async ({ page, stack })
 test("Back after a hide does not lead to the app again", async ({ page, stack }) => {
   await storeApps(stack, 4);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/settings/general");
-  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.goto("/settings/appearance");
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
   await main(page)
     .getByRole("link", { name: /^app-2 / })
     .click();
@@ -152,7 +160,7 @@ test("Back after a hide does not lead to the app again", async ({ page, stack })
   await expect(heading(page, "Overview")).toBeVisible();
   await expect(main(page).getByText("3 apps", { exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL(/\/settings\/general$/);
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
 });
 
 test("a hide whose answer comes before an older overview does not bring the app back", async ({

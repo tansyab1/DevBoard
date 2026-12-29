@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
-import { removeApps, storeApps } from "./support/apps";
+import { answerVisits, removeApps, storeApps } from "./support/apps";
 import { expect, test } from "./support/test";
 import { expectNoOverflow } from "./support/widths";
 
 test.use({ app: "signed-in" });
+test.beforeEach(({ page }) => answerVisits(page));
 
 const HEIGHT = 900;
 /** Everything but the scripts and styles that load on demand. */
@@ -48,10 +49,12 @@ test("the address decides from the first paint on, and no other row shows", asyn
   expect(names.length).toBeGreaterThan(0);
   expect(names.filter((name) => !name.includes("app-5"))).toEqual([]);
 
-  const before = await rows(page).allInnerTexts();
+  // Only the names, because the scripts add the exact time to each row a moment later.
+  const shown = rows(page).locator("[data-slot=app-link]");
+  const before = await shown.allInnerTexts();
+  expect(before).toHaveLength(9);
   await page.reload();
-  await expect(rows(page)).toHaveCount(9);
-  expect(await rows(page).allInnerTexts()).toEqual(before);
+  await expect(shown).toHaveText(before);
 });
 
 test("an address of anybody shows the overview with the defaults", async ({ page, stack }) => {

@@ -288,6 +288,7 @@ A handler that is still a stub ends its job without work, so an earlier mileston
 | T-014 | `app/api/_route/guards/{owner,csrf}.ts`; these refuse every request until they are replaced | T-028 |
 | T-038 | `worker/heartbeat.ts`, `worker/register.ts`, `worker/metrics.ts` | T-158, T-040, T-119 |
 | T-158 | `worker/worker-stop.ts` | T-039 |
+| T-040 | `worker/handlers/{tick,installation-reconcile,app-sync,app-enrich,star-backfill,daily-snapshot,maintenance}.ts` | T-047, T-058, T-053, T-088, T-089, T-088, T-114 |
 | T-043 | `platform/github/{breaker,budget}/index.ts`, `platform/github/probe.ts` | T-044, T-045, T-153 |
 | T-047 | `features/sync/application/waiting-items.ts` | T-054 |
 | T-034 | `app/(owner)/_slots/freshness.tsx` | T-099 |
@@ -316,6 +317,7 @@ A handler that is still a stub ends its job without work, so an earlier mileston
 | T-079 | `app/(owner)/apps/[owner]/[repo]/_slots/community.tsx` | T-090 |
 | T-079 | `app/(owner)/apps/[owner]/[repo]/_slots/trends.tsx` | T-091 |
 | T-079 | `app/(owner)/apps/[owner]/[repo]/_slots/response-time.tsx` | T-096 |
+| T-104 | `app/(owner)/settings/apps/page.tsx` | T-105 |
 | T-104 | `app/(owner)/settings/account/_slots/connection.tsx` | T-154 |
 | T-104 | `app/(owner)/settings/account/_slots/sign-out.tsx` | T-154 |
 | T-104 | `app/(owner)/settings/account/_slots/delete-all.tsx` | T-111 |

@@ -186,7 +186,7 @@ function isTooDeep(value: unknown): boolean {
   let level: unknown[] = [value];
   for (let depth = 0; depth <= DEEPEST_JSON; depth++) {
     level = level.flatMap((item) =>
-      typeof item === "object" && item !== null ? Object.values<unknown>(item) : [],
+      typeof item === "object" && item !== null ? (Object.values(item) as unknown[]) : [],
     );
     if (level.length === 0) return false;
   }

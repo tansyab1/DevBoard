@@ -97,12 +97,13 @@ export const connectionPage = <T>(node: z.ZodType<T>) =>
 export async function* pagesOf<T>(
   read: (after: string | null) => Promise<Page<T>>,
   start: string | null = null,
+  mostPages = MOST_PAGES,
 ): AsyncGenerator<readonly T[], void, void> {
   const seen = new Set<string | null>();
   let after = start;
   do {
     // Without this, places that lead in a circle would use up the budget.
-    if (seen.has(after) || seen.size === MOST_PAGES) throw new GatewayError("invalid_response");
+    if (seen.has(after) || seen.size === mostPages) throw new GatewayError("invalid_response");
     seen.add(after);
     const page = await read(after);
     yield page.nodes;

@@ -9,10 +9,12 @@ import {
   createGateway,
   GatewayError,
   type GithubGateway,
+  type GraphqlRequest,
   type Outcome,
   type RequestInfo,
 } from "../gateway";
 import { createPauseRecorder, createProbe } from "../probe";
+import { readActivity } from "./activity";
 import { KNOWN_PATHS, pagesOf, readDefaultBranch, type DefaultBranch } from "./repository";
 
 const NOW = Date.parse("2026-12-29T12:00:00Z");
@@ -337,6 +339,28 @@ describe("what fails the read", () => {
     // As many as for the lists of REST.
     expect(count).toBe(500);
   });
+});
+
+test("the lists of issues and pull requests may be as long as those of REST", async () => {
+  let count = 0;
+  const endless = {
+    graphql: ({ schema }: GraphqlRequest) => {
+      count += 1;
+      // Without this, a missing limit would block the test instead of failing it.
+      if (count > 2_000) return Promise.reject(new Error("Read on without a limit"));
+      const pageInfo = { hasNextPage: true, endCursor: `place ${count}` };
+      const items = { nodes: [], pageInfo };
+      return Promise.resolve(schema.parse({ repository: { databaseId: repositoryId, items } }));
+    },
+  } as unknown as GithubGateway;
+  const reading = readActivity(endless, {
+    ...target,
+    owner: { id: 1, login: "demo-owner" },
+    changedSince: null,
+  });
+  expect(await failureOf(reading)).toMatchObject({ code: "invalid_response" });
+  // 50,000 items with 33 on each page.
+  expect(count).toBe(1_516);
 });
 
 describe("what is sent", () => {

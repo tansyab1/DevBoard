@@ -202,7 +202,7 @@ describe("the list", () => {
   test.each([
     ...["?limit=0", "?limit=101", "?limit=x", "?cursor=", "?cursor=%00", "?cursor=2", "?name=x"],
     `?cursor=${Buffer.from("9".repeat(20)).toString("base64url")}`,
-    `?cursor=${"M".repeat(513)}`,
+    `?cursor=Mg${"%3D".repeat(511)}`,
   ])("a query that is not right is refused: %s", async (query) => {
     const answer = await getPage(query);
     await expectContractResponse(answer.clone(), { method: "GET", path: PATH, status: 422 });
@@ -468,7 +468,10 @@ describe("at the same time", () => {
     // The first check is that of the kit.
     afterCheck.mockImplementationOnce(async () => {});
     afterCheck.mockImplementationOnce(async () => {
-      await deleteWithLock(world.app, deleteEverything);
+      await deleteWithLock(world.app, async (tx) => {
+        await deleteEverything(tx);
+        await tx.execute(sql`update instance_state set status = 'active'`);
+      });
       await exclude(1);
     });
     await expectProblem(await send(1), 401, "unauthenticated");

@@ -72,6 +72,7 @@ interface Start {
   readonly startedAt: Date;
   readonly lastSyncedAt: Date | null;
   readonly lastFullSyncAt: Date | null;
+  readonly lastAttemptAt: Date | null;
   readonly dataGeneration: number;
   readonly validators: Readonly<
     Partial<Record<"repository" | "issues" | "releases" | "milestones", Validator>>
@@ -482,9 +483,9 @@ async function tell(
  * - If the worker dies after the result and before `endItems()`, the tick starts an item of the owner again. That
  *   is a second sync with its own requests, so its failure counts as a second one.
  * - An app can have one sync in each queue at the same time. An older failure can then overwrite a newer end
- *   that wrote no `last_attempt_at` (`no_token`, `no_room`). If one incident ends both, and the one that began
- *   first ends first, it counts as two failures. That can happen after an unhide, which makes the app due and
- *   queues a sync too. The next sync that succeeds sets the count to 0.
+ *   that wrote no `last_attempt_at` (`no_token`, `no_room`).
+ * - A failure that does not count (R-032) leaves the app due, so it is tried every minute while that lasts.
+ * - A sync that kills the worker is never counted, because nothing is left to record it.
  */
 async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob): Promise<void> {
   const { database, clock, log, store, results, runs } = deps;

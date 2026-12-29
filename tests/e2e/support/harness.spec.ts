@@ -151,6 +151,139 @@ test.describe("a change of the machine's network", () => {
       });
     }
   });
+
+  type Fault = "cut" | "missing";
+  const FILES = {
+    "/page.css": { type: "text/css", text: "h1 { color: rgb(1, 2, 3) }" },
+    "/page.js": { type: "text/javascript", text: "document.title = 'Ran'" },
+  };
+  const isFile = (path: string): path is keyof typeof FILES => path in FILES;
+
+  /**
+   * A page with a CSS file and a script. `faults` names, for the first load, the second one and so on, what
+   * happens to its files and to the page itself. As above, the connections are really cut and only the name
+   * of the reason is replaced.
+   */
+  async function withFaultyFiles(
+    {
+      page,
+      faults,
+      name = CHANGED,
+    }: { page: Page; faults: Record<string, Fault>[]; name?: string },
+    visit: (url: string, loads: () => number) => Promise<void>,
+  ) {
+    let loads = 0;
+    const server = createServer((request, response) => {
+      const path = request.url ?? "";
+      if (path === "/") loads += 1;
+      // By load and not by request, because Chromium asks again when an open connection is cut.
+      const fault = faults[loads - 1]?.[path];
+      if (fault === "cut") return void request.socket.destroy();
+      const file = isFile(path) ? FILES[path] : undefined;
+      if (fault === "missing" || (file === undefined && path !== "/")) {
+        return void response.writeHead(404).end();
+      }
+      const html =
+        '<link rel="stylesheet" href="/page.css"><h1>Seeded</h1><script src="/page.js"></script>';
+      response.writeHead(200, { "Content-Type": file?.type ?? "text/html" });
+      response.end(file?.text ?? html);
+    }).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const rename = (text: string) => text.replace("net::ERR_EMPTY_RESPONSE", name);
+    const renameError = (error: unknown) => {
+      throw new Error(rename(String(error)));
+    };
+    const original = Object.getPrototypeOf(page) as Page;
+    page.goto = (...input) => original.goto.apply(page, input).catch(renameError);
+    page.reload = (...input) => original.reload.apply(page, input).catch(renameError);
+    page.on("requestfailed", (request) => {
+      const errorText = rename(request.failure()?.errorText ?? "");
+      request.failure = () => ({ errorText });
+    });
+    try {
+      await visit(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, () => loads);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  }
+
+  const expectWholePage = async (page: Page) => {
+    await expect(page.locator("h1")).toHaveCSS("color", "rgb(1, 2, 3)");
+    await expect(page).toHaveTitle("Ran");
+  };
+
+  test("a page whose CSS or script ends with net::ERR_NETWORK_CHANGED is loaded again when the network is quiet", async ({
+    page,
+  }) => {
+    const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }, { "/page.js": "cut" }];
+    let looks = 0;
+    const addresses = () => String(Math.min((looks += 1), 10));
+    await withFaultyFiles({ page, faults }, async (url, loads) => {
+      // With a hash, a second `goto` would stay in the same document.
+      const answer = await withSteadyNavigation(page, { ...QUIET, addresses }).goto(`${url}#part`);
+      expect(answer?.status()).toBe(200);
+      expect(loads()).toBe(3);
+      expect(looks).toBeGreaterThan(10);
+      expect(page.url()).toBe(`${url}#part`);
+      await expectWholePage(page);
+    });
+  });
+
+  test("the network may also change while the page is loaded again", async ({ page }) => {
+    const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }, { "/": "cut" }];
+    await withFaultyFiles({ page, faults }, async (url, loads) => {
+      await withSteadyNavigation(page, QUIET).goto(url);
+      expect(loads()).toBe(3);
+      await expectWholePage(page);
+    });
+  });
+
+  test("a CSS file or script that fails for another reason still fails the test", async ({
+    page,
+  }) => {
+    const missing = { "/page.css": "missing", "/page.js": "missing" } as const;
+    const cut = { "/page.css": "cut", "/page.js": "cut" } as const;
+    for (const [fault, name] of [
+      [missing, CHANGED],
+      [cut, "net::ERR_EMPTY_RESPONSE"],
+      [cut, "net::ERR_CONNECTION_REFUSED"],
+      [cut, "net::ERR_NETWORK_CHANGED_OTHER"],
+    ] as const) {
+      // Only the first load is faulty, so a second one would hide it.
+      await withFaultyFiles({ page, faults: [fault], name }, async (url, loads) => {
+        await withSteadyNavigation(page, QUIET).goto(url);
+        expect(loads()).toBe(1);
+        await expect(page.locator("h1")).not.toHaveCSS("color", "rgb(1, 2, 3)");
+        await expect(page).not.toHaveTitle("Ran");
+      });
+      page.removeAllListeners("requestfailed");
+    }
+  });
+
+  test("a file that is missing is not hidden by another one that the network took", async ({
+    page,
+  }) => {
+    const faults: Record<string, Fault>[] = [{ "/page.css": "cut", "/page.js": "missing" }];
+    await withFaultyFiles({ page, faults }, async (url, loads) => {
+      await expect(withSteadyNavigation(page, QUIET).goto(url)).rejects.toThrow(
+        /page\.css: net::ERR_NETWORK_CHANGED.*page\.js: 404/s,
+      );
+      expect(loads()).toBe(1);
+    });
+  });
+
+  test("a page that loses a file at every load is loaded a limited number of times", async ({
+    page,
+  }) => {
+    const faults = Array<Record<string, Fault>>(50).fill({ "/page.js": "cut" });
+    await withFaultyFiles({ page, faults }, async (url, loads) => {
+      await expect(withSteadyNavigation(page, QUIET).goto(url)).rejects.toThrow(
+        /page\.js: net::ERR_NETWORK_CHANGED/,
+      );
+      expect(loads()).toBe(6);
+    });
+  });
 });
 
 test("no process shows the secret path of the browsers in its arguments", async ({

@@ -6,6 +6,7 @@ import type * as RequireOwnerModule from "@/features/auth/application/require-ow
 import { sessionCookie } from "@/features/auth/domain/session";
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import { importLaterGrants } from "@/features/onboarding/application/import";
+import { purgeApp } from "@/features/portfolio/application/purge";
 import { slotOfApp } from "@/features/sync/domain/slots";
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
@@ -21,7 +22,7 @@ import {
   syncRunItems,
   syncRuns,
 } from "@/platform/db/schema";
-import { GatewayError, type RestRequest } from "@/platform/github/gateway";
+import { GatewayError } from "@/platform/github/gateway";
 import type { components } from "@/platform/http/api-types.gen";
 import { JOBS, webJobs } from "@/platform/jobs";
 import { expectContractResponse } from "@/tests/helpers/contract";
@@ -376,8 +377,8 @@ describe("the whole path", () => {
   const failingFor = (names: readonly string[]) =>
     world.watched({
       asked: (_name, request) => {
-        const { repo } = ((request as RestRequest).parameters ?? {}) as { repo?: string };
-        if (repo !== undefined && names.includes(repo)) throw new GatewayError("server_error");
+        const name = request.repository?.name;
+        if (name !== undefined && names.includes(name)) throw new GatewayError("server_error");
       },
     });
   const work = async (gateway = world.context.gateway) => {
@@ -546,6 +547,14 @@ describe("later grants", () => {
     expect(scheduled.map(({ data }) => data)).toEqual([{ appId: added.id }]);
   });
 
+  test("more apps than one statement of PostgreSQL can have", async () => {
+    await world.setInstance({ status: "active" });
+    await grant(1, 9_000);
+    await later();
+    expect(await rows()).toHaveLength(9_000);
+    expect((await instance()).nextSlotNumber).toBe(9_000);
+  });
+
   test("before the first import nothing is imported", async () => {
     await atGithub(3);
     await reconcile();
@@ -651,16 +660,107 @@ describe("at the same time", () => {
     expect(await rows()).toEqual([]);
   });
 
-  test("a purge that an import waits for keeps its repository out", async () => {
+  /** An app of an earlier import, hidden and never synced, that can be purged. */
+  const hiddenApp = async (githubRepoId: number) => {
+    const hidden = { visibility: "hidden", hiddenAt: new Date() } as const;
+    const name = `repo-${githubRepoId}`;
+    return insertApp(world.database, { githubRepoId, name, ownerLogin: OWNER.login, ...hidden });
+  };
+  const purge = (appId: string) =>
+    purgeApp({ appId, requestId: "" }, { db: world.app, checkOwner: () => Promise.resolve() });
+  /** Both ways in which an app can be stored. */
+  const IMPORTS = [
+    ["the first import", async () => void (await startImport()), "onboarding"],
+    ["the import of later grants", () => later(), "active"],
+  ] as const;
+
+  test.each(IMPORTS)(
+    "%s waits for a purge: the repository stays out",
+    async (_name, run, state) => {
+      await grant(1, 2);
+      await world.setInstance({ status: state });
+      const appId = await hiddenApp(1);
+      const { deletePurged, started } = await world.owner.transaction(async (barrier) => {
+        // The purge has the lock on `instance_state` and waits here.
+        await barrier.execute(sql`lock table ${excludedRepositories} in share mode`);
+        const purging = track(purge(appId));
+        const pid = await waitBehind(world.owner, await backendOf(barrier), purging, "exclude");
+        const importing = track(run());
+        await waitBehind(world.owner, pid, importing, "wait for the purge");
+        return { deletePurged: purging, started: importing };
+      });
+      expect((await deletePurged.settled).status).toBe("fulfilled");
+      expect((await started.settled).status).toBe("fulfilled");
+      expect(await repositoryIds()).toEqual([2]);
+      await reconcileOnly();
+      expect(await repositoryIds()).toEqual([2]);
+    },
+  );
+
+  test.each(IMPORTS)(
+    "a purge waits for %s: the repository stays out",
+    async (_name, run, state) => {
+      await grant(1, 2);
+      await world.setInstance({ status: state });
+      const appId = await hiddenApp(1);
+      const { deletePurged, started } = await world.owner.transaction(async (barrier) => {
+        await barrier.execute(sql`lock table ${apps} in share mode`);
+        const importing = track(run());
+        const pid = await waitBehind(
+          world.owner,
+          await backendOf(barrier),
+          importing,
+          "store apps",
+        );
+        const purging = track(purge(appId));
+        await waitBehind(world.owner, pid, purging, "wait for the import");
+        return { deletePurged: purging, started: importing };
+      });
+      expect((await started.settled).status).toBe("fulfilled");
+      expect((await deletePurged.settled).status).toBe("fulfilled");
+      expect(await repositoryIds()).toEqual([2]);
+      await reconcileOnly();
+      expect(await repositoryIds()).toEqual([2]);
+    },
+  );
+  /** What a reconcile does after its list, for grants that are not at GitHub. */
+  const reconcileOnly = async () => {
+    await world.setInstance({ status: "active" });
+    await later();
+  };
+
+  test.each(IMPORTS)(
+    "%s waits for the end of an uninstallation: no app is stored",
+    async (name, _run, state) => {
+      await grant(1, 2);
+      await world.setInstance({ status: state });
+      const waiting = await writeWithLock(world.app, WRITE, async (tx) => {
+        const started = track<unknown>(name === "the first import" ? send() : later());
+        await waitBehind(world.owner, await backendOf(tx), started, "wait for the uninstallation");
+        // As the reconcile does it, last of all. No later one deletes an app that comes after this.
+        await tx.delete(grantedRepositories);
+        const gone = { installationId: null, status: "not_installed" } as const;
+        await tx.update(githubConnection).set(gone);
+        return { started };
+      });
+      if (waiting.outcome !== "written") throw new Error("not written");
+      expect((await waiting.value.started.settled).status).toBe("fulfilled");
+      expect(await rows()).toEqual([]);
+      expect(await runs()).toEqual([]);
+    },
+  );
+
+  test("grants that are gone are not imported, whatever the connection says", async () => {
     await grant(1, 2);
-    const waiting = await writeWithLock(world.app, WRITE, async (tx) => {
-      const started = track(send());
-      await waitBehind(world.owner, await backendOf(tx), started, "wait for the purge");
-      await tx.insert(excludedRepositories).values({ githubRepoId: 1 });
+    await world.setInstance({ status: "active" });
+    await writeWithLock(world.app, WRITE, async (tx) => {
+      const started = track(later());
+      await waitBehind(world.owner, await backendOf(tx), started, "wait for the deletion");
+      await tx.delete(grantedRepositories).where(eq(grantedRepositories.githubRepoId, 1));
       return { started };
+    }).then(async (done) => {
+      if (done.outcome === "written") await done.value.started.settled;
     });
-    if (waiting.outcome !== "written") throw new Error("not written");
-    expect((await waiting.value.started.settled).status).toBe("fulfilled");
     expect(await repositoryIds()).toEqual([2]);
   });
 });

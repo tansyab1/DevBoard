@@ -93,6 +93,9 @@ export async function readImportPreview(
 
 // --- New apps ------------------------------------------------------------------------------------
 
+/** One statement can have 65,535 parameters. */
+const BATCH = 1_000;
+
 /** GitHub gives `owner/name`, and neither part can have a slash. */
 function partsOf(fullName: string): { readonly ownerLogin: string; readonly name: string } {
   const [ownerLogin = "", name = ""] = fullName.split("/");
@@ -101,6 +104,8 @@ function partsOf(fullName: string): { readonly ownerLogin: string; readonly name
 
 /**
  * Stores an app for each granted repository that fits the choices and has none, hidden ones included. The
+ * grants and the exclusions are read here, under the lock, so what a purge or an uninstallation has deleted
+ * before does not come back. The
  * numbers of the slots come from the row that the caller has locked, so no two apps get the same.
  *
  * A repository whose name another app still has is left out. The next reconcile corrects the names and then
@@ -142,7 +147,12 @@ async function storeNewApps(
     return { githubRepoId, ...partsOf(fullName), isPrivate, isArchived, syncSlot, nextSyncAt };
   });
   // A sync can store a new name at this moment, and the grants can hold a name twice.
-  await tx.insert(apps).values(values).onConflictDoNothing();
+  for (let start = 0; start < values.length; start += BATCH) {
+    await tx
+      .insert(apps)
+      .values(values.slice(start, start + BATCH))
+      .onConflictDoNothing();
+  }
 }
 
 interface DueInput {

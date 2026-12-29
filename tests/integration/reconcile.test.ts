@@ -410,6 +410,14 @@ describe("a doubt deletes nothing", () => {
 });
 
 describe("access that is gone", () => {
+  /** The only installation. Without IDs it has every repository. */
+  const install = (id: number, repositoryIds?: readonly number[]) =>
+    world.control.load({
+      installations: [
+        { id, account: OWNER.login, ...(repositoryIds && { repositoryIds: [...repositoryIds] }) },
+      ],
+    });
+
   test("revoked access deletes the app's data", async () => {
     world.content({ items: [{ title: "Bug", author: "demo-contributor" }] });
     world.content({ items: [{ title: "Other", author: OWNER.login }] }, 1);
@@ -460,7 +468,9 @@ describe("access that is gone", () => {
   });
 
   test("404 of the installation deletes all apps", async () => {
+    const { id } = world.control.putRepository({ name: "without-an-app" });
     await reconcile();
+    expect(await grants()).toEqual([...ids, id]);
     await hide(1);
     world.control.removeInstallation({ id: INSTALLATION_ID });
     await reconcile();
@@ -470,6 +480,53 @@ describe("access that is gone", () => {
     expect(await connection()).toMatchObject({ installationId: null, status: "not_installed" });
     const deleted = vi.mocked(deleteAppData).mock.calls.map(([, { appId }]) => appId);
     expect(deleted).toEqual(appIds.toSorted());
+  });
+
+  test("one 404 of the installation deletes nothing, and the second look comes later", async () => {
+    await reconcile();
+    const before = await everything();
+    const steps: string[] = [];
+    vi.spyOn(world.context.clock, "wait").mockImplementation((ms) => {
+      steps.push(`wait ${ms}`);
+      install(INSTALLATION_ID);
+      return Promise.resolve();
+    });
+    world.control.removeInstallation({ id: INSTALLATION_ID });
+    const gateway = at(INSTALLATION, { asked: () => steps.push("ask") });
+    await reconcile(gateway);
+    expect(steps).toEqual(["ask", "wait 5000", "ask"]);
+    expect(await everything()).toEqual(before);
+    expect(deleteAppData).not.toHaveBeenCalled();
+  });
+
+  test("a reinstalled App deletes nothing by itself, and the two lists decide", async () => {
+    await reconcile();
+    world.control.removeInstallation({ id: INSTALLATION_ID });
+    install(77);
+    await reconcile();
+    expect(await stored()).toEqual(ids);
+    expect(await grants()).toEqual(ids);
+    expect(await connection()).toMatchObject({ installationId: 77, status: "connected" });
+
+    world.control.removeInstallation({ id: 77 });
+    install(78, without(present(ids[0])));
+    await reconcile();
+    expect(await stored()).toEqual(without(present(ids[0])));
+    expect(await connection()).toMatchObject({ installationId: 78 });
+  });
+
+  test.each([
+    ["the search fails", () => failing(SEARCH, new GatewayError("server_error"))],
+    ["the second look fails", () => failing(INSTALLATION, new GatewayError("timeout"), 2)],
+    ["GET /app fails after the second look", () => failing(APP, new GatewayError("timeout"), 2)],
+  ])("a 404 of the installation, and then %s: nothing is deleted", async (_name, gateway) => {
+    await reconcile();
+    world.control.removeInstallation({ id: INSTALLATION_ID });
+    const before = await everything();
+    await reconcile(gateway());
+    expect(await everything()).toEqual(before);
+    await reconcile();
+    expect(await stored()).toEqual([]);
   });
 
   test.each(["uninstalled", "revoked"])(
@@ -587,6 +644,19 @@ describe("what is granted", () => {
       ...{ githubRepoId: id, fullName: `${OWNER.login}/Renamed` },
       ...{ isFork: false, isPrivate: false, isArchived: true },
     });
+  });
+
+  test("more grants than one statement of PostgreSQL can have", async () => {
+    const size = 14_000;
+    const many = altered(LIST, ({ repositories: [one] }: { repositories: object[] }) => ({
+      total_count: size,
+      repositories: Array.from({ length: size }, (_, index) => ({
+        ...{ ...one, id: 500_000 + index, name: `many-${index}` },
+      })),
+    }));
+    await world.owner.delete(apps);
+    await reconcile(many);
+    expect(await grants()).toHaveLength(size);
   });
 
   test("an excluded ID is not imported", async () => {

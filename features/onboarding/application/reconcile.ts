@@ -25,8 +25,8 @@ import type { Logger } from "@/platform/logging";
 
 /*
  * Compares what GitHub grants with what is stored (R-003, R-006, ADR-0002, ADR-0007). It deletes data without
- * a click of the owner, so it does that only after two complete lists, or after a `404` for the installation
- * while GitHub knows the App. Every other end of a request leaves the data as it is, and the next run, one
+ * a click of the owner, so it does that only after two complete lists, or after two `404` for the installation
+ * while GitHub knows the App and the owner has no other installation. Every other end of a request leaves the data as it is, and the next run, one
  * interval later, begins anew.
  */
 
@@ -40,6 +40,7 @@ export interface ReconcileDependencies {
   readonly log: Pick<Logger, "warn">;
   /** The date in milliseconds. */
   readonly now: () => number;
+  readonly wait: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Both are of `portfolio`. A purge deletes with them too. */
   readonly deleteAppData: (tx: Transaction, input: { readonly appId: string }) => Promise<boolean>;
   readonly deleteUnusedPeople: (db: Database) => Promise<void>;
@@ -119,6 +120,8 @@ const isSame = (one: string, other: string) => one.toLowerCase() === other.toLow
 const PAGE_SIZE = 100;
 /** A private App has one installation. The limit is for links that never end. */
 const MOST_PAGES = 10;
+/** Between the two `404`, so that one short fault at GitHub does not cause both. */
+const SECOND_LOOK_MS = 5_000;
 
 const accountSchema = z.looseObject({ id: z.int().positive(), login: z.string().min(1) });
 const installationSchema = z.looseObject({
@@ -147,9 +150,27 @@ async function findInstallation(
   storedId: number | null,
 ): Promise<Installation | "uninstalled" | undefined> {
   if (storedId === null) return searchInstallation(run);
-  const stored = await readInstallation(run, storedId);
-  if (stored === "uninstalled") return stored;
-  return stored.account.id === run.config.ownerGithubId ? stored : searchInstallation(run);
+  const first = await readInstallation(run, storedId);
+  const found = first === "uninstalled" ? await lookAgain(run, storedId) : first;
+  if (found === "uninstalled" || isOfOwner(run, found)) return found;
+  return searchInstallation(run);
+}
+
+const isOfOwner = ({ config }: Run, { account }: Installation) =>
+  account.id === config.ownerGithubId;
+
+/**
+ * After a `404` for the stored installation. One failed request never deletes data (ADR-0007), so it takes a
+ * second one.
+ *
+ * OPEN (question 17 to the user): an App that was reinstalled has a new installation, and this counts as access
+ * that goes on. Then the two lists decide about each repository. To delete everything instead, remove the search.
+ */
+async function lookAgain(run: Run, storedId: number): Promise<Installation | "uninstalled"> {
+  const reinstalled = await searchInstallation(run);
+  if (reinstalled) return reinstalled;
+  await run.wait(SECOND_LOOK_MS, run.signal);
+  return readInstallation(run, storedId);
 }
 
 async function readInstallation(run: Run, id: number): Promise<Installation | "uninstalled"> {
@@ -184,7 +205,7 @@ async function searchInstallation(run: Run): Promise<Installation | undefined> {
       parameters: { per_page: PAGE_SIZE, ...place },
       schema: z.array(installationSchema),
     });
-    const own = answer.data.find(({ account }) => account.id === run.config.ownerGithubId);
+    const own = answer.data.find((installation) => isOfOwner(run, installation));
     if (own) return own;
     place = answer.nextPage;
   }
@@ -200,7 +221,10 @@ function statusOf(installation: Installation | undefined): Status {
   return installation.suspended_at ? "suspended" : "connected";
 }
 
-/** `false` if everything was deleted meanwhile. The first accepted installation gives one event (R-042). */
+/**
+ * `false` if everything was deleted meanwhile. The first accepted installation gives one event (R-042), after the
+ * commit. If the worker is killed in between, the event is lost, and nothing repeats it.
+ */
 async function storeConnection(
   run: Run,
   installation: Installation | undefined,
@@ -247,7 +271,8 @@ interface Grants {
 
 /**
  * A complete list can lack a repository that slipped between two of its pages. So the missing ones are looked
- * for in a second complete list, and one that is in either of them is not revoked.
+ * for in a second complete list, and one that is in either of them is not revoked. Two complete lists that are
+ * both empty by a fault at GitHub cannot be told from access that is gone.
  */
 async function readGrants(run: Run): Promise<Grants> {
   const { gateway, database, signal } = run;
@@ -274,6 +299,9 @@ async function readStoredIds(database: Database): Promise<readonly number[]> {
   return [...new Set([...ofApps, ...ofGrants].map(({ id }) => id))];
 }
 
+/** One statement can have 65,535 parameters, and a row has five. */
+const BATCH = 1_000;
+
 /**
  * T-060 makes the apps from these rows. An exclusion always wins, also one that was written while the list was
  * read (ADR-0007).
@@ -294,17 +322,18 @@ async function storeGrants(
     .map(({ id, owner, name, isPrivate, isFork, isArchived }) => ({
       ...{ githubRepoId: id, fullName: `${owner}/${name}`, isPrivate, isFork, isArchived },
     }));
-  if (rows.length === 0) return;
   const set = {
     fullName: sql`excluded.full_name`,
     isPrivate: sql`excluded.is_private`,
     isFork: sql`excluded.is_fork`,
     isArchived: sql`excluded.is_archived`,
   };
-  await tx
-    .insert(grantedRepositories)
-    .values(rows)
-    .onConflictDoUpdate({ target: githubRepoId, set });
+  for (let start = 0; start < rows.length; start += BATCH) {
+    await tx
+      .insert(grantedRepositories)
+      .values(rows.slice(start, start + BATCH))
+      .onConflictDoUpdate({ target: githubRepoId, set });
+  }
 }
 
 // --- Names ---------------------------------------------------------------------------------------

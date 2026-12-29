@@ -8,9 +8,9 @@ import type { MakeHandler } from "./make-handler";
 /** Compares the granted repositories with the apps, and imports the ones that were granted later (ADR-0004). */
 export const installationReconcile: MakeHandler = (context) =>
   JOBS.installationReconcile.handledBy(async (_payload, { signal, write }) => {
-    const { database, gateway, config, appKey, log } = context;
+    const { database, gateway, config, appKey, log, clock } = context;
     const reconcile = createReconcile({
-      ...{ database, gateway, config, appKey, log, now: Date.now },
+      ...{ database, gateway, config, appKey, log, now: Date.now, wait: clock.wait },
       ...{ deleteAppData, deleteUnusedPeople },
     });
     await reconcile({ signal, write });

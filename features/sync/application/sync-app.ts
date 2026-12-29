@@ -31,6 +31,7 @@ import {
 } from "@/platform/github/graphql";
 import {
   readDefaultBranch,
+  requireRepository,
   type DefaultBranch,
   type KnownPath,
 } from "@/platform/github/graphql/repository";
@@ -271,10 +272,6 @@ async function readChanges(source: Source, start: Start, plan: ReadPlan) {
   const newest = await readNewestItem(gateway, { ...options, validator: known.issues });
   const isChanged = probe.isChanged || newest.isChanged;
   const branch = isChanged ? await readDefaultBranch(gateway, options) : null;
-  const changedSince = limitOf(start, isFullPass);
-  const changes = newest.isChanged
-    ? await readItems(source, start, { ...options, owner }, changedSince)
-    : { items: [], gone: [] };
   const releases = await readReleases(gateway, { ...options, validator: known.releases });
   // A closed issue or a push changes the milestones too, so "not changed" would not be believed then.
   const milestones = (await hasRoadmapFile(database, appId, branch))
@@ -283,6 +280,15 @@ async function readChanges(source: Source, start: Start, plan: ReadPlan) {
         ...options,
         validator: isChanged ? undefined : known.milestones,
       });
+  // REST answers do not say whose they are, and another repository can have got the name meanwhile. The reads
+  // of the items check the ID. So they come last, and only without them it needs a query of its own.
+  const changedSince = limitOf(start, isFullPass);
+  const changes = newest.isChanged
+    ? await readItems(source, start, { ...options, owner }, changedSince)
+    : { items: [], gone: [] };
+  if (!newest.isChanged && (releases.isChanged || milestones?.isChanged)) {
+    await requireRepository(gateway, options);
+  }
 
   const result: Result = {
     repository: withoutLatePush(probe, branch),

@@ -5,6 +5,7 @@ import {
   expectNoTrace,
   HOUR,
   MINUTE,
+  OWNER,
   SCHEDULED,
   SHARED,
   startSyncWorld,
@@ -170,6 +171,55 @@ describe("the repository is not found", () => {
     expect(await world.runItems()).toMatchObject([
       { run: "completed", status: "failed", errorCode: "github_error" },
     ]);
+  });
+});
+
+describe("another repository gets the old name during the sync", () => {
+  const ITEM = { title: "Bug", number: 1 };
+  /** Renames the repository. The new owner of its name has a release, a milestone and an issue. */
+  function swap(name: string): void {
+    world.control.updateRepository({ id: world.repositoryOf(), name: "moved" });
+    const { id } = world.control.putRepository({ name, owner: OWNER.login });
+    world.control.putContent({
+      ...{ repository: id, releases: [{ tag: "v9-other" }], milestones: [{ title: "Other" }] },
+      items: [{ title: "Other" }],
+    });
+  }
+
+  test.each<[when: string, after: string, before: () => void]>([
+    ["nothing has changed until then", ISSUES, () => {}],
+    [
+      "there was a push",
+      "DefaultBranch",
+      () =>
+        world.control.push({ repository: world.repositoryOf(), files: { "README.md": "# New" } }),
+    ],
+    [
+      "an issue has changed",
+      `${REPOSITORY}/releases`,
+      () =>
+        world.content({ items: [{ ...ITEM, title: "Bug 2", updatedAt: ago(0).toISOString() }] }),
+    ],
+    ["nothing was read by its name yet", REPOSITORY, () => {}],
+  ])("nothing of it is stored if %s", async (_when, after, before) => {
+    world.content({
+      ...{ items: [ITEM], releases: [{ tag: "v1" }], milestones: [{ title: "Ours" }], commits: 1 },
+    });
+    await world.run();
+    await world.makeDue();
+    const { name, lastSyncedAt } = await world.row();
+    before();
+
+    await world.run(SCHEDULED, { gateway: world.interruptedAt(after, () => swap(name)) });
+
+    const { owner } = world;
+    expect((await owner.select().from(releases)).map(({ tag }) => tag)).toEqual(["v1"]);
+    expect((await owner.select().from(milestones)).map(({ title }) => title)).toEqual(["Ours"]);
+    expect((await world.items()).map(({ title }) => title)).toEqual(["Bug"]);
+    expect(await world.row()).toMatchObject({
+      ...{ lastSyncedAt, consecutiveFailures: 1, lastErrorCode: "github_error" },
+    });
+    expect(await world.queued(RECONCILE)).toHaveLength(1);
   });
 });
 

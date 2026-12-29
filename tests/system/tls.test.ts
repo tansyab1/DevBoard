@@ -1,5 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
+import type { IncomingMessage } from "node:http";
+import { get } from "node:https";
 import type { AddressInfo } from "node:net";
 import { connect, createServer, type ConnectionOptions, type SecureVersion } from "node:tls";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
@@ -419,6 +421,244 @@ describe("the proxy", () => {
       "caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null",
     ]);
     expect(adapted).toContain('"protocol_min":"tls1.2","protocol_max":"tls1.3"');
+  });
+
+  test("the right host still reaches web", async () => {
+    const ca = await stack.proxyAuthority();
+    const ask = (path: string) =>
+      new Promise<IncomingMessage>((resolve, reject) => {
+        const outgoing = get(new URL(path, stack.appUrl), { ca, agent: false }, (answer) => {
+          answer.resume();
+          resolve(answer);
+        });
+        outgoing.on("error", reject);
+      });
+
+    await vi.waitFor(async () => expect((await ask("/readyz")).statusCode).toBe(200), WAIT);
+    // Only `web` makes a nonce, and Caddy adds `Via` to what it passes on.
+    const { headers } = await ask("/");
+    expect(headers["content-security-policy"]).toContain("nonce-");
+    expect(headers.via).toContain("Caddy");
+  });
+});
+
+interface ProbeRequest {
+  /** The first line and `Host`. */
+  readonly line: string;
+  readonly host?: string;
+  /** Further header lines. */
+  readonly headers?: readonly string[];
+  readonly bytes?: number;
+  /** Sends the body as one chunk, without a length in the headers. */
+  readonly isChunked?: boolean;
+  /** After the bytes that it has, the client goes on with one byte per second. */
+  readonly drips?: boolean;
+  /** Port 80, without TLS. */
+  readonly isPlain?: boolean;
+}
+
+interface ProbeResult {
+  readonly status: number;
+  readonly head: string;
+  /** Until the proxy closed the connection. */
+  readonly seconds: number;
+  /** What reached the place of `web`, or null. */
+  readonly received: { url: string; bytes: number; isComplete: boolean } | null;
+}
+
+const PROBE_PORT = 8088;
+const UPSTREAM_PORT = 3999;
+/** The name that the second Caddy serves. */
+const OWN_HOST = `localhost:${PROBE_PORT}`;
+const KB = 1_024;
+const WEBHOOK_LIMIT = 5 * KB * KB;
+
+/**
+ * Sends every request at the same time, each on its own connection, and notes what arrives behind the
+ * proxy. Runs in the network of the stack. Waits longer than any limit of the proxy, so that a missing
+ * limit fails a test and does not hang it.
+ */
+const PROBE = `
+  import { createServer } from "node:http";
+  import { connect as connectPlain } from "node:net";
+  import { connect as connectTls } from "node:tls";
+  import { once } from "node:events";
+
+  const { requests, port, upstreamPort, ca } = JSON.parse(process.env.PROBE);
+  const received = {};
+  const upstream = createServer((incoming, response) => {
+    const note = { url: incoming.url, bytes: 0, isComplete: false };
+    received[incoming.headers["x-probe"]] = note;
+    incoming.on("data", (data) => (note.bytes += data.length));
+    incoming.on("error", () => {});
+    incoming.on("end", () => { note.isComplete = true; response.end("received"); });
+  }).listen(upstreamPort, "127.0.0.1");
+  await once(upstream, "listening");
+
+  const send = ([name, { line, host, headers = [], bytes = 0, isChunked, drips, isPlain }]) =>
+    new Promise((resolve) => {
+      const lines = [line + " HTTP/1.1", "Host: " + host, "X-Probe: " + name, "Connection: close", ...headers];
+      if (isChunked) lines.push("Transfer-Encoding: chunked");
+      const body = Buffer.alloc(bytes, "x");
+      const start = () => {
+        socket.write(lines.join("\\r\\n") + "\\r\\n\\r\\n");
+        socket.write(isChunked ? bytes.toString(16) + "\\r\\n" + body + "\\r\\n0\\r\\n\\r\\n" : body);
+      };
+      const began = performance.now();
+      const socket = isPlain
+        ? connectPlain(80, "127.0.0.1", start)
+        : connectTls({ host: "127.0.0.1", port, servername: "localhost", ca }, start);
+      const drip = drips && setInterval(() => socket.write("x"), 1_000);
+      const patience = setTimeout(() => socket.destroy(), 90_000);
+      let head = "";
+      socket.setEncoding("latin1").on("data", (text) => (head += text));
+      socket.on("error", () => {});
+      socket.on("close", () => {
+        clearInterval(drip);
+        clearTimeout(patience);
+        const status = Number(head.split(" ")[1] ?? 0);
+        resolve([name, { status, head, seconds: (performance.now() - began) / 1_000 }]);
+      });
+    });
+  const answers = await Promise.all(Object.entries(requests).map(send));
+  upstream.close();
+  upstream.closeAllConnections();
+  const results = answers.map(([name, answer]) => [name, { ...answer, received: received[name] ?? null }]);
+  console.log(JSON.stringify(Object.fromEntries(results)));`;
+
+describe("what the proxy lets through", () => {
+  let second: Promise<string>;
+
+  beforeAll(async () => {
+    // A second Caddy with the same file. A recorder stands in the place of `web`.
+    const caddy = "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1";
+    second = stack.exec("proxy", ["sh", "-c", `${caddy} & echo $! > /tmp/pid; wait; true`], {
+      env: { APP_URL: `https://${OWN_HOST}`, WEB_UPSTREAM: `127.0.0.1:${UPSTREAM_PORT}` },
+    });
+    second.catch(() => {}); // Awaited at the end.
+    const reach = `require("node:net").connect(${PROBE_PORT}, "127.0.0.1").on("connect", () => process.exit(0))`;
+    await vi.waitFor(() => stack.exec("web", ["node", "-e", reach]), WAIT);
+  });
+  afterAll(async () => {
+    await stack.exec("proxy", ["sh", "-c", "kill $(cat /tmp/pid)"]);
+    await second;
+  });
+
+  async function probe<Name extends string>(
+    requests: Record<Name, ProbeRequest>,
+  ): Promise<Record<Name, ProbeResult>> {
+    const withHost = Object.fromEntries(
+      Object.entries<ProbeRequest>(requests).map(([name, one]) => [
+        name,
+        { host: OWN_HOST, ...one },
+      ]),
+    );
+    const settings = {
+      requests: withHost,
+      port: PROBE_PORT,
+      upstreamPort: UPSTREAM_PORT,
+      ca: await stack.proxyAuthority(),
+    };
+    const output = await stack.exec("fake-github", ["node", "--input-type=module", "-"], {
+      input: PROBE,
+      env: { PROBE: JSON.stringify(settings) },
+    });
+    return JSON.parse(output) as Record<Name, ProbeResult>;
+  }
+
+  test("the proxy answers 421 to a foreign host, also for //x, a full URL, TRACE and /_next/data/<build id>/…", async () => {
+    const buildId = (await stack.exec("web", ["cat", ".next/BUILD_ID"])).trim();
+    const host = "other.test";
+    const results = await probe({
+      path: { line: "GET /x", host },
+      doubleSlash: { line: "GET //x", host },
+      fullUrl: { line: `GET https://${host}/x`, host },
+      fullUrlWithOwnHost: { line: `GET https://${host}/x` },
+      trace: { line: "TRACE /x", host },
+      data: { line: `GET /_next/data/${buildId}/x`, host },
+      health: { line: "GET /healthz", host },
+      webhook: {
+        line: "POST /api/webhooks/github",
+        host,
+        headers: ["Content-Length: 1"],
+        bytes: 1,
+      },
+      port80: { line: "GET /x", host, isPlain: true },
+    });
+
+    for (const [name, { status, received }] of Object.entries(results)) {
+      expect({ status, received }, name).toEqual({ status: 421, received: null });
+    }
+  });
+
+  test("the rule for foreign hosts leaves port 80 of the own host its redirect", async () => {
+    const { own } = await probe({ own: { line: "GET /x", host: "localhost", isPlain: true } });
+
+    expect(own.status).toBe(308);
+    expect(own.head).toMatch(/^Location: https:\/\/localhost\b/im);
+  });
+
+  test("TRACE to the own host gives 405", async () => {
+    const { trace, get: control } = await probe({
+      trace: { line: "TRACE /x", headers: ["X-Secret: marker"] },
+      get: { line: "GET /x" },
+    });
+
+    expect(trace).toMatchObject({ status: 405, received: null });
+    expect(trace.head).not.toContain("marker");
+    expect(control).toMatchObject({ status: 200, received: { url: "/x", isComplete: true } });
+  });
+
+  test("the proxy ends a body that stops", async () => {
+    const unfinished = (path: string, length: number) => ({
+      line: `POST ${path}`,
+      headers: [`Content-Length: ${length}`],
+      bytes: 100,
+    });
+    const results = await probe({
+      stops: unfinished("/x", 50_000),
+      drips: { ...unfinished("/x", 50_000), drips: true },
+      webhook: unfinished("/api/webhooks/github", WEBHOOK_LIMIT),
+    });
+
+    for (const [name, { seconds, received }] of Object.entries(results)) {
+      expect(seconds, name).toBeGreaterThan(9);
+      // The limit is 10 seconds. The rest is for a busy machine.
+      expect(seconds, name).toBeLessThan(25);
+      expect(received, name).toMatchObject({ isComplete: false });
+    }
+  });
+
+  test("a body above the limit of its path is refused, and a webhook of 5 MB passes", async () => {
+    const sized = (path: string, bytes: number, sent = bytes) => ({
+      line: `POST ${path}`,
+      headers: [`Content-Length: ${bytes}`],
+      bytes: sent,
+    });
+    const aboveLimit = 100_000;
+    const results = await probe({
+      // One byte more than the limit of `web`, which has to refuse it itself.
+      small: sized("/x", 64 * KB + 1),
+      webhook: sized("/api/webhooks/github", WEBHOOK_LIMIT),
+      webhookAboveWeb: sized("/api/webhooks/github", WEBHOOK_LIMIT + 1),
+      large: sized("/x", aboveLimit),
+      largeBesideWebhook: sized("/api/webhooks/github/x", aboveLimit),
+      // Refused by its length alone, so the body is not sent.
+      largeWebhook: sized("/api/webhooks/github", 5.5 * KB * KB, 0),
+      largeWithoutLength: { line: "POST /x", bytes: aboveLimit, isChunked: true },
+    });
+
+    const passed = (bytes: number) => ({ status: 200, received: { bytes, isComplete: true } });
+    expect(results.small).toMatchObject(passed(64 * KB + 1));
+    expect(results.webhook).toMatchObject(passed(WEBHOOK_LIMIT));
+    expect(results.webhookAboveWeb).toMatchObject(passed(WEBHOOK_LIMIT + 1));
+    for (const name of ["large", "largeBesideWebhook", "largeWebhook"] as const) {
+      expect(results[name], name).toMatchObject({ status: 413, received: null });
+    }
+    // Only the count can show that this one is too large.
+    expect(results.largeWithoutLength.status).toBe(413);
+    expect(results.largeWithoutLength.received).toMatchObject({ isComplete: false });
+    expect(results.largeWithoutLength.received?.bytes).toBeLessThan(aboveLimit);
   });
 });
 

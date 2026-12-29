@@ -16,6 +16,8 @@ const PROXY = {
 };
 /** The name that this Caddy serves. */
 const HOST = `localhost:${PROXY.port}`;
+/** The only path that may have a body of 5 MB. A query tells the two requests apart. */
+const WEBHOOK = "/api/webhooks/github";
 const LONG_ANSWER_MS = 36_000;
 /** Above every limit of the proxy, so that a missing limit fails a test and does not hang it. */
 const PATIENCE_MS = 120_000;
@@ -93,12 +95,20 @@ function trickle(start) {
 }
 
 const forged = await send("/forged", { "x-forwarded-for": "203.0.113.66" });
-const allowed = await send("/allowed", { "transfer-encoding": "chunked" }, inTinyChunks(5 * MB));
-const tooLarge = await send("/large", { "transfer-encoding": "chunked" }, inTinyChunks(8 * MB));
+const allowed = await send(
+  `${WEBHOOK}?allowed`,
+  { "transfer-encoding": "chunked" },
+  inTinyChunks(5 * MB),
+);
+const tooLarge = await send(
+  `${WEBHOOK}?large`,
+  { "transfer-encoding": "chunked" },
+  inTinyChunks(8 * MB),
+);
 const [longAnswer, slowHeaderSeconds, slowBodySeconds] = await Promise.all([
   send("/long"),
   trickle(`GET /slow-header HTTP/1.1\r\nHost: ${HOST}\r\nX-Slow: `),
-  trickle(`POST /slow-body HTTP/1.1\r\nHost: ${HOST}\r\nContent-Length: 100000\r\n\r\n`),
+  trickle(`POST /slow-body HTTP/1.1\r\nHost: ${HOST}\r\nContent-Length: 50000\r\n\r\n`),
 ]);
 
 upstream.close();

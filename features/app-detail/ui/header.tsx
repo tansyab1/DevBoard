@@ -206,7 +206,8 @@ function Links({ links }: Pick<ShownApp, "links">) {
   const external = links.filter(({ url }) => isWebAddress(url));
   if (external.length === 0) return null;
   return (
-    <ul className="grid grid-cols-2 gap-2 md:flex md:flex-wrap">
+    // Two columns on a phone, or one if large text leaves too little room for a word.
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,max(--spacing(32),40%)),1fr))] gap-2 md:flex md:flex-wrap">
       {external.map((link) => (
         <li key={`${link.type} ${link.url}`} className="flex min-w-0">
           <ExternalLink link={link} />
@@ -224,8 +225,8 @@ function ExternalLink({ link: { type, label, url, package: found } }: { link: Sh
       asChild
       variant="outline"
       size="sm"
-      // 44 px below 768 px (accessibility.md §2), where "Repository" has just enough room. A long label wraps.
-      className="h-auto min-h-(--density-control-lg) w-full shrink gap-1 px-2 py-1 whitespace-normal md:min-h-(--density-control-sm) md:gap-1.5 md:px-3.5"
+      // 44 px below 768 px (accessibility.md §2), where "Repository" has just enough room, also at 200% text. A long label wraps.
+      className="h-auto min-h-(--density-control-lg) w-full shrink gap-1 px-[min(--spacing(2),4%)] py-1 whitespace-normal md:min-h-(--density-control-sm) md:gap-1.5 md:px-3.5"
     >
       <a href={url} target="_blank" rel="noopener noreferrer">
         <Icon aria-hidden="true" />

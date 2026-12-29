@@ -9,6 +9,20 @@ test.afterEach(({ stack }) => removeApps(stack));
 const main = (page: Page) => page.getByRole("main");
 const heading = (page: Page, name: string) =>
   main(page).getByRole("heading", { level: 1, name, exact: true });
+/** The number of columns that the links have, and the texts of links that a line breaks inside a word. */
+const linkLayout = (page: Page) =>
+  main(page)
+    .locator("ul:has(> li > a)")
+    .evaluate((list) => {
+      const labels = [...list.querySelectorAll("a bdi")];
+      const lines = (label: Element) => new Set([...label.getClientRects()].map(({ y }) => y)).size;
+      return {
+        columns: new Set([...list.children].map((item) => item.getBoundingClientRect().x)).size,
+        broken: labels
+          .filter((label) => lines(label) > (label.textContent.match(/[^\s-]+/g) ?? []).length)
+          .map(({ textContent }) => textContent),
+      };
+    });
 /** "23 Dec 2026, 13:02 GMT+7", in the time zone of the browser. */
 const DATE = String.raw`\d{1,2} \w{3,4} \d{4}, \d{2}:\d{2} GMT\+7`;
 
@@ -147,6 +161,23 @@ test("the longest names and texts fit at every width, also with text of 200%", a
   await expectNoOverflow(page);
   await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
   await expectNoOverflow(page);
+});
+
+test("the links stand in two columns on a phone, and in one where a word would not fit", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 6);
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/apps/octo-labs/app-6");
+  await expect(main(page).getByRole("link", { name: /^Live site/ })).toBeVisible();
+  expect(await linkLayout(page)).toEqual({ columns: 2, broken: [] });
+  await page.setViewportSize({ width: 767, height: 900 });
+  expect(await linkLayout(page)).toEqual({ columns: 2, broken: [] });
+
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  expect(await linkLayout(page)).toEqual({ columns: 1, broken: [] });
 });
 
 test("a last sync that failed names the reason", async ({ page, stack }) => {

@@ -85,6 +85,7 @@ const storeRun = async (
 ) => {
   const run = make.syncRun({
     ...{ status: "running", total: items.length, succeeded: 0, finishedAt: null },
+    startedAt: ago(MINUTE),
     ...values,
   });
   const rows = items.map(([app, item]) =>
@@ -155,6 +156,11 @@ describe("the global age", () => {
     const FAILING = { consecutiveFailures: 3, lastErrorCode: "timeout" } as const;
     const running = { status: "running" } as const;
     const globalState = async () => (await open()).data.global.state;
+    const startedAt = (runId: string, age: number) =>
+      writeRows(db, async (tx) => {
+        const values = { startedAt: ago(age) };
+        await tx.update(schema.syncRuns).set(values).where(eq(schema.syncRuns.id, runId));
+      });
 
     test.each([
       ["scheduled", 5 * HOUR, "stale"],
@@ -226,6 +232,66 @@ describe("the global age", () => {
       await storeRun({ trigger: "manual" }, [[other, running]]);
 
       expect(await globalState()).toBe("stale");
+    });
+
+    describe("and only for 30 minutes, so that a stopped worker hides no age (R-036)", () => {
+      test.each([
+        ["waiting", 6 * HOUR, "stale"],
+        ["deferred", 6 * HOUR, "stale"],
+        ["running", 6 * HOUR, "stale"],
+        ["waiting", 4 * MINUTE, "fresh"],
+      ] as const)("with an item that is %s", async (status, age, state) => {
+        const old = synced("old", age);
+        await store(old);
+        const run = await storeRun({ trigger: "manual", startedAt: ago(29 * MINUTE) }, [
+          [old, { status }],
+        ]);
+        expect(await globalState()).toBe("syncing");
+
+        await startedAt(run.id, 31 * MINUTE);
+        const { data } = await open();
+
+        expect(data.global).toMatchObject({ state, lastSyncedAt: ago(age).toISOString() });
+        // The run goes on, and the app itself is as in the overview.
+        expect(data.activeRun?.id).toBe(run.id);
+        expect(data.apps[0]?.freshness.state).toBe(status === "running" ? "syncing" : state);
+      });
+
+      test.each([
+        ["scheduled", "running"],
+        ["import", "waiting"],
+      ] as const)("a first sync in a %s run is %s", async (trigger, status) => {
+        const first = never("first");
+        await store(first);
+        const run = await storeRun({ trigger, startedAt: ago(29 * MINUTE) }, [[first, { status }]]);
+        expect(await globalState()).toBe("syncing");
+
+        await startedAt(run.id, 31 * MINUTE);
+        expect(await globalState()).toBe("never");
+      });
+
+      test("the newest run counts", async () => {
+        const old = synced("old", 6 * HOUR);
+        await store(old);
+        for (const age of [3 * HOUR, MINUTE, 2 * HOUR]) {
+          await storeRun({ trigger: "manual", startedAt: ago(age) }, [
+            [old, { status: "waiting" }],
+          ]);
+        }
+
+        expect(await globalState()).toBe("syncing");
+      });
+
+      test("a new sync by DevBoard does not renew the time of the owner's run", async () => {
+        const old = synced("old", 6 * HOUR);
+        await store(old);
+        await storeRun({ trigger: "manual", startedAt: ago(3 * HOUR) }, [
+          [old, { status: "waiting" }],
+        ]);
+        await storeRun({ trigger: "scheduled" }, [[old, running]]);
+
+        expect(await globalState()).toBe("stale");
+      });
     });
 
     test("the sync error state of the oldest app stays", async () => {
@@ -377,7 +443,8 @@ describe("the state of an app", () => {
   });
 
   test("the time of the answer is that of the database, not of the process", async () => {
-    await store(synced("a", 5 * MINUTE));
+    const old = synced("a", 5 * MINUTE);
+    await store(old);
     vi.useFakeTimers({ toFake: ["Date"], now: now.getTime() + 3 * HOUR });
 
     try {
@@ -385,6 +452,8 @@ describe("the state of an app", () => {
 
       expect(new Date(meta.serverTime).getTime() - now.getTime()).toBeLessThan(20 * MINUTE);
       expect(data.global.state).toBe("fresh");
+      await storeRun({ trigger: "manual" }, [[old, { status: "waiting" }]]);
+      expect((await open()).data.global.state).toBe("syncing");
     } finally {
       vi.useRealTimers();
     }

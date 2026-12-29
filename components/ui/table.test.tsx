@@ -34,7 +34,7 @@ function Apps({
         {rows ?? (
           <TableRow>
             <TableHead scope="row">
-              <a href="/apps/octo-owner/alpha">alpha</a>
+              <a href="https://devboard.example/apps/octo-owner/alpha">alpha</a>
             </TableHead>
             <TableCell>3</TableCell>
           </TableRow>

@@ -514,8 +514,12 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
     return endOfError(error, signal, running.trigger);
   });
   const durationMs = Math.round(clock.now() - startedAt);
+  let isDiscarded = false;
   try {
-    if (ending.sync) await results.recordResult(database, start, ending.sync);
+    if (ending.sync) {
+      const recorded = await results.recordResult(database, start, ending.sync);
+      isDiscarded = recorded.outcome === "discarded";
+    }
   } finally {
     // Otherwise the tick would start an item of the owner again every minute.
     await runs.endItems(database, running, { ...ending.item, durationMs } as RunItemEnd);
@@ -525,7 +529,8 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
       deps.jobs.send(transaction, JOBS.installationReconcile, null),
     );
   }
-  await tell(database, running, ending, durationMs);
+  // Nothing of the app shows such an end: a newer sync has stored its own, or the app is hidden or gone.
+  if (!isDiscarded) await tell(database, running, ending, durationMs);
   signal.throwIfAborted();
 }
 

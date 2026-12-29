@@ -5,7 +5,7 @@
 | Owner (PM) | DevBoard maintainer (product owner); drafted by the product stage (BMAD PM role, autopilot) |
 | Version | 0.1 |
 | Status | In review |
-| Last updated | 2026-12-24 |
+| Last updated | 2026-12-29 (NFR-11, form of absolute dates, DG-1 of `openspec/changes/document-gaps-m0`) |
 | Related | `docs/product/brief.md` |
 
 ## 1. Summary
@@ -99,7 +99,7 @@ Priority uses MoSCoW within the MVP. "Owner" means the single GitHub account con
 | NFR-8 | Privacy | DevBoard stores only:<br>- repository metadata and content needed for the features;<br>- public GitHub profile fields of the owner and contributors (login, display name, avatar URL).<br>It makes **no third-party tracking, analytics or telemetry calls**, and usage metrics stay in the instance's own database. Data for a repo is deleted within one sync cycle after the maker purges it (FR-4) or GitHub access to it is revoked (`installation_repositories` removal or uninstall, detected by webhook or the next scheduled sync). "Delete all data" (FR-28) removes everything. TLS 1.2+ in transit. Logs mask identifiers and never contain tokens. |
 | NFR-9 | Availability | The reference self-hosted deployment targets **99.5% monthly** availability of the web UI. During a GitHub outage or rate-limit exhaustion, DevBoard **keeps serving cached data** with a stale banner (FR-26) and does not error. A failure syncing one repo never blocks the others. Failed syncs retry with backoff and surface after 3 consecutive failures. |
 | NFR-10 | Reliability and data integrity | Sync is idempotent: re-running a sync gives the same stored state. Webhook redeliveries are deduplicated by delivery ID. Database migrations are versioned and reversible. A restart loses no data beyond in-flight sync jobs, which resume on the next cycle. |
-| NFR-11 | Localization | The v1 UI is **English only** (`lang="en"`), with all UI strings externalised so a Vietnamese locale can be added later. Repository content renders correctly as UTF-8, including Vietnamese and other non-Latin text. Dates show as relative time, with an absolute ISO-8601 value available (tooltip and accessible name) in the browser's locale and time zone. |
+| NFR-11 | Localization | The v1 UI is **English only** (`lang="en"`), with all UI strings externalised so a Vietnamese locale can be added later. Repository content renders correctly as UTF-8, including Vietnamese and other non-Latin text. Dates show as relative time, with an absolute ISO-8601 value available (tooltip and accessible name) in British English (`en-GB`), in the browser's time zone. |
 | NFR-12 | Compatibility and responsiveness | Latest 2 versions of Chrome, Firefox, Safari and Edge. Desktop-first layouts that work from **320 to 1440 px and up**. Overview, app detail and inbox are usable on mobile for quick checks. |
 | NFR-13 | Operability (self-hosting) | One command starts a complete instance (`docker compose up` or equivalent). All configuration comes from environment variables documented in `.env.example` and the README, including the GitHub App registration steps. A health endpoint is provided. Logs are structured JSON with no secrets. Sync job metrics cover duration, failures, rate-limit budget and 304 ratio. |
 | NFR-14 | Maintainability | MIT licence. Follows `standards/coding-standards.md` and `standards/testing.md`: test-first, **at least 80% diff coverage**, and E2E tests for J1–J5. Dependency audit has no unresolved critical or high findings at release. CI pins GitHub Actions to commit SHAs. |

@@ -5,7 +5,7 @@ Follows `standards/design-system.md`. Tokens: `design/tokens.json` (DTCG format 
 | Field | Value |
 |---|---|
 | Owner | Design stage, BMAD UX designer role (autopilot). The DevBoard maintainer owns the system after approval. |
-| Version | 0.3.1 |
+| Version | 0.4.0 |
 | Themes | light / dark / system (FR-29). Both themes are designed and contrast-checked. |
 | Token build | **Style Dictionary 5** with `design/tools/style-dictionary.config.mjs`: `design/tokens.json` → `theme.css`, imported by `app/globals.css`. It emits `:root` (from `shadcn.light`, `feedback.light`, `component.light` and the theme-independent groups), `.dark` (from the three `dark` groups) and an `@theme inline` block that maps `--color-*`, `--radius-*`, `--font-*`, `--text-*`, `--shadow-*` and `--spacing`. Primitives (`color.*`) are inlined, not emitted. See "Token format and verification" below. |
 | Component base | shadcn/ui (Radix + Tailwind v4) — `components.json` style: `new-york`, baseColor: `slate` (then overridden by the custom tokens above; `slate` is the closest stock base to the cool-neutral ramp) |
@@ -112,6 +112,8 @@ All primitive values are inside the sRGB gamut, verified by the contrast script 
 | Archived | "Archived" | `archive` | `muted-foreground` on `secondary` |
 | Needs attention | "Needs attention" + reason | `circle-alert` | `warning-foreground` on `warning-subtle` |
 | Fresh | "Synced 4 min ago" | `circle-check` | `muted-foreground` (deliberately quiet) |
+| Not synced yet | "Not synced yet" | `circle-minus` | `muted-foreground` (deliberately quiet) |
+| Unknown | "Sync status unavailable" | `circle-question-mark` | `muted-foreground` (deliberately quiet) |
 | Stale | "42 min old" | `clock-alert` | `warning-foreground` on `warning-subtle` |
 | Sync error | "Sync failed" | `circle-x` | `danger-foreground` on `danger-subtle` |
 | Syncing | "Syncing…" | `refresh-cw` | `primary` |
@@ -239,6 +241,7 @@ Notes:
   - 3 = modal: dialog, sheet, toast.
   - In dark mode, elevation reads mainly through the surface lightness ladder (`background` 0.165 → `card` 0.2 → `popover` 0.225) with hairline `white-alpha.10` borders, because shadows barely show on dark surfaces.
 - Layers (`z.*`): base 0 → sticky 100 (top bar, sticky header rows, `BottomTabBar`) → overlay 200 (scrims) → modal 300 (dialogs, sheets) → **dropdown 350** (menus, selects, popovers, tooltips) → toast 400. Menus sit above the sticky bars they open from and above a dialog or sheet that contains them. This differs from the template, where `dropdown` is 50.
+- **Scrim:** `foreground` in the light theme and `background` in the dark one, at 60%. A second dialog puts its scrim over the first one.
 - Border width: hairline 1 px; focus ring 2 px; selection/indicator bar 2 px.
 
 ## 5. Motion
@@ -251,7 +254,7 @@ Notes:
   - The tab indicator slides (transform: translateX).
   - Button press uses scale 0.98.
   - The sync icon rotates while syncing.
-  - Skeletons use a slow 1.5 s opacity pulse, never a moving shimmer gradient.
+  - Skeletons use a slow 1.5 s opacity pulse, never a moving shimmer gradient. The 1.5 s is a fixed value of Skeleton, the one exception to the duration tokens.
   - Rows dismissed from the inbox fade out (opacity only), then are removed.
   - Route transitions show no page animation, only `RouteProgress`, a 2 px top bar (transform: scaleX) after 300 ms.
   - Only `transform` and `opacity` are animated.
@@ -267,36 +270,36 @@ Install all with `pnpm dlx shadcn@latest add <name>`. APG = WAI-ARIA Authoring P
 
 | shadcn component | Install | Variants (incl. custom cva) | Sizes | States covered | Status |
 |---|---|---|---|---|---|
-| Button | `add button` | default (indigo), secondary, outline (uses `input` border), ghost, destructive (`destructive-foreground` text), link; **custom:** `subtle` (accent bg, for toolbar toggles) | xs (24 px, table row actions), sm (32), default (36), lg (44, mobile primary), icon / icon-sm | default, hover, focus-visible, active (scale .98), disabled, loading (spinner + `aria-busy`, label kept) | Specified — APG: Button (native `button`) |
+| Button | `add button` | default (indigo), secondary, outline (uses `input` border), ghost, destructive (`destructive-foreground` text), link; **custom:** `subtle` (accent bg, for toolbar toggles) | xs (24 px, table row actions), sm (32), default (36), lg (44, mobile primary), icon-xs (24) / icon-sm (32) / icon (36) / icon-lg (44). Side padding of xs, sm, default and lg: 12, 14, 16 and 24 px | default, hover (default, destructive and link family colours: `primary` and `destructive` at 90%, `secondary` and `subtle` at 80%; outline and ghost: `accent`), focus-visible, active (scale .98), disabled (50% opacity), loading (spinner + `aria-busy`, label kept) | Specified — APG: Button (native `button`) |
 | Badge | `add badge` | default, secondary, outline, destructive; **custom:** `success`, `warning`, `info`, `status-*` (5 statuses via `StatusBadge`) | default (20 px, `xs`) | default, focus-visible (when used as link), with icon | Specified — non-interactive by default |
 | Input | `add input` | default; **custom:** `search` (leading icon, clear button, `/` kbd hint) | sm (32), default (36); 16 px text < 768 | default, hover, focus-visible, disabled, invalid (`aria-invalid`, destructive border + message), read-only | Specified — native `input` |
 | Label | `add label` | default | — | default, disabled (peer), required marker (text "(required)") | Specified |
 | Form | `add form` | react-hook-form + Zod field wrapper | — | idle, validating, invalid (FormMessage linked via `aria-describedby`), submitted | Specified |
 | Select | `add select` | default; trigger uses `input` border | sm, default | closed, open, focus-visible, disabled, invalid, option highlighted/selected | Specified — APG: Listbox (select-only combobox) |
-| RadioGroup | `add radio-group` | default; **custom:** `tile` (theme previews in Settings) | default | unchecked, checked, focus-visible, disabled | Specified — APG: Radio Group |
-| Switch | `add switch` | default | default (20×36, 24 px hit area padded to 44 px on touch) | off, on, focus-visible, disabled | Specified — APG: Switch |
-| ToggleGroup | `add toggle-group` | default, outline | sm, default | off, on (`aria-checked`, `data-state="on"`), focus-visible, disabled; counts in label | Specified — single select: Radix renders `role="radio"` items with roving focus |
+| RadioGroup | `add radio-group` | default; **custom:** `tile` (theme previews in Settings) | default | unchecked, checked, focus-visible, disabled, invalid (red border with `aria-invalid`) | Specified — APG: Radio Group |
+| Switch | `add switch` | default | default (20×36, 24 px hit area padded to 44 px on touch) | off, on, focus-visible, disabled, invalid (red border with `aria-invalid`) | Specified — APG: Switch |
+| ToggleGroup | `add toggle-group` | default, outline | sm, default | off, on (`aria-checked`, `data-state="on"`), focus-visible, disabled, invalid (red border with `aria-invalid`); counts in label. A single choice cannot be emptied. "On" has a bar at the bottom, as wide as the token for selection bars, 2 px | Specified — single select: Radix renders `role="radio"` items with roving focus |
 | Table | `add table` | default; **custom:** `density` compact / comfortable: 36 / 44 px single-line rows, 48 / 56 px minimum for Overview rows, which grow; sticky 36 px header row (Overview only, no `overflow-x-auto` wrapper); row-link | — | default, row hover (`accent`), row focus-within (ring), flagged (2 px `warning` bar, always with `NeedsAttentionBadge`), loading (Skeleton rows), empty (EmptyState row), error | Specified — native `table` (sortable headers with `aria-sort`) |
 | Card | `add card` | default (shadow 1); **custom:** `flat` (no shadow), `danger` (destructive border for Danger zone) | — | default, hover (when the whole card is a link: `accent` bg), focus-within | Specified |
 | Tabs | `add tabs` | **custom:** `underline` (detail page, 2 px `primary` indicator). Settings navigation is a `nav` of links, not `Tabs` | default | inactive, hover, active (`aria-selected`, indicator + semibold), focus-visible, disabled; one 44 px line that scrolls sideways, never wraps | Specified — APG: Tabs (automatic activation; focus stays on the tab) |
 | Dialog | `add dialog` | default | sm (400), default (520), lg (640) | open, closing, focus trapped | Specified — APG: Dialog (Modal) |
 | AlertDialog | `add alert-dialog` | default; **custom:** `destructive` (confirm button destructive; Cancel focused first) | default | open, confirm disabled until typed match, pending (confirm loading) | Specified — APG: Alert Dialog |
 | Sheet | `add sheet` | right (Sync center, 480 px), bottom (Inbox filters, < 768), left (expanded navigation over the rail, 240 px, 768–1023 only) | default, full (< 768) | open, closing, focus trapped | Specified — APG: Dialog (Modal) |
-| DropdownMenu | `add dropdown-menu` | default; items with icon + shortcut; group labels | default | closed, open, item highlighted, item disabled, checkbox/radio items (theme) | Specified — APG: Menu Button + Menu |
+| DropdownMenu | `add dropdown-menu` | default; items with icon + shortcut; group labels | default | closed, open, item highlighted, item disabled, checkbox/radio items (theme). The page behind it stays usable, except when the menu is inside a dialog | Specified — APG: Menu Button + Menu |
 | Popover | `add popover` | default; **custom:** `breakdown` (attention score points), `help` (status rule on S3) | default (max height 320 px, scrolls) | closed, open | Specified — APG: Dialog (non-modal) |
 | Command | `add command` | `CommandDialog` (⌘K palette); inline in Popover (app filter combobox) | default | idle, loading (Skeleton items), results, no results, item highlighted | Specified — APG: Combobox (listbox popup) |
 | Tooltip | `add tooltip` | default: repeats the name of an icon-only button or rail item. One exception: a relative date's absolute value (pointer hover only, adds no focus stop), which is also visible text on S3 or S4 (`ux-spec.md` §7). Never holds links or information found nowhere else | default | hidden, shown on hover (300 ms delay) and on focus, dismiss on Esc | Specified — APG: Tooltip |
 | Sidebar | `add sidebar` | collapsible `icon`; inset | expanded 240 / rail 48 px | expanded (≥ 1024), collapsed rail with tooltips (default at 768–1023, optional at ≥ 1024), expanded over content (left `Sheet`, 768–1023), not rendered < 768 (`BottomTabBar` instead; shadcn's built-in mobile `Sheet` is turned off), item hover, active (`aria-current="page"`, `sidebar-accent` bg + 2 px `sidebar-primary` bar + semibold), focus-visible | Specified — `nav` landmark + links |
 | Breadcrumb | `add breadcrumb` | default | default | link, current page (`aria-current="page"`), collapsed (ellipsis menu at 320) | Specified — APG: Breadcrumb |
-| Avatar | `add avatar` | default (circle) | 20, 24, 32, 40 px | loading (fallback shown), loaded, error (initials fallback on `muted`) | Specified — `img` with alt rules (ux-spec §6) |
+| Avatar | `add avatar` | default (circle) | 20, 24, 32, 40 px | loading (fallback shown), loaded, error (initials fallback on `muted`: one initial at 20 and 24 px, up to two from 32 px) | Specified — `img` with alt rules (ux-spec §6) |
 | Skeleton | `add skeleton` | line, block, row, chart | matches target | pulse; static under reduced motion | Specified — `aria-hidden`, parent region `aria-busy="true"` |
 | Alert | `add alert` | default, destructive; **custom:** `warning` (stale banner, parse warnings), `info` | default | default, with actions (`link` buttons in the alert's foreground colour) | Specified — `role="status"` (warning/info) or `role="alert"` (destructive, only when it appears in response to an action) |
-| Progress | `add progress` | default; **custom:** `budget` (cap marker at 50%), `milestone` | sm (4 px), default (8 px) | determinate, indeterminate (import start), complete | Specified — `progressbar` with `aria-valuenow` + visible text |
+| Progress | `add progress` | default; **custom:** `budget` (cap marker at 50%), `milestone` | sm (4 px), default (8 px) | determinate, indeterminate (import start), complete. Unknown progress is a pulsing third in the middle. A complete milestone is green | Specified — `progressbar` with `aria-valuenow` + visible text |
 | Separator | `add separator` | horizontal, vertical | — | decorative (`role="none"`) | Specified |
 | ScrollArea | `add scroll-area` | vertical | — | idle, scrolling; keyboard scrollable (focusable region with label) | Specified |
 | Collapsible | `add collapsible` | default | — | collapsed, expanded (`aria-expanded`) | Specified — APG: Disclosure |
 | Chart | `add chart` | area (stars cumulative), line (forks/issues/contributors), bar (response time with 48 h reference line) | panel 200 px (mobile) / 240 px | loading (Skeleton), empty ("No history yet"), partial ("Partial history" badge), error, table-view toggle | Specified — SVG `role="img"` + `aria-label` summary; Table alternative |
-| Sonner | `add sonner` | success, error (persistent + action), info, loading → result | default | entering, visible (5 s; 10 s with Undo; errors persist), paused (hover/focus), dismissed | Specified — live region (`aria-live="polite"`); Alt+T moves focus to the toasts (Sonner default hotkey) |
+| Sonner | `add sonner` | success, error (persistent + action), info, loading → result | default | entering, visible (5 s; 10 s with Undo; errors persist), paused (hover/focus), dismissed. Icons: `circle-check` success, `info` info, `octagon-x` error, `loader-circle` loading. `circle-check` also stands for Fresh. The text beside it tells them apart | Specified — live region (`aria-live="polite"`); Alt+T moves focus to the toasts (Sonner default hotkey) |
 | Kbd | `add kbd` | default (mono `2xs`, `sm` radius, `muted` bg, `border`; not a control) | default | static | Specified |
 | **Custom: StatusBadge** | composes `Badge` | 5 statuses (see §2 mapping) + visible source text (`.devboard.yml` on S2, "set in .devboard.yml" on S3) | default | default, with source text | Specified — text + icon; icon `aria-hidden` |
 | **Custom: AttentionScore** | composes `Button` (ghost) + `Popover` + meter | with meter (≥ 1440 `breakpoint.wide`, cards), without (compact table: "Score 6"); zero (muted "0") | 24 px high | default, hover, focus-visible, open (breakdown), zero, archived (muted "0"; the breakdown says "Archived apps always score 0") | Specified — button with `aria-haspopup="dialog"` and `aria-expanded`; name "Attention score 6, show breakdown" |
@@ -327,8 +330,8 @@ The shadcn components above keep their upstream anatomy and API. These are DevBo
 | FreshnessIndicator | Age and sync state, global or per app (FR-26). | icon · text | "Synced 4 min ago", "42 min old", "Syncing…", "Sync failed", "Importing 37 of 100". Updates every 60 s without announcing. | `state`, `syncedAt?`, `progress?: {done, total}`, `iconOnly?`, `onOpen?` (no button without it) |
 | InboxItem | One waiting issue or PR (FR-19). Don't use it for the S3 activity lists. | type icon · title link · number · meta line · waiting time · open button · dismiss/restore button | Title 1 line, ellipsis. "waiting 3 d". Meta order: app, author, first-time badge, "since" date. | `item`, `dismissed?`, `onDismiss(id)`, `onRestore(id)`, `onOpen(id)` |
 | StageTimeline | Read-only workflow stages (FR-14). Don't use it for onboarding steps (Stepper). | `ol` · marker icon · stage name · status text · gate text | Stage names as in `workflow/state.json`, capitalised. Always a status word. | `stages: {name, status, gate?}[]`, `current` |
-| EmptyState | A region or page with nothing to show. Don't use it for errors while cached data exists. | icon tile · heading · sentence · actions (0–2) | Heading ≤ 50 characters names the situation; one sentence gives the cause; actions are verbs. | `icon`, `title`, `description`, `headingLevel`, `variant?`, `compact?`, `actions?` slot |
-| Prose | Sanitised repo Markdown. Don't use it for DevBoard's own copy. | source label · content | Max 72ch. Headings start at `h3`. Images become links. | `html` (already sanitised on the server), `sourcePath`, `sourceHref` |
+| EmptyState | A region or page with nothing to show. Don't use it for errors while cached data exists. | icon tile · heading · sentence · actions (0–2) | Heading ≤ 50 characters names the situation; one sentence gives the cause; actions are verbs. A text without a second sentence stays a plain line inside its panel and does not use this component. `compact`: tile 40 px, icon 20 px, heading 16 px. | `icon`, `title`, `description`, `headingLevel`, `variant?`, `compact?`, `actions?` slot |
+| Prose | Sanitised repo Markdown. Don't use it for DevBoard's own copy. | source label · content | Max 72ch. Headings start at `h3`. Images become links. Code wraps. A table keeps its words whole. If it is then wider than the text, it scrolls inside its own box, which has a name and can be reached by keyboard. A cell is never wider than the box. | `html` (already sanitised on the server), `sourcePath`, `sourceHref` |
 | FirstTimeBadge | Marks a first-time contributor (FR-19c). | icon · label | Always "First-time contributor"; never shortened. | none |
 | Stepper | Position in onboarding. Don't use it as navigation. | `ol` · number or check · label | "Step 2 of 3 · Scope" as text below 768. Labels are 1–2 words. | `steps: {id, label}[]`, `current` |
 | BudgetMeter | GitHub rate-limit use against the 50% cap (FR-27). | label · bar · cap marker · sentence · retry? | "1,240 of 5,000 requests used this hour (25%). DevBoard stops at 50%. Resets at 14:00." | `used`, `limit`, `resetAt`, `state`, `onRetry?` |
@@ -370,6 +373,7 @@ pnpm dlx shadcn@latest add button badge input label form select radio-group swit
 ## Changelog
 | Version | Date | Change |
 |---|---|---|
+| 0.4.0 | 2026-12-29 | Accepted by the user (`openspec/changes/document-gaps-m0`). Described as built: button sizes, padding and states, scrim colour, stacked scrims, Skeleton pulse, Progress look, ToggleGroup, invalid states, one initial in small avatars, toast icons, menus and the page behind them, two icons for unknown freshness, compact EmptyState. New rule: wide tables in `Prose` scroll inside their own box. |
 | 0.3.1 | 2026-12-23 | Third gate-review fixes: `breakpoint.wide` (1440 px) added; tooltip rule covers absolute dates, which are visible text on S3 and S4; archived apps show "0"; `input` contrast figure corrected. |
 | 0.3.0 | 2026-12-23 | Second gate-review fixes, checked in a measured mock-up. Sticky bars limited to fixed-height ones, with derived scroll padding; tokens `table.header-height` and `shell.tab-list-height` added. Overview columns re-measured: one compact layout for 768–1439, a signals line for flagged rows. Score breakdown and status rule are popovers. Settings › Apps stacks below 768. `cv11`/`ss01` removed; `z.dropdown` raised to 350; one icon per meaning. |
 | 0.2.0 | 2026-12-23 | Gate-review fixes. `tokens.json` moved to DTCG 2025.10 values with real aliases and a per-theme component tier; plain radius steps and `space.*` steps; Style Dictionary build and `check_tokens.py`. Added BottomTabBar, AttentionStrip, RouteProgress, ShortcutDialog, AppActionsMenu and AppCard (17 compositions), and the composition spec table. 21 more contrast pairs. Removed row selection. |

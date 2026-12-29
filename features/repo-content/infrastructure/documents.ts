@@ -66,6 +66,8 @@ const packageName = z
 
 interface Manifest {
   readonly version: number;
+  /** For a parser that needs much more time or memory than the text is long. */
+  readonly maxBytes?: number;
   /** Throws if the text is not in the format. */
   readonly parse: (text: string) => unknown;
   readonly fields: z.ZodObject;
@@ -87,6 +89,8 @@ const MANIFESTS: Partial<Record<KnownPath, Manifest>> = {
   // FR-16: the name of the PyPI package.
   "pyproject.toml": {
     version: 1,
+    // One dotted key of 1 MB takes 0.3 s and 300 MB. Of this size, the worst file found takes 0.1 s and 112 MB.
+    maxBytes: 256 * 1_024,
     // Without the option, one number over 2^53 anywhere in the file would be an error.
     parse: (text) => parseToml(text, { integersAsBigInt: "asNeeded" }),
     fields: z.object({ project: z.object({ name: packageName }).optional() }),
@@ -194,7 +198,9 @@ async function processText(
 }
 
 /** `null` if the text does not fit. Why is not said, because the errors of the parsers quote it. */
-function keepFields(text: string, { parse, fields }: Manifest): string | null {
+function keepFields(text: string, { maxBytes, parse, fields }: Manifest): string | null {
+  // Not `too_large`, whose text for the owner says "larger than 1 MB".
+  if (maxBytes !== undefined && Buffer.byteLength(text) > maxBytes) return null;
   let value: unknown;
   try {
     value = parse(text);

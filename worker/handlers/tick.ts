@@ -16,8 +16,8 @@ import {
 import { apps, githubConnection, instanceState, rateLimitState } from "@/platform/db/schema";
 import { newRow, pay, refreshed, type LimitRow } from "@/platform/github/budget/shares";
 import type { Purpose } from "@/platform/github/gateway";
-import { JOBS, type JobPriority, type Jobs } from "@/platform/jobs";
-import type { MakeHandler } from "./make-handler";
+import { JOBS, type JobHandler, type JobPriority, type Jobs } from "@/platform/jobs";
+import type { WorkerContext } from "../context";
 
 /** The requests of a sync that finds no change: its four probes, none of them with a `304` (ADR-0005). */
 const SYNC_COST = 4;
@@ -80,7 +80,7 @@ export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
   };
   const ways = input.apps
     .filter(({ nextSyncAt }) => isDue({ nextSyncAt, intervalMinutes, now }))
-    .toSorted((a, b) => startOf(a) - startOf(b))
+    .toSorted((a, b) => startOf(a, now) - startOf(b, now))
     .map((app) => ({ app, way: wayOf(app) }));
   const appsOf = (wanted: keyof TickPlan) =>
     ways.filter(({ way }) => way === wanted).map(({ app }) => app);
@@ -96,15 +96,26 @@ export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
   };
 }
 
-/** An app that was never tried goes first. */
-const startOf = ({ lastAttemptAt }: App): number => lastAttemptAt?.getTime() ?? 0;
+/**
+ * An app that was never tried goes first. So does one whose last attempt is in the future, because the clock
+ * was set back: it would go last until the clock is there again.
+ */
+function startOf({ lastAttemptAt }: App, now: Date): number {
+  return lastAttemptAt && lastAttemptAt <= now ? lastAttemptAt.getTime() : 0;
+}
+
+/** Schedules `installation-reconcile` for every sync interval (ADR-0004), if it is not scheduled so yet. */
+export type ScheduleReconcile = (intervalMinutes: number) => Promise<void>;
 
 /**
  * Queues the apps that are due (ADR-0004), all in one transaction. After it, `/healthz` hears that the tick
  * has done its work, also while the instance is unconfigured. The events and the check of the freshness are
  * stored on their own.
  */
-export const tick: MakeHandler = ({ database, jobs, ticks }) => {
+export function tick(
+  { database, jobs, ticks, log }: WorkerContext,
+  scheduleReconcile?: ScheduleReconcile,
+): JobHandler {
   const storeSamples = createSampler(database);
   return JOBS.scheduleTick.handledBy(async (_payload, { write }) => {
     const { dataGeneration: generation } = await readInstanceState(database);
@@ -113,28 +124,36 @@ export const tick: MakeHandler = ({ database, jobs, ticks }) => {
     );
     ticks.finished();
     if (result.outcome === "refused") return;
-    const { now, limits } = result.value;
+    const { now, limits, intervalMinutes } = result.value;
+    try {
+      await scheduleReconcile?.(intervalMinutes);
+    } catch (error) {
+      // The next tick tries again.
+      log.error("the reconcile keeps its old interval", {}, error);
+    }
     await storeSamples(limits, generation);
     await recordFreshnessCheck({ now });
   });
-};
+}
 
 type Limits = ReadonlyMap<StoredLimit["resource"], LimitRow>;
 
 async function runTick(
   transaction: LockedTransaction,
   jobs: Pick<Jobs, "send">,
-): Promise<{ readonly now: Date; readonly limits: Limits }> {
+): Promise<Schedule & { readonly limits: Limits }> {
   const schedule = await readSchedule(transaction);
   // The budget counts by the clock of this process.
   const processNow = Date.now();
   const limits = await readLimits(transaction, processNow);
-  const end = { now: schedule.now, limits };
+  const end = { ...schedule, limits };
   if (await hasTooManyPermissions(transaction)) return end;
 
+  const visible = await transaction.select(APP).from(apps).where(eq(apps.visibility, "visible"));
+  if (!limits.has("rest") && visible.length > 0) await startBucket(transaction, processNow);
   const plan = planTick({
     ...schedule,
-    apps: await transaction.select(APP).from(apps).where(eq(apps.visibility, "visible")),
+    apps: visible,
     waiting: await readWaitingItems(transaction),
     // The probes are REST requests.
     takeRoom: createRoom(limits.get("rest") ?? newRow(processNow), processNow),
@@ -176,6 +195,26 @@ const toRow = ({ resetAt, blockedUntil, refilledAt, ...row }: StoredLimit): Limi
 async function readLimits(transaction: LockedTransaction, now: number): Promise<Limits> {
   const rows = await transaction.select().from(rateLimitState);
   return new Map(rows.map((row) => [row.resource, refreshed(toRow(row), now)]));
+}
+
+/**
+ * Scheduled tokens are released from the time of the row on. So without a row there are none, and this tick
+ * queues no scheduled sync. Without this one, only another request to GitHub would ever make the row. Apps
+ * come from an import, whose requests go through the budget, so after "Delete all data" the budget has stored
+ * what it remembers before an app is there. If it stores its row right now, that one counts.
+ */
+async function startBucket(transaction: LockedTransaction, now: number): Promise<void> {
+  const { resetAt, refilledAt, ...row } = newRow(now);
+  await transaction
+    .insert(rateLimitState)
+    .values({
+      ...row,
+      resource: "rest",
+      resetAt: new Date(resetAt),
+      blockedUntil: null,
+      refilledAt: new Date(refilledAt),
+    })
+    .onConflictDoNothing();
 }
 
 /** Then no token is given out (R-003). The apps stay due, so the first tick after it queues them. */

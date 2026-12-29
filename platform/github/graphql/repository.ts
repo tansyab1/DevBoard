@@ -137,6 +137,7 @@ const FILES_FIELDS = KNOWN_PATHS.map(
 const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     databaseId
+    pushedAt
     openIssues: issues(states: [OPEN], first: 1) { totalCount }
     defaultBranchRef {
       target {
@@ -202,7 +203,7 @@ const branch = z.looseObject({
     .and(z.object(Object.fromEntries(KNOWN_PATHS.map((_, index) => [alias(index), file])))),
 });
 const defaultBranchFields = z
-  .object({ openIssues: total, defaultBranchRef: branch.nullable() })
+  .object({ pushedAt: time.nullable(), openIssues: total, defaultBranchRef: branch.nullable() })
   .transform((body) => {
     const commit = body.defaultBranchRef?.target;
     const files = KNOWN_PATHS.map((path, index) => [path, commit?.[alias(index)] ?? null]);
@@ -212,6 +213,11 @@ const defaultBranchFields = z
       commits: commit ? commit.history : 0,
       /** Without pull requests. */
       openIssues: body.openIssues,
+      /**
+       * To any branch, or `null` if nobody has pushed. If the probe saw a later push, this read is behind it
+       * (ADR-0005). The commit does not show that, because the push can have been to another branch.
+       */
+      pushedAt: body.pushedAt,
       /** `null` if there is no file at the path. The schema has checked each one. */
       files: Object.fromEntries(files) as Readonly<Record<KnownPath, KnownFile | null>>,
     };
@@ -226,11 +232,15 @@ export async function readDefaultBranch(
   gateway: GithubGateway,
   options: RepositoryOptions,
 ): Promise<DefaultBranch> {
-  const { lastCommit, commits, openIssues, files } = await queryRepository(gateway, options, {
-    operation: "DefaultBranch",
-    query: DEFAULT_BRANCH_QUERY,
-    cost: 1,
-    fields: defaultBranchFields,
-  });
-  return { lastCommit, commits, openIssues, files };
+  const { lastCommit, commits, openIssues, pushedAt, files } = await queryRepository(
+    gateway,
+    options,
+    {
+      operation: "DefaultBranch",
+      query: DEFAULT_BRANCH_QUERY,
+      cost: 1,
+      fields: defaultBranchFields,
+    },
+  );
+  return { lastCommit, commits, openIssues, pushedAt, files };
 }

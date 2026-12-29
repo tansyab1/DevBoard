@@ -133,6 +133,7 @@ const answer = (file: unknown = null, more: object = {}) => ({
     repository: {
       databaseId: repositoryId,
       openIssues: { totalCount: 0 },
+      pushedAt: PUSHED,
       defaultBranchRef: {
         target: {
           __typename: "Commit",
@@ -154,7 +155,7 @@ const answerWith = (body: unknown) =>
   });
 
 describe("the default branch", () => {
-  test("one request gives the last commit, the number of commits, the number of open issues, and the ID and size of each known file", async () => {
+  test("one request gives the last commit, the number of commits, the number of open issues, the last push, and the ID and size of each known file", async () => {
     const texts = Object.fromEntries(ADR_PATHS.map((path, index) => [path, "é".repeat(index)]));
     const files = push(texts);
     fake.control.putContent({ repository: repositoryId, items: [{ title: "Open" }] });
@@ -163,6 +164,7 @@ describe("the default branch", () => {
       lastCommit: { sha: expect.stringMatching(/^[0-9a-f]{40}$/) as string, at: new Date(PUSHED) },
       commits: 3,
       openIssues: 1,
+      pushedAt: new Date(PUSHED),
       files,
     });
     // An empty file is there, and its size is 0. The size is in bytes.
@@ -266,6 +268,17 @@ describe("the default branch", () => {
     expect((await read()).openIssues).toBe(2);
   });
 
+  test("nobody has pushed yet, or the last push was to another branch", async () => {
+    answerWith(answer(null, { pushedAt: null, defaultBranchRef: null }));
+    expect(await read()).toMatchObject({ pushedAt: null, lastCommit: null });
+    const later = "2026-12-21T10:00:00Z";
+    answerWith(answer(null, { pushedAt: later }));
+    expect(await read()).toMatchObject({
+      pushedAt: new Date(later),
+      lastCommit: { at: new Date(PUSHED) },
+    });
+  });
+
   test("a renamed default branch is still the default branch", async () => {
     const files = push({ "ROADMAP.md": "# Plan" });
     const before = await read();
@@ -328,6 +341,8 @@ describe("what fails the read", () => {
     ["a commit without a time", () => answer(null, commit({ committedDate: MARKER }))],
     ["no number of commits", () => answer(null, commit({ history: null }))],
     ["no number of issues", () => answer(null, { openIssues: null })],
+    ["a last push of another form", () => answer(null, { pushedAt: MARKER })],
+    ["no word on the last push", () => answer(null, { pushedAt: undefined })],
     ["a file that the answer leaves out", () => answer(null, commit({ file3: undefined }))],
     ["a file ID of another form", () => answer({ mode: REGULAR, object: blob({ oid: MARKER }) })],
     ["a file without a size", () => answer({ mode: REGULAR, object: blob({ byteSize: null }) })],

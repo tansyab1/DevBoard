@@ -39,7 +39,7 @@ In `specs/requirements.md`: R-002 "Choosing another account" and "No way to the 
 
 ## 6. Tasks (draft)
 - [x] Edit the approved texts
-- [ ] S-1 and S-2: T-171; the live check is in T-136
+- [x] S-1 and S-2: T-171 is built; the live check is still open, in T-136
 - [ ] S-3: T-053, T-157, T-059, T-061, T-154, T-099, T-101
 - [ ] S-4: T-169
 - [ ] S-5: T-053, T-157

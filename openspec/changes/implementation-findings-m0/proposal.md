@@ -501,7 +501,7 @@ After the decision, for the accepted items only. Two new tasks were needed: T-16
 - [x] Edit the approved texts named in §2, through the architecture and specification stages
 - [ ] IF-4: change `specs/tasks.md` and `tools/stubs/check.test.ts` in one commit (T-168)
 - [x] IF-8: before T-011 starts
-- [ ] IF-5a, and the 10 seconds of IF-5b: change the Caddyfile, which allows 60 seconds today (T-160)
+- [x] IF-5a, and the 10 seconds of IF-5b: change the Caddyfile, which allowed 60 seconds before (T-160, 08649fd)
 - [x] **[Added 2026-12-24]** IF-5b: correct the notes for T-011 and T-022 in `docs/reports/implementation-report.md`
 - [x] IF-1: before T-042 is finished; the live steps go into the checklist of T-136
 - [x] Check dependencies, shared files and the wiring table of `tasks.md` again. It says that a script did this, but we did not find that script in the repository

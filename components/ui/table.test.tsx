@@ -147,7 +147,7 @@ describe("Table header", () => {
     const [header] = screen.getAllByRole("rowgroup");
     expect(header).toHaveClass(
       "sticky",
-      "top-(--shell-top-bar-height)",
+      "top-[calc(var(--shell-top-bar-height)+var(--border-width-hairline))]",
       "z-(--z-sticky)",
       "bg-background",
     );
@@ -190,6 +190,18 @@ describe("Table header", () => {
     const header = screen.getByRole("columnheader", { name: "App" });
     expect(header).toHaveAttribute("aria-sort", "ascending");
     expect(within(header).getByRole("button")).toBeInTheDocument();
+  });
+});
+
+describe("Table lines", () => {
+  // Collapsed borders make a row lower beside a spacer row (docs/spikes/overview-table.md).
+  it("belong to the cells, because the borders do not collapse", () => {
+    render(<Apps />);
+
+    expect(screen.getByRole("table")).toHaveClass("border-separate", "border-spacing-0");
+    expect(screen.getAllByRole("row")[1]).toHaveClass("in-[tbody]:not-last:*:border-b");
+    const [, , footer] = screen.getAllByRole("rowgroup");
+    expect(footer).toHaveClass("[&>tr:first-child>*]:border-t");
   });
 });
 

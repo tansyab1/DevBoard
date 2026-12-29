@@ -28,6 +28,13 @@
   }
 }
 
+/* S2: the header row of the table. Below this width the cards show. */
+@variant md {
+  :root:has([data-slot="overview-table"]) {
+    --sticky-extra: var(--table-header-height);
+  }
+}
+
 /* 400 px or less: at 400% zoom or on a phone on its side, bars would cover most of the page. */
 @media (max-height: --spacing(100)) {
   :root {

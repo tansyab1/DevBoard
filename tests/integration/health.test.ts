@@ -132,6 +132,11 @@ describe("readiness", () => {
     const { $client: pool } = connectWebTo((await postgres.createDatabase()).appUrl);
     const size = pool.options.max;
     const clients = await Promise.all(Array.from({ length: size }, () => pool.connect()));
+    const releaseAll = () => {
+      for (const client of clients.splice(0)) client.release();
+    };
+    // Also if the test fails, because the pool cannot end before that.
+    cleanUps.push(releaseAll);
     holdTime();
 
     const answers = Promise.all([get("/readyz"), get("/readyz")]);
@@ -142,7 +147,7 @@ describe("readiness", () => {
     vi.useRealTimers();
 
     // The check still waits, gets this connection late, and gives it back.
-    for (const client of clients) client.release();
+    releaseAll();
     await vi.waitUntil(() => pool.waitingCount === 0 && pool.idleCount === size);
     expect(pool.totalCount).toBe(size);
     await expectStatus(await get("/readyz"), "/readyz", 200);

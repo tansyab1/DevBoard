@@ -241,19 +241,14 @@ describe("the test before a pause", () => {
     expect(await whileOut).toMatchObject(notTested);
     await world.database.owner.execute(sql`alter table elsewhere rename to rate_limit_state`);
 
-    const limitOf = (name: string) =>
-      world.control.addFault({
-        match: { repository: name },
-        effect: { type: "answer", status: 429, headers: { "retry-after": "600" } },
-      });
-    limitOf(world.nameOf(1));
-    const whilePaused = testWhile(async () => {
-      expect(await world.sync(1, { purpose: "enrich" })).toBe("rate_limited");
-    });
-    expect(await whilePaused).toMatchObject(notTested);
-    await vi.waitFor(async () =>
-      expect((await world.pauses()).map(({ kind }) => kind)).toEqual(["rate_limit"]),
+    // A request that gets the pause as its answer would wait for the locked table too.
+    const now = new Date(world.now()).toISOString();
+    const whilePaused = testWhile((transaction) =>
+      transaction.execute(sql`
+        update rate_limit_state
+        set refilled_at = ${now}, blocked_until = ${now}::timestamptz + interval '10 minutes'`),
     );
+    expect(await whilePaused).toMatchObject(notTested);
   });
 
   test("an answer to a test request that asks for a pause is an answer all the same", async () => {

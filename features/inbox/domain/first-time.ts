@@ -15,3 +15,9 @@ export const isFirstTimeContributor = (earlier: readonly EarlierItem[] | null): 
  * Named assumption, because ADR-0005 has no limit for this check.
  */
 export const AUTHORS_PER_JOB = 20;
+
+/**
+ * How many searches of one job may fail for their authors alone and be tried again by the next job. They take no
+ * place from the others. The limit ends a job while GitHub answers for the repository, but for no author.
+ */
+export const FAILURES_PER_JOB = 5;

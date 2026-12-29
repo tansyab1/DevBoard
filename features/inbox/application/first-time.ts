@@ -4,20 +4,19 @@ import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { activityItems, githubUsers } from "@/platform/db/schema";
-import { GatewayError, type GatewayErrorCode, type GithubGateway } from "@/platform/github/gateway";
+import {
+  GatewayError,
+  isOutageFailure,
+  type GatewayErrorCode,
+  type GithubGateway,
+} from "@/platform/github/gateway";
 import { earlierItemsOf, readItemsOfAuthor } from "@/platform/github/graphql";
 import { requireRepository, type RepositoryOptions } from "@/platform/github/graphql/repository";
-import { AUTHORS_PER_JOB, isFirstTimeContributor } from "../domain/first-time";
+import { AUTHORS_PER_JOB, FAILURES_PER_JOB, isFirstTimeContributor } from "../domain/first-time";
 import { isWaitingItem } from "./ports/waiting";
 
-/**
- * A failed search that can be the fault of its author, if GitHub still answers for the repository. Every other
- * error, such as an empty budget, would meet the next author as well.
- */
-const CAN_CONCERN_ONE_AUTHOR: ReadonlySet<GatewayErrorCode> = new Set([
-  "network",
-  "timeout",
-  "server_error",
+/** The answer for an author that the same question would get again. */
+const FINAL_FAILURES: ReadonlySet<GatewayErrorCode> = new Set([
   "refused",
   "invalid_response",
   "invalid_request",
@@ -51,12 +50,12 @@ interface Candidate {
  * Who of the waiting items is a first-time contributor (R-027, ADR-0005). In the job and not in the sync,
  * because it costs a request for each author.
  *
- * Each author is looked up once: the answer is stored, and `null` means that nobody has looked. The author of the
+ * Each author gets one answer: it is stored, and `null` means that nobody has looked. The author of the
  * oldest item comes first, so no new item delays anybody. No request is sent for an item that needs no answer, for
  * an author without an account, or if what is stored here gives the answer.
  *
- * Limits: an author whose search failed for himself gets no badge and is not asked for again. A repository that
- * loses its name to another one between the question for it and the last search is not noticed.
+ * Limits: 5 authors of one app whose searches always time out would keep the others behind them waiting. A
+ * repository that loses its name to another one between the question for it and the last search is not noticed.
  */
 export async function refreshFirstTime(check: FirstTimeCheck): Promise<void> {
   const { gateway, request, appId } = check;
@@ -66,14 +65,22 @@ export async function refreshFirstTime(check: FirstTimeCheck): Promise<void> {
     candidates.filter(({ id, isFirstTime }) => isFirstTime === null && !answers.has(id)),
     ({ author }) => author,
   );
-  const authors = [...unknown.keys()].filter((author) => author !== null).slice(0, AUTHORS_PER_JOB);
+  const authors = [...unknown.keys()].filter((author) => author !== null);
 
   let failure: { readonly error: unknown } | undefined;
   try {
     // Before the searches, whose lists do not say whose they are: another repository can have got the name.
     if (authors.length > 0) await requireRepository(gateway, request);
+    let answered = 0;
+    let failed = 0;
     for (const author of authors) {
-      const items = await searchFor(check, author);
+      if (answered === AUTHORS_PER_JOB) break;
+      const items = await searchFor(check, author, failed + 1 < FAILURES_PER_JOB);
+      if (items === "later") {
+        failed += 1;
+        continue;
+      }
+      answered += 1;
       for (const item of unknown.get(author) ?? []) {
         answers.set(item.id, isFirstTimeContributor(earlierItemsOf(items, item)));
       }
@@ -96,20 +103,28 @@ function answerFromHere(item: Candidate): (readonly [string, boolean])[] {
   return isOver ? [[id, false]] : [];
 }
 
-/** `null` if the items of this author cannot be known. Fails if the next author would fare no better. */
-async function searchFor({ gateway, request }: FirstTimeCheck, author: string) {
+/**
+ * `null` if the items of this author cannot be known, and `later` if another job may know them. Fails if the
+ * next author would fare no better: GitHub does not answer for the repository either, or the budget is empty.
+ */
+async function searchFor(
+  { gateway, request }: FirstTimeCheck,
+  author: string,
+  mayFail: boolean,
+): Promise<Awaited<ReturnType<typeof readItemsOfAuthor>> | "later"> {
   request.signal.throwIfAborted();
   try {
     return await readItemsOfAuthor(gateway, { ...request, author });
   } catch (error) {
     request.signal.throwIfAborted();
-    if (!(error instanceof GatewayError && CAN_CONCERN_ONE_AUTHOR.has(error.code))) throw error;
+    const isFinal = error instanceof GatewayError && FINAL_FAILURES.has(error.code);
+    if (!isFinal && !(mayFail && isOutageFailure(error))) throw error;
     const isAnswering = await requireRepository(gateway, request).then(
       () => true,
       () => false,
     );
     if (!isAnswering) throw error;
-    return null;
+    return isFinal ? null : "later";
   }
 }
 

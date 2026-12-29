@@ -250,25 +250,24 @@ describe("when something goes wrong", () => {
     expect(await badges()).toEqual([2]);
   });
 
-  /** A gateway in which the searches for one author fail, and with `isOut` everything after them. */
-  const failing = (author: string, code: GatewayErrorCode, isOut = false) => {
+  /** A gateway in which the searches for these authors fail, and with `isOut` everything after them. */
+  const failing = (authors: readonly string[], code: GatewayErrorCode, isOut = false) => {
     let hasFailed = false;
     return world.watched({
       asked: (_, request) => {
         const creator = "route" in request ? request.parameters?.creator : undefined;
-        if (creator !== author && !(isOut && hasFailed)) return;
+        if (!authors.includes(String(creator)) && !(isOut && hasFailed)) return;
         hasFailed = true;
         throw new GatewayError(code);
       },
     });
   };
 
-  test.each(["timeout", "network", "server_error", "invalid_response", "refused"] as const)(
+  test.each(["invalid_response", "refused", "invalid_request"] as const)(
     "%s for one author stops nobody else, and he is not asked for again",
     async (code) => {
       await given([issueOf(1, "broken", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
-      const gateway = failing("broken", code);
-      await expect(enrich(gateway)).resolves.toBeUndefined();
+      await expect(enrich(failing(["broken"], code))).resolves.toBeUndefined();
       expect([await badges(), await stateOf(1)]).toEqual([[2, 3], false]);
       creators();
       await enrich();
@@ -276,9 +275,43 @@ describe("when something goes wrong", () => {
     },
   );
 
+  test.each(["timeout", "network", "server_error"] as const)(
+    "%s for one author stops nobody else, and the next job asks for him again",
+    async (code) => {
+      await given([issueOf(1, "broken", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
+      await expect(enrich(failing(["broken"], code))).resolves.toBeUndefined();
+      expect([await badges(), await stateOf(1)]).toEqual([[2, 3], null]);
+      creators();
+      await enrich();
+      expect([creators(), await badges()]).toEqual([["broken"], [1, 2, 3]]);
+    },
+  );
+
+  test("authors who always fail take no place from the others", async () => {
+    const broken = ["broken-1", "broken-2", "broken-3", "broken-4"];
+    const authors = [...broken, ...Array.from({ length: 25 }, (_, index) => `person-${index}`)];
+    await given(authors.map((author, index) => issueOf(index + 1, author, 40 - index)));
+    const gateway = failing(broken, "timeout");
+    creators();
+    await enrich(gateway);
+    expect(creators()).toEqual(authors.slice(4, 24));
+    await enrich(gateway);
+    expect(creators()).toEqual(authors.slice(24));
+    expect(await badges()).toHaveLength(25);
+  });
+
+  test("after 5 such failures the job stops and fails, and keeps what it has found", async () => {
+    const broken = ["broken-1", "broken-2", "broken-3", "broken-4", "broken-5"];
+    const authors = ["first", ...broken, "last"];
+    await given(authors.map((author, index) => issueOf(index + 1, author, 40 - index)));
+    creators();
+    await expect(enrich(failing(broken, "timeout"))).rejects.toThrow();
+    expect([creators(), await badges()]).toEqual([["first"], [1]]);
+  });
+
   test("an outage stops the searches, and leaves the others for the next job", async () => {
     await given([issueOf(1, "first", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
-    await expect(enrich(failing("second", "server_error", true))).rejects.toThrow();
+    await expect(enrich(failing(["second"], "server_error", true))).rejects.toThrow();
     // What was found before it is kept, and the other parts of the job go on.
     expect([await stateOf(1), await stateOf(2), await stateOf(3)]).toEqual([true, null, null]);
     expect(world.logged.join("\n")).toContain('"step":"first_time"');
@@ -295,7 +328,7 @@ describe("when something goes wrong", () => {
     "%s stops the searches at once",
     async (code) => {
       await given([issueOf(1, "first", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
-      await expect(enrich(failing("second", code))).rejects.toThrow();
+      await expect(enrich(failing(["second"], code))).rejects.toThrow();
       expect(creators()).toEqual(["first"]);
       expect([await stateOf(1), await stateOf(2), await stateOf(3)]).toEqual([true, null, null]);
     },

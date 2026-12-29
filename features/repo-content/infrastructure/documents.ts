@@ -1,6 +1,7 @@
 import "server-only";
-import { and, eq, inArray, isNotNull, like, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import { z } from "zod";
 import type { SanitisedHtml } from "@/lib/sanitised-html";
 import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
@@ -11,6 +12,7 @@ import {
   requireRepository,
   type DefaultBranch,
   type KnownFile,
+  type KnownPath,
   type RepositoryOptions,
 } from "@/platform/github/graphql/repository";
 import { readBlob } from "@/platform/github/reads";
@@ -29,7 +31,8 @@ import {
 
 type Row = typeof repoDocuments.$inferSelect;
 type Rendered = Pick<Row, "html" | "rendererVersion" | "warningCode">;
-type StoredFile = Rendered & Pick<Row, "path" | "blobSha" | "byteSize" | "source">;
+type Processed = Rendered & Pick<Row, "source">;
+type StoredFile = Processed & Pick<Row, "path" | "blobSha" | "byteSize">;
 
 /** What `storeDocuments()` writes about one app. A file that is in none of the lists stays as it is. */
 export interface PreparedDocuments {
@@ -38,8 +41,8 @@ export interface PreparedDocuments {
   readonly documents: readonly StoredFile[];
   /** Paths where the repository has no file. */
   readonly gone?: readonly string[];
-  /** New HTML for stored files. It is written only if the file is still this one. */
-  readonly rendered?: readonly (Rendered & Pick<Row, "path" | "blobSha">)[];
+  /** What was made anew of stored texts. It is written only if the file is still this one. */
+  readonly remade?: readonly (Processed & Pick<Row, "path" | "blobSha">)[];
   /** New HTML for the notes of stored releases. It is written only if the notes are still these. */
   readonly notes?: readonly (Rendered & { readonly releaseId: number; readonly source: string })[];
 }
@@ -51,6 +54,28 @@ export interface PrepareOptions extends RepositoryOptions {
 }
 
 const isMarkdown = (path: string): boolean => path.endsWith(".md");
+
+/**
+ * JSON files of which only these fields are stored, as JSON (ADR-0006). A missing field is no mistake. Raise
+ * `version` with every change of `fields`: the files are then fetched again, because the stored text lacks
+ * what was not known before. It is stored as `renderer_version`, which is empty for a text as it was read.
+ */
+const JSON_FILES: Partial<
+  Record<KnownPath, { readonly version: number; readonly fields: z.ZodObject }>
+> = {
+  // FR-16: the name of the npm package, unless it is private.
+  "package.json": {
+    version: 1,
+    fields: z.object({ name: z.string().optional(), private: z.boolean().optional() }),
+  },
+};
+/** NR-010 asks for a warning at 10,000 nested lists. A manifest needs fewer than ten levels. */
+const DEEPEST_JSON = 100;
+
+/** The version of what is made of a file, or `null` if its text is stored as it is. */
+const versionOf = (path: KnownPath): number | null =>
+  isMarkdown(path) ? RENDERER_VERSION : (JSON_FILES[path]?.version ?? null);
+
 /** For links in a text whose commit is not known. GitHub leads it to the default branch. */
 const DEFAULT_BRANCH = "HEAD";
 const isOutdated = (version: PgColumn): SQL => sql`${version} is distinct from ${RENDERER_VERSION}`;
@@ -70,7 +95,7 @@ export async function prepareDocuments(
   const { appId, branch } = options;
   const files = branch
     ? await prepareFiles(db, gateway, options, branch)
-    : { documents: [], rendered: await renderStoredFiles(db, options) };
+    : { documents: [], remade: await remakeStoredFiles(db, options) };
   return { appId, ...files, notes: await renderStoredNotes(db, options) };
 }
 
@@ -97,7 +122,7 @@ async function prepareFiles(
 async function prepareFile(
   gateway: GithubGateway,
   options: PrepareOptions,
-  { path, ref, file }: { readonly path: string; readonly ref: string; readonly file: KnownFile },
+  { path, ref, file }: { readonly path: KnownPath; readonly ref: string; readonly file: KnownFile },
   stored: Row | undefined,
 ): Promise<StoredFile> {
   const identity = { path, blobSha: file.sha, byteSize: file.byteSize };
@@ -106,25 +131,67 @@ async function prepareFile(
     const warningCode = file.byteSize > MAX_SOURCE_BYTES ? "too_large" : "failed";
     return { ...identity, source: null, html: null, rendererVersion: null, warningCode };
   }
-  const isKnown = stored?.blobSha === file.sha && !lacksDownload(stored);
-  const isCurrent = !isMarkdown(path) || stored?.rendererVersion === RENDERER_VERSION;
-  if (isKnown && (isCurrent || stored.source === null)) return stored;
+  const known = stored?.blobSha === file.sha ? stored : undefined;
+  if (known && isDone(known, versionOf(path))) return known;
 
-  const read = isKnown ? stored : await download(gateway, options, file);
-  if (read.source === null || !isMarkdown(path)) {
-    const { source, warningCode } = read;
-    return { ...identity, source, html: null, rendererVersion: null, warningCode };
-  }
-  return {
-    ...identity,
-    source: read.source,
-    ...(await render(read.source, options, { ref, path })),
-  };
+  const read = known && isWhole(known) ? known : await download(gateway, options, file);
+  return { ...identity, ...(await processText(read, options, { path, ref })) };
 }
 
 /** A download that failed is tried again whenever the files are read. One over 1 MB has nothing to try. */
-const lacksDownload = ({ source, warningCode }: Row): boolean =>
-  source === null && warningCode !== ("too_large" satisfies MarkdownWarning);
+const isDone = ({ source, rendererVersion, warningCode }: Row, version: number | null): boolean =>
+  source === null && rendererVersion === null
+    ? warningCode === ("too_large" satisfies MarkdownWarning)
+    : rendererVersion === version;
+
+/** Whether the stored text is still the whole file. */
+const isWhole = ({ path, source, rendererVersion }: Row): boolean =>
+  source !== null && (isMarkdown(path) || rendererVersion === null);
+
+type Text = Pick<Row, "source" | "warningCode">;
+
+async function processText(
+  { source, warningCode }: Text,
+  options: PrepareOptions,
+  place: { readonly path: KnownPath; readonly ref: string },
+): Promise<Processed> {
+  if (source !== null && isMarkdown(place.path)) {
+    return { source, ...(await render(source, options, place)) };
+  }
+  const json = JSON_FILES[place.path];
+  if (source === null || !json) return { source, html: null, rendererVersion: null, warningCode };
+  const kept = keepFields(source, json.fields);
+  return {
+    source: kept,
+    html: null,
+    rendererVersion: json.version,
+    warningCode: kept === null ? "failed" : null,
+  };
+}
+
+/** `null` if the text does not fit. Why is not said, because the errors of both parsers quote it. */
+function keepFields(text: string, fields: z.ZodObject): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const checked = fields.safeParse(value);
+  return checked.success && !isTooDeep(value) ? JSON.stringify(checked.data) : null;
+}
+
+/** Without recursion, because the text decides how deep it goes. */
+function isTooDeep(value: unknown): boolean {
+  let level: unknown[] = [value];
+  for (let depth = 0; depth <= DEEPEST_JSON; depth++) {
+    level = level.flatMap((item) =>
+      typeof item === "object" && item !== null ? Object.values<unknown>(item) : [],
+    );
+    if (level.length === 0) return false;
+  }
+  return true;
+}
 
 /** What says something about the file, and not about the repository, the connection or a limit. */
 const BAD_FILE: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
@@ -137,7 +204,7 @@ async function download(
   gateway: GithubGateway,
   options: PrepareOptions,
   { sha, byteSize }: KnownFile,
-): Promise<{ readonly source: string | null; readonly warningCode: MarkdownWarning | null }> {
+): Promise<Text> {
   try {
     const blob = await readBlob(gateway, { ...options, sha, byteSize });
     return blob.isTooLarge
@@ -165,28 +232,32 @@ async function render(
   };
 }
 
-async function renderStoredFiles(
+/** Rows of a JSON file with an older version are not whole. They wait for the next read of the files. */
+async function remakeStoredFiles(
   db: Database,
   options: PrepareOptions,
-): Promise<PreparedDocuments["rendered"]> {
+): Promise<PreparedDocuments["remade"]> {
   const { appId, path, blobSha, source, rendererVersion } = repoDocuments;
   const rows = await db
-    .select({ path, blobSha, source: sql<string>`${source}` })
+    .select({ path: sql<KnownPath>`${path}`, blobSha, source: sql<string>`${source}` })
     .from(repoDocuments)
     .where(
       and(
         eq(appId, options.appId),
-        like(path, "%.md"),
         isNotNull(source),
-        isOutdated(rendererVersion),
+        or(
+          and(like(path, "%.md"), isOutdated(rendererVersion)),
+          and(inArray(path, Object.keys(JSON_FILES)), isNull(rendererVersion)),
+        ),
       ),
     );
-  const rendered = [];
-  for (const { source: text, ...row } of rows) {
+  const remade = [];
+  for (const row of rows) {
+    const text = { source: row.source, warningCode: null };
     const place = { ref: DEFAULT_BRANCH, path: row.path };
-    rendered.push({ ...row, ...(await render(text, options, place)) });
+    remade.push({ ...row, ...(await processText(text, options, place)) });
   }
-  return rendered;
+  return remade;
 }
 
 async function renderStoredNotes(
@@ -211,7 +282,7 @@ async function renderStoredNotes(
  */
 export async function storeDocuments(
   transaction: LockedTransaction,
-  { appId, documents, gone = [], rendered = [], notes = [] }: PreparedDocuments,
+  { appId, documents, gone = [], remade = [], notes = [] }: PreparedDocuments,
 ): Promise<number> {
   const isOfApp = eq(repoDocuments.appId, appId);
   const { path, blobSha, rendererVersion, warningCode } = repoDocuments;
@@ -227,11 +298,16 @@ export async function storeDocuments(
   const changed = documents.filter((file) => !isSame(file, stored.get(file.path)));
   await upsertFiles(transaction, appId, changed);
 
-  const outdated = rendered.filter((file) => stored.get(file.path)?.blobSha === file.blobSha);
-  for (const { path: name, html, ...made } of outdated) {
+  const outdated = remade.filter((file) => stored.get(file.path)?.blobSha === file.blobSha);
+  for (const { path: name, source, html, ...made } of outdated) {
     await transaction
       .update(repoDocuments)
-      .set({ html, rendererVersion: made.rendererVersion, warningCode: made.warningCode })
+      .set({
+        source,
+        html,
+        rendererVersion: made.rendererVersion,
+        warningCode: made.warningCode,
+      })
       .where(and(isOfApp, eq(path, name)));
   }
   await storeNotes(transaction, appId, notes);

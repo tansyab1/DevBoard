@@ -47,8 +47,8 @@ export const repoDocuments = pgTable(
     html: text(),
     parsed: jsonb().$type<unknown>(),
     /**
-     * Version of what made `html`, also if it failed, so that only another one tries again. Empty if nothing
-     * was made of the file.
+     * Version of the pipeline that made `html`, or of the list of fields that `source` was cut down to. Also
+     * after a failure, so that only another version tries again. Empty if the text is stored as it was read.
      */
     rendererVersion: integer("renderer_version"),
     warningCode: text("warning_code"),
@@ -92,7 +92,10 @@ export const releases = pgTable(
     notesSource: text("notes_source"),
     notesHtml: text("notes_html"),
     url: text().notNull(),
-    /** Version of the pipeline that made `notesHtml`. Empty while there is none. */
+    /**
+     * Version of the pipeline that made `notesHtml`. After a failure it is empty, or the version that tried
+     * again.
+     */
     rendererVersion: integer("renderer_version"),
     /** Why the notes are missing. */
     warningCode: text("warning_code"),

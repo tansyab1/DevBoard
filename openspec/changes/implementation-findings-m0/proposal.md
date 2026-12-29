@@ -5,7 +5,7 @@
 | Author | architect subagent |
 | Date | 2026-12-24 |
 | Type | tech change (corrections of approved ADRs, threat model, requirements and tasks) |
-| Status | **Accepted** by the user on 2026-12-29, all items (§8). The approved documents are not edited yet |
+| Status | **Accepted** by the user on 2026-12-29, all items (§8). The approved documents hold the texts since 2026-12-29. The code follows with the tasks named in §6 |
 | Amended | **2026-12-24, second version.** Only IF-5 and IF-8 changed. The new parts are marked **[Added 2026-12-24]** |
 
 Checked against `build/devboard` at `d061025`. Line numbers refer to that commit. The added parts were checked at `5cc8864`.
@@ -497,13 +497,14 @@ Scenario: The reference is in the log
 IF-4, IF-6 and IF-8 are proved by `pnpm check` and `tools/stubs/check.test.ts`.
 
 ## 6. Tasks (draft)
-No new task. After the decision, for the accepted items only:
-- [ ] Edit the approved texts named in §2, through the architecture and specification stages
-- [ ] IF-4: change `specs/tasks.md` and `tools/stubs/check.test.ts` in one commit
-- [ ] IF-8: before T-011 starts
-- [ ] **[Added 2026-12-24]** IF-5b: correct the notes for T-011 and T-022 in `docs/reports/implementation-report.md`
-- [ ] IF-1: before T-042 is finished; the live steps go into the checklist of T-136
-- [ ] Check dependencies, shared files and the wiring table of `tasks.md` again. It says that a script did this, but we did not find that script in the repository
+After the decision, for the accepted items only. Two new tasks were needed: T-160 and T-168.
+- [x] Edit the approved texts named in §2, through the architecture and specification stages
+- [ ] IF-4: change `specs/tasks.md` and `tools/stubs/check.test.ts` in one commit (T-168)
+- [x] IF-8: before T-011 starts
+- [ ] IF-5a, and the 10 seconds of IF-5b: change the Caddyfile, which allows 60 seconds today (T-160)
+- [x] **[Added 2026-12-24]** IF-5b: correct the notes for T-011 and T-022 in `docs/reports/implementation-report.md`
+- [x] IF-1: before T-042 is finished; the live steps go into the checklist of T-136
+- [x] Check dependencies, shared files and the wiring table of `tasks.md` again. It says that a script did this, but we did not find that script in the repository
 
 ## 7. Risks & rollback
 - **IF-1, sync stops without a real danger.** An App with one extra read permission stops too. This follows R-003; the message says what to do. See Q-2.

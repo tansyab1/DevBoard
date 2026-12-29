@@ -91,6 +91,6 @@ Operating commands: `pnpm dev`, `pnpm db:migrate`, `pnpm db:rollback`, `pnpm db:
 
 ## 5. Rules for repository files
 - `CLAUDE.md`, `LICENSE`, `README.md`, `.gitignore`, `requirements-dev.txt` and `.github/` exist already. Scaffolding merges into them and does not replace them.
-- `docs/product`, `docs/design`, `design/tokens.json`, `docs/architecture` and `standards` are frozen. A change needs a proposal (`CLAUDE.md`, rule 9). The user accepted three proposals on 2026-12-29, and their texts are in these documents now: `implementation-findings-m0`, `document-gaps-m0`, and RF-1 to RF-4 of `outage-and-lifecycle-rules`. Six rows of the last one ("Gaps closed in any case") were not put to the user.
+- `docs/product`, `docs/design`, `design/tokens.json`, `docs/architecture` and `standards` are frozen. A change needs a proposal (`CLAUDE.md`, rule 9). The user accepted several proposals on 2026-12-29, and their texts are in these documents now: `implementation-findings-m0`, `document-gaps-m0`, and RF-1 to RF-4 of `outage-and-lifecycle-rules`. On the same day the user also accepted the rest of the last one except A-SP9 to A-SP12, and `decisions-2026-12-29`.
 - `package.json`, the lockfile, `messages/en.json`, the database schema and the feature index files each have one owner task (`specs/tasks.md`, rules).
 - No secret, real repository name or real login appears in fixtures. Fixtures use `octo-owner` and `marker-*` names.

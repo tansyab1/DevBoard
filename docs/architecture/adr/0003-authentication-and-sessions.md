@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user: B-1 to B-4, E-6 (`openspec/changes/document-gaps-m0`) |
+| Amended | 2026-12-29, accepted by the user: B-1 to B-4, E-6 (`openspec/changes/document-gaps-m0`). Later on the same day, also accepted by the user: "Sign out everywhere" (question dialog, 2026-12-29; `openspec/changes/outage-and-lifecycle-rules`, decided part) and the account picker (answer "yes to both"; `openspec/changes/decisions-2026-12-29`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The DevBoard maintainer can revise it |
 
 ## Context
@@ -24,7 +24,7 @@ Only one configured GitHub account may enter (FR-1). A refused account must not 
 We will use option A.
 
 **Sign-in**
-1. `GET /auth/github/start` creates `state` and a PKCE verifier, stores them in a 10-minute `HttpOnly` cookie, and redirects to GitHub with `code_challenge_method=S256`.
+1. `GET /auth/github/start` creates `state` and a PKCE verifier, stores them in a 10-minute `HttpOnly` cookie, and redirects to GitHub with `code_challenge_method=S256`. Only the button "Sign in with another account" on `/access-denied` also makes it send `prompt=select_account`, so that GitHub shows its account picker. The ordinary sign-in does not.
 2. `GET /auth/github/callback` checks `state`, exchanges the code, calls `GET /user`, then revokes the user token with `DELETE /applications/{client_id}/token`. A failed revoke is logged and does not stop sign-in; the token is already out of memory and expires within 8 hours.
 3. The numeric `id` must equal `OWNER_GITHUB_ID`. A login name is not used, because names can be changed and claimed by someone else.
 4. For any other account, no session row is written. A 60-second `HttpOnly` cookie carries the refused login and avatar URL to `/access-denied`. GitHub may refuse the account first, because the App is private; then this page is never reached, which is also safe. The automated FR-1 test of the page uses the fake GitHub, and a manual check with a second account records what GitHub does (ADR-0002).
@@ -33,7 +33,7 @@ We will use option A.
 - The token is 32 bytes from `crypto.randomBytes`. Only its SHA-256 hash is stored in `sessions`.
 - The cookie is `__Host-devboard_session`: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`. `Max-Age` is the absolute limit, 30 days. The server alone enforces the idle limit.
 - Idle limit 7 days, absolute limit 30 days (assumption A-AR2). The last use is saved at most once an hour, so a session can end up to 1 hour early, never late.
-- Each sign-in creates a new token and deletes the previous session of that browser. Sign-out deletes the row.
+- Each sign-in creates a new token and deletes the previous session of that browser. Sign-out deletes the row. "Sign out everywhere" deletes all rows of `sessions` in one transaction, so every browser is refused at its next request. A notice cookie (`HttpOnly`, 60 seconds) lets the sign-in page confirm it.
 - A sign-in by another account than the stored owner first deletes all sessions, in the same transaction. Otherwise the sessions of a previous owner would count again once `OWNER_GITHUB_ID` has changed.
 - When `APP_URL` is `http`, which only `DEVBOARD_ENV` `development` and `test` allow, the cookie is named `devboard_session`, without the `__Host-` prefix and `Secure`. Production refuses to start unless `APP_URL` is `https` (`architecture.md` §8).
 

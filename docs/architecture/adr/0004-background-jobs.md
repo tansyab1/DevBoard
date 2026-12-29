@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user: RF-1, RF-2, RF-3, F-1 to F-6 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`) |
+| Amended | 2026-12-29, accepted by the user: RF-1, RF-2, RF-3, F-1 to F-6 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`). Later on the same day, also accepted by the user (question dialog, 2026-12-29): outage rows of a killed worker, who writes `worker_state`, `outage_partial`, and when the totals of a day are complete (`openspec/changes/outage-and-lifecycle-rules`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The DevBoard maintainer can revise it |
 
 ## Context
@@ -31,7 +31,7 @@ We will run **pg-boss 12** with a separate `worker` process built from the same 
 | `app-enrich` | After a sync that found changes | `stately`, keyed by `appId` | Contributors, first-time check, closed items of the last 90 days, package versions |
 | `star-backfill` | After import | `stately`, keyed by `appId` | FR-18 history from GitHub's star-history endpoint, 30 weeks per page, resumable by page (ADR-0005) |
 | `daily-snapshot` | 00:10 UTC, and at worker start if the day's rows are missing | `exclusive` | One `metric_snapshots` row per visible app. The first row of an app is written by its import |
-| `maintenance` | 03:30 UTC, and at worker start if the last run is over 24 hours ago | `exclusive` | Totals for every finished day that has none yet, then retention clean-up. A day is finished when its row `totals_done` exists. It is written in the same transaction as the totals. Raw events are deleted only for such days (`architecture.md` §6) |
+| `maintenance` | 03:30 UTC, and at worker start if the last run is over 24 hours ago | `exclusive` | Totals for every finished day that has none yet, then retention clean-up. The totals of a day are complete when its row `totals_done` exists. It is written in the same transaction as the totals. Raw events are deleted only for such days (`architecture.md` §6) |
 
 Rules:
 
@@ -58,7 +58,7 @@ Rules:
   - *Rolling restart:* the old worker gets `SIGTERM`, finishes within 25 seconds and frees the lock; the new one starts about 15 to 20 seconds later. This gap is recorded as a worker stop.
   - *What remains:* a process that is frozen for longer than 15 seconds could send a few more requests when it wakes, before its check ends it. The budget is in the database, and the store rules discard an older result, so no data is harmed.
   - Tested with two workers on PostgreSQL 18: the second stood by; after `kill -9` of the first it had the lock within 2 s and closed the old job 15 s after that. When the server ended the holder's lock connection, the holder exited at once and a third worker took over. The same app never ran twice at once.
-- **Heartbeat and pauses.** The worker writes `worker_state.seen_at` every 10 seconds. When a worker takes the lock, a gap of over 10 seconds since then becomes a `worker_stop` row in `sync_pauses`. The gateway writes `outage` and `rate_limit` rows (ADR-0005). The freshness metric uses them (`architecture.md` §6).
+- **Heartbeat and pauses.** The worker writes `worker_state.seen_at` every 10 seconds. When a worker takes the lock, a gap of over 10 seconds since then becomes a `worker_stop` row in `sync_pauses`. Only the holder of the lock writes `worker_state`; a waiting worker that did so would hide a stop. The gateway writes `outage`, `outage_partial` and `rate_limit` rows (ADR-0005). If a killed worker left an outage row of either kind open, the next worker ends it at the last heartbeat. A `rate_limit` row stays open until the stored time. The freshness metric uses them (`architecture.md` §6).
 - On `SIGTERM` the worker stops fetching and gives active jobs 25 seconds. The process exits after 28 seconds in any case, also when the database is silent. An interrupted scheduled sync is still due, and an interrupted run item is still waiting, so the next tick queues both again. An interrupted webhook sync is covered by the app's next slot.
 - The pg-boss schema is created in the migration step by the owner role. Runtime processes use `migrate: false`.
 

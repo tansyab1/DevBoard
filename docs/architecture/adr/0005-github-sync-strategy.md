@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user: RF-1, E-1 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`) |
+| Amended | 2026-12-29, accepted by the user: RF-1, E-1 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`). Later on the same day, also accepted by the user (question dialog, 2026-12-29): `outage_partial` and the outage rows of a killed worker (`openspec/changes/outage-and-lifecycle-rules`), and the start of the full pass (`openspec/changes/decisions-2026-12-29`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The user chose the star-history source on 2026-12-23. The DevBoard maintainer can revise the rest |
 
 ## Context
@@ -62,7 +62,7 @@ The 10 minutes are a choice that covers different clocks. They are not a measure
 
 An app is therefore synced again at most one period after its last sync, plus the wait for the tick (up to 1 minute) and for a free worker. A fixed delay after the last sync does not work: an import or "Refresh all" gives all apps the same age, they fall due together, and with 200 apps the oldest reached 21.4 minutes in the simulation.
 
-Once every 24 hours an app's scheduled sync ignores the validators and the limit for issues and pull requests. This daily full pass repairs anything a probe missed. It runs in the app's own slot and costs what the table below already assumes, a sync with no `304`.
+Once every 24 hours, counted from the start of the last full pass (`apps.last_full_sync_at`), an app's scheduled sync ignores the validators and the limit for issues and pull requests. This daily full pass repairs anything a probe missed. It runs in the app's own slot and costs what the table below already assumes, a sync with no `304`.
 
 The known paths are `.devboard.yml`, `ROADMAP.md`, `docs/roadmap.md`, `docs/product/roadmap.md`, `docs/product/prd.md`, `docs/ux/user-journeys.md`, `docs/design/ux-spec.md`, `workflow/state.json`, `package.json` and `pyproject.toml`.
 
@@ -95,7 +95,7 @@ All GitHub traffic from the worker goes through one module, `platform/github/gat
 - **Pauses.** During a backoff or an open circuit breaker:
   - Running scheduled syncs end without storing anything. Their apps stay due, their failure count does not change, and they keep their place in the order of the tick: the app whose last attempt started longest ago goes first (`apps.last_attempt_at`). The steps of 1, 2, 4 and 8 minutes in ADR-0004 are only for a failure of one app.
   - Import items wait. A manual refresh waits during a backoff, and fails at once with the code `github_unavailable` during an outage.
-  - The gateway stores the pause in `sync_pauses`: `outage` from the first failed attempt to the first success, `rate_limit` from the response to the time GitHub allows the next request. The end stays empty while the pause lasts. A delay caused only by DevBoard's own 50% budget is not a pause and is not stored.
+  - The gateway stores the pause in `sync_pauses`: `outage` from the first failed attempt to the first success, `outage_partial` for the same time if a test failed while `GET /rate_limit` answered, `rate_limit` from the response to the time GitHub allows the next request. A row can change from `outage` to `outage_partial`, never back. The end stays empty while the pause lasts. The next worker ends an outage row that a killed one left open (ADR-0004). A delay caused only by DevBoard's own 50% budget is not a pause and is not stored.
   - The UI keeps showing cached data with its true age. The stale banner depends on the age alone: it appears when data is more than 30 minutes old (FR-26), not when a pause starts.
 - **Redirects** are followed only to `api.github.com`.
 - **Version:** `X-GitHub-Api-Version: 2026-03-10`. Version `2022-11-28` ends on 2028-03-10.

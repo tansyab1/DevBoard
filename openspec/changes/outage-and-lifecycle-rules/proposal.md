@@ -5,7 +5,7 @@
 | Author | spec-author subagent |
 | Date | 2026-12-23, rewritten 2026-12-24 |
 | Type | tech change (rules of approved ADRs). The part "Decided" follows the PRD change in `openspec/changes/v1-scope-decisions/` |
-| Status | **RF-1 to RF-4 and A-SP2 accepted** by the user on 2026-12-29 (§9). The six gaps "closed in any case" still await review. The approved documents hold RF-1 to RF-4 since 2026-12-29 |
+| Status | **RF-1 to RF-4 and A-SP2 accepted** by the user on 2026-12-29 (§9). The six gaps "closed in any case" and the wording of the decided part were accepted later on the same day. The approved documents hold all of it since 2026-12-29. Still open: A-SP9 to A-SP12 |
 
 ## Summary for the user
 **What you are asked to decide:** four technical changes, RF-1 to RF-4. Each can be accepted or rejected alone.
@@ -69,7 +69,7 @@ The architecture gate left four findings for the specification stage (`docs/repo
 | RF-4 | ADR-0007, "Deadline" | "by the database clock … checks the deadline once more right after it has the lock" | The same, with the function named: `clock_timestamp()`, never `now()`. This also applies to reading the result |
 
 ### Gaps in approved texts that are closed in any case
-Found while writing the tasks. None of them depends on RF-1 to RF-4. Only the row about an import uses another rule than the approved text; the others add what the texts leave open. They were not put to the user and are listed for the review of the architecture change.
+Found while writing the tasks. None of them depends on RF-1 to RF-4. Only the row about an import uses another rule than the approved text; the others add what the texts leave open. The user accepted all six on 2026-12-29 (§9), and the architecture documents hold them now.
 
 | Where | Gap | Rule used | Task |
 |---|---|---|---|
@@ -81,7 +81,7 @@ Found while writing the tasks. None of them depends on RF-1 to RF-4. Only the ro
 | Architecture §6, `instance_state.status` | Names the values, but not who sets them | The first sign-in sets `onboarding`, the first import `active`, "Delete all data" `unconfigured` | T-029, T-060, T-109 |
 
 ### Decided part
-The user decided the substance of these on 2026-12-24 in a question dialog (`openspec/changes/v1-scope-decisions/proposal.md` §2). The wording awaits their review. The architecture documents still hold the old text.
+The user decided the substance of these on 2026-12-24 in a question dialog (`openspec/changes/v1-scope-decisions/proposal.md` §2). The user accepted the wording on 2026-12-29 (§9), and the architecture documents hold it now.
 
 | Where | Before (approved text) | After |
 |---|---|---|
@@ -325,9 +325,10 @@ Scenario: The deadline is checked with the wall clock
 
 ## 7. Tasks (draft)
 - [x] User decides on RF-1 to RF-4, with A-SP2
-- [ ] User reviews the wording of the decided part, and A-SP9 to A-SP12
+- [x] User reviews the wording of the decided part
+- [ ] User decides on A-SP9 to A-SP12
 - [x] After acceptance: update the sentences of RF-1 to RF-4 in the ADRs and in architecture §6
-- [ ] The sentences of the "Decided part" in ADR-0003 and architecture §6 and §7, after the review of the wording
+- [x] The sentences of the "Decided part" and of the six gaps in ADR-0003 and architecture §6 and §7, after the review of the wording
 - [ ] T-055 repeats the tables of §3 with the real code. If a run within 10% passes 15 minutes: stop and report
 
 ## 8. Risks & rollback
@@ -344,6 +345,8 @@ Scenario: The deadline is checked with the wall clock
 | User | **RF-2:** accepted. Source: question dialog, answer "Accept all" | 2026-12-29 |
 | User | **RF-3:** accepted (includes A-SP2). Source: question dialog, answer "Accept all" | 2026-12-29 |
 | User | **RF-4:** accepted. Source: question dialog, answer "Accept all" | 2026-12-29 |
-| User | **Gaps closed in any case** (§2, six rows): not put to the user, awaits review with the architecture change | Pending |
+| User | **Gaps closed in any case** (§2, six rows): accepted. Source: second question dialog, answer "Accept all six" | 2026-12-29 |
+| User | **Wording of the decided part** (§2, five rows): accepted. A-SP9 to A-SP12 were not asked. Source: second question dialog, answer "Accept both" | 2026-12-29 |
+| User | **RF-2, clearer sentence:** "The totals of a day are complete when its row `totals_done` exists" replaces "A day is finished when …". Source: the same answer | 2026-12-29 |
 | User | **A-SP1:** a partial GitHub outage is left out like a full one, the true age is always shown, and the time is stored separately. Decided in substance; wording to be reviewed. Source: question dialog, passed on by the coordinator | 2026-12-24 |
 | Orchestrator | **No approval recorded.** No approval command was run | None |

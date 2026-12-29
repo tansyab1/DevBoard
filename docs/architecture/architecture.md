@@ -83,7 +83,7 @@ The ranking is this stage's reading of the PRD. Accessibility is a fixed require
 | FR-25 | `sync` | `webhook_deliveries` | `/api/webhooks/github` |
 | FR-26 | `sync/domain/freshness` | `apps` | `/v1/sync-status` |
 | FR-27 | `sync`, `platform/github` | `rate_limit_state` | `/v1/rate-limits` |
-| FR-28 | `auth`, `settings` | All tables | `/v1/session`, `/v1/instance/deletion` |
+| FR-28 | `auth`, `settings` | All tables | `/v1/session`, `/v1/sessions`, `/v1/instance/deletion` |
 | FR-29 | `settings/ui` | Browser cookie | Server-rendered theme class |
 | FR-30 | `usage` | `usage_events`, `usage_daily_stats` | Server events, `/v1/usage-events` |
 
@@ -201,13 +201,13 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 
 | Entity | Key fields | Indexes and notes |
 |---|---|---|
-| `instance_state` | `status` (unconfigured, onboarding, active), `data_generation`, `last_deletion_id` (UUIDv7, ADR-0007), `next_slot_number`, `sync_interval_minutes`, `include_forks`, `include_archived` | One row. Also the lock that orders deletes and inserts (ADR-0007) |
+| `instance_state` | `status` (unconfigured, onboarding, active), `data_generation`, `last_deletion_id` (UUIDv7, ADR-0007), `next_slot_number`, `sync_interval_minutes`, `include_forks`, `include_archived` | One row. Also the lock that orders deletes and inserts (ADR-0007). The first sign-in sets the status `onboarding`, the first import `active`, and "Delete all data" `unconfigured` |
 | `owner_profile` | `github_user_id`, `login`, `display_name`, `avatar_url` | One row |
 | `sessions` | `token_hash`, `created_at`, `last_seen_at`, `absolute_expires_at` | Unique `token_hash` |
 | `github_connection` | `installation_id`, `account_id`, `repository_selection`, `permissions`, `status` | One row. No token |
 | `granted_repositories` | `github_repo_id`, `full_name`, `is_private`, `is_fork`, `is_archived` | For the import preview. Never holds a purged repository |
 | `excluded_repositories` | `github_repo_id` | One column only (FR-4, A-UX10) |
-| `apps` | `id` (UUID), `github_repo_id`, `owner_login`, `name`, `is_private`, `is_archived`, description, `homepage_url`, topics, licence, counts (stars, forks, open issues, `contributors`, `commits`; empty until they are read), last commit, `config_status`, `config_links`, `visibility`, `hidden_at`, `sync_generation`, `last_synced_at` (start time of the stored sync; also the limit for reading issues and pull requests, ADR-0005), `last_attempt_at` (start of the last attempt, successful or not; the order of the tick), `last_full_sync_at` (last daily full pass), `next_sync_at`, `sync_slot`, `consecutive_failures`, `last_error_code` | Unique `github_repo_id`. Unique `(owner_login, name)`, case-insensitive. `(visibility, next_sync_at)` |
+| `apps` | `id` (UUID), `github_repo_id`, `owner_login`, `name`, `is_private`, `is_archived`, description, `homepage_url`, topics, licence, counts (stars, forks, open issues, `contributors`, `commits`; empty until they are read), last commit, `config_status`, `config_links`, `visibility`, `hidden_at`, `sync_generation`, `last_synced_at` (start time of the stored sync; also the limit for reading issues and pull requests, ADR-0005), `last_attempt_at` (start of the last attempt, successful or not; the order of the tick), `last_full_sync_at` (start time of the last daily full pass), `next_sync_at`, `sync_slot`, `consecutive_failures`, `last_error_code` | Unique `github_repo_id`. Unique `(owner_login, name)`, case-insensitive. `(visibility, next_sync_at)` |
 | `repo_documents` | `app_id`, `path`, `blob_sha`, `byte_size`, `source`, `html`, `parsed`, `renderer_version`, `warning_code` | Unique `(app_id, path)` |
 | `milestones` | `app_id`, `number`, `title`, `progress`, `due_on`, `url` | Open milestones only |
 | `releases` | `app_id`, `github_release_id`, `tag`, `published_at`, `is_prerelease`, `notes_source`, `notes_html`, `renderer_version`, `warning_code`, `url` | `(app_id, published_at DESC)`. Newest 10 kept. `renderer_version` and `warning_code` may be empty and have the types and the check of `repo_documents`. Codes: `too_large`, `too_slow`, `failed` |
@@ -223,7 +223,7 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 | `sync_runs`, `sync_run_items` | Trigger (`scheduled`, `manual`, `webhook`, `import`), scope (`all`, `app`), status, counts; per app: status, `error_code`, duration | `(status, started_at)`; on items `(app_id)` and `(run_id)`. `sync_run_items.app_id` is never empty, because an import creates its apps when it starts, and the items are deleted with their app |
 | `rate_limit_state` | `resource` (rest, graphql), `limit`, `used`, `reset_at`, `blocked_until`, `scheduled_tokens`, `star_tokens`, `refilled_at` | Two rows. The token columns release the budget evenly (ADR-0005) |
 | `worker_state` | `started_at`, `seen_at` | One row, written every 10 seconds while the status is not unconfigured (ADR-0004) |
-| `sync_pauses` | `kind` (worker_stop, outage, rate_limit), `started_at`, `ended_at` | `(started_at)`. `ended_at` is empty while the pause lasts |
+| `sync_pauses` | `kind` (worker_stop, outage, outage_partial, rate_limit), `started_at`, `ended_at` | `(started_at)`. `ended_at` is empty while the pause lasts. `outage_partial`: a test failed while `GET /rate_limit` answered. A row can change from `outage` to `outage_partial`, never back. Both are left out of the 15 minutes |
 | `webhook_deliveries` | `delivery_id`, `event`, `received_at`, `outcome` | Primary key `delivery_id`. No payload. `outcome` accepts only short names of small letters, and the code that writes them keeps the list |
 | `usage_events` | `event`, `occurred_at`, `app_id`, `fields` | `(event, occurred_at)`, `(app_id)` |
 | `usage_daily_stats` | `day`, `metric`, `value` | Primary key `(day, metric)`. Daily totals of the high-volume events. No app ID |
@@ -233,7 +233,7 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 - **Waiting item:** an open community item, not a draft, with no `first_owner_response_at`. It waits since `opened_at`, or since `ready_at` for a PR that left draft.
 - **Owner response:** the first issue comment, review comment or review by the owner after the item was opened.
 - **Published release:** any release that is not a draft, including pre-releases (assumption A-AR3).
-- **Sync error state** (FR-8, FR-26): 3 consecutive failures, or at once for an access error, or a partial outage of GitHub that has lasted 30 minutes. In that last case every visible app shows "Sync failed" with the reason that GitHub isn't responding, and gets the 4 points for a sync error in its attention score; the pause and the tests of ADR-0005 go on. In a partial outage the test requests fail while `GET /rate_limit` answers. A failed manual refresh also reports its own result immediately.
+- **Sync error state** (FR-8, FR-26): 3 consecutive failures, or at once for an access error, or a partial outage of GitHub (`outage_partial`) that has lasted 30 minutes. In that last case every visible app shows "Sync failed" with the reason that GitHub isn't responding, and gets the 4 points for a sync error in its attention score; the pause and the tests of ADR-0005 go on. In a partial outage the test requests fail while `GET /rate_limit` answers. A failed manual refresh also reports its own result immediately.
 - **Active run:** the API shows only runs that the owner started: `import` is `import`, `manual` with `all` is `refresh_all`, `manual` with `app` is `refresh_app`. Runs with the trigger `scheduled` or `webhook` are never the active run.
 - **Response time** (FR-22): the median over items whose first owner response falls inside the window.
 - **Star series** (FR-18): the running sum of `star_history_days` up to the day before the first snapshot, then the daily snapshots. The numbers are never scaled to fit. If GitHub's history adds up to a different total than GitHub's current star count, read at the same moment, the chart says so (ADR-0005, "Total check").
@@ -287,7 +287,7 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 
 **FR-30 metrics stay answerable.** Each night `maintenance` adds up every finished day that has no `totals_done` row, per trigger: completed and failed, and the peak budget share. Queries read raw events for the last 14 days and the totals before that. The p95 of manual refreshes uses the raw events, which are kept for 13 months.
 
-**Freshness metric with its exclusions (G3).** Each tick makes one check and adds it to `usage_daily_stats` at once: `freshness_checks`, and `freshness_passed` if every visible app passes. An app passes if its age, minus the time covered by `sync_pauses` since its `last_synced_at`, is at most 15 minutes. That is the rule of FR-23. Overlapping pauses count once (`range_agg`), and an open one counts until now. `freshness_passed_raw` counts the same without the exclusion, so the effect of pauses stays visible. No check is made while the worker is stopped. A worker stop starts at the last heartbeat, so up to 10 seconds too much can be left out. The query was tried on PostgreSQL 18 with overlapping and open pauses. Delays caused only by DevBoard's own 50% budget are **not** left out, which is the stricter reading of "rate-limit exhaustion" in G3; the user has not yet chosen a reading.
+**Freshness metric with its exclusions (G3).** Each tick makes one check and adds it to `usage_daily_stats` at once: `freshness_checks`, and `freshness_passed` if every visible app passes. An app passes if its age, minus the time covered by `sync_pauses` since its `last_synced_at`, is at most 15 minutes. That is the rule of FR-23. Overlapping pauses count once (`range_agg`), and an open one counts until now. `freshness_passed_raw` counts the same without the exclusion, so the effect of pauses stays visible. These three stay as the strict and the raw value. Two more are counted: `freshness_checks_in_limit` (checks with at most 10% of the apps failing or recovering, at least 1) and `freshness_healthy_passed` (those in which every healthy app passes). G3 is the second divided by the first. No check is made while the worker is stopped. A worker stop starts at the last heartbeat, so up to 10 seconds too much can be left out. The query was tried on PostgreSQL 18 with overlapping and open pauses. Delays caused only by DevBoard's own 50% budget are **not** left out, which is the stricter reading of "rate-limit exhaustion" in G3. The user confirmed this reading on 2026-12-23 (`openspec/changes/v1-scope-decisions` §2).
 
 PostgreSQL has no built-in encryption of its data files, so encryption at rest comes from the host's encrypted disk or the provider's. The deployment stage must check it (SR-16).
 
@@ -311,7 +311,7 @@ PostgreSQL has no built-in encryption of its data files, so encryption at rest c
 | `POST /v1/sync-runs` | `{"scope":"all"}` or `{"scope":"app","appId":"…"}`. `202` with `Location` | FR-24 |
 | `GET /v1/sync-runs/{runId}` | Progress and result | FR-3, FR-24 |
 | `POST /v1/sync-runs/{runId}/retry` | Retry failed apps or resume an import | FR-3, FR-24 |
-| `GET /v1/github-connection` | Installation state and permissions | FR-2 |
+| `GET /v1/github-connection` | Installation state and permissions, and the connection error of the last sync, if there is one | FR-2 |
 | `POST /v1/github-connection/checks` | Look for the installation again. `202` | FR-2 |
 | `GET /v1/import-preview` | Counts for `includeForks`, `includeArchived` | FR-3 |
 | `POST /v1/imports` | Start an import. `202` with `Location` | FR-3 |
@@ -319,6 +319,7 @@ PostgreSQL has no built-in encryption of its data files, so encryption at rest c
 | `GET /v1/rate-limits` | Both limits and the tighter one | FR-27 |
 | `POST /v1/usage-events` | `overview_viewed`, `inbox_item_opened` only | FR-30 |
 | `DELETE /v1/session` | Sign out | FR-28 |
+| `DELETE /v1/sessions` | Sign out everywhere | FR-28 |
 | `POST /v1/instance/deletion` | Delete all data; needs `confirmLogin` and a `deletionId` (UUIDv7) made by the browser. `204`, `422` if the ID is too old, or `503` as for a purge | FR-28 |
 | `GET /v1/instance/deletion/{deletionId}` | `completed`, `running` or `not_completed`, which is given only when the deletion can no longer happen. **No session needed**, holds no other data | FR-28 |
 

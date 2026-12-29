@@ -103,10 +103,9 @@ function partsOf(fullName: string): { readonly ownerLogin: string; readonly name
 }
 
 /**
- * Stores an app for each granted repository that fits the choices and has none, hidden ones included. The
+ * Stores an app for each granted repository that fits the choices and has none, not even a hidden one. The
  * grants and the exclusions are read here, under the lock, so what a purge or an uninstallation has deleted
- * before does not come back. The
- * numbers of the slots come from the row that the caller has locked, so no two apps get the same.
+ * does not come back. The numbers of the slots come from the row that is locked, so no two apps get the same.
  *
  * A repository whose name another app still has is left out. The next reconcile corrects the names and then
  * finds it again, because it asks for what is missing and not for what is new.

@@ -99,8 +99,9 @@ function connectBoth(browser: Duplex, { host, port }: Target, first: Buffer): vo
 
 /**
  * The proxy of the browsers. It connects them to this machine and to nothing else: it refuses every other
- * host, so no request leaves, and keeps its name. Unlike a listener for requests it also sees sockets,
- * workers and `preconnect`.
+ * host that they ask it for, and keeps its name. Unlike a listener for requests it also sees sockets,
+ * workers and `preconnect`. It does not see what asks no proxy, such as WebRTC. That cannot leave the
+ * container, but it can leave a browser on this machine.
  *
  * With `socketPath` it serves the browsers of the container (browsers.ts). Browsers on this machine reach
  * local servers without it.

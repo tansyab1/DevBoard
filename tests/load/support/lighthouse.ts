@@ -7,6 +7,11 @@ import { LoadStack } from "./load-stack";
 /*
  * What Lighthouse measures: a production build in a stack of its own, behind a front that adds the session
  * of the owner. Runs until the standard input closes, and then removes the stack.
+ *
+ * Chromium runs on this machine and drops what it is loading when a container starts or stops. Without a
+ * script the page even gets full marks, so lighthouserc.json also asserts `errors-in-console`, for the worst
+ * run. If it fails, the scores say nothing: the reports in .lighthouseci name the file and the reason, such
+ * as `net::ERR_NETWORK_CHANGED`. Measure again when no other containers start.
  */
 
 /** lighthouserc.json can hold only a fixed address. A second run at the same time fails to start. */

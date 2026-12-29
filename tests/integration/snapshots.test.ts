@@ -13,7 +13,7 @@ import {
 } from "@/tests/support/deletion-race";
 import { dailySnapshot, isSnapshotDue } from "@/worker/handlers/daily-snapshot";
 import { ago, DAY, SCHEDULED, startSyncWorld, type SyncWorld } from "./support/app-sync";
-import { activeInstance, UNTIL } from "./support/jobs";
+import { activeInstance, LOCK, UNTIL } from "./support/jobs";
 import { setupPostgres } from "./support/postgres";
 import { insertApp } from "./support/schema";
 import { runInProcess } from "./support/worker";
@@ -210,6 +210,20 @@ describe("a failure", () => {
     );
     expect(queues).toEqual([{ name: "daily-snapshot", retry_limit: 3 }]);
     expect(JOBS.dailySnapshot.retryLimit).toBe(3);
+  });
+
+  test("the next try waits a minute, so that a restart of the database does not use up all", async () => {
+    vi.mocked(snapshotPort.writeSnapshot).mockRejectedValueOnce(new Error("no connection"));
+    await world.jobs.work(dailySnapshot(world.context));
+    await writeWithLock(world.app, LOCK, (tx) => world.jobs.send(tx, JOBS.dailySnapshot, null));
+    const waiting = await vi.waitUntil(async () => {
+      const { rows: found } = await world.owner.execute<{ seconds: number }>(sql`
+        select extract(epoch from start_after - now())::double precision as seconds
+        from pgboss.job where name = 'daily-snapshot' and state = 'retry'`);
+      return found[0];
+    }, UNTIL);
+    expect(waiting.seconds).toBeGreaterThan(45);
+    expect(waiting.seconds).toBeLessThanOrEqual(60);
   });
 
   test("an old snapshot is no reason to write", async () => {

@@ -30,6 +30,7 @@ export function bossSettings(process: JobProcess): Omit<ConstructorOptions, "db"
 export const RETENTION = { deleteAfterSeconds: DAY_SECONDS, retentionSeconds: DAY_SECONDS };
 
 /** What may change on an existing queue. Its policy may not. There is no dead-letter queue. */
-export function queueSettings({ retryLimit, expireInSeconds }: JobSettings): QueueOptions {
-  return { retryLimit, expireInSeconds, ...RETENTION };
+export function queueSettings(job: JobSettings): QueueOptions {
+  const { retryLimit, retryDelaySeconds: retryDelay, expireInSeconds } = job;
+  return { retryLimit, retryDelay, expireInSeconds, ...RETENTION };
 }

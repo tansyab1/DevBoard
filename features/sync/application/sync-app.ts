@@ -6,7 +6,7 @@ import {
   prepareDocuments,
   storeDocuments,
 } from "@/features/repo-content/application";
-import { queueStarBackfill } from "@/features/trends/application";
+import { queueStarBackfill, startTrends } from "@/features/trends/application";
 import { recordUsageEvent } from "@/features/usage/application";
 import type { Database } from "@/platform/db";
 import {
@@ -441,7 +441,8 @@ async function readAndStore<S extends Start>(
     const observations = result.issues.items.map(observationOf);
     await storeWaitingState(transaction, { appId, observations });
     await results.writeResult(transaction, start, { kind: "succeeded", isFullPass });
-    // Jobs come last (plan.md §4.2).
+    // Jobs come last (plan.md §4.2). This one is only for the first sync (ADR-0005).
+    await startTrends(transaction, { appId, jobs });
     if (hasChanges(result)) await jobs.send(transaction, JOBS.appEnrich, { appId });
     if (isFullPass) await queueStarBackfill(transaction, { appId });
   });

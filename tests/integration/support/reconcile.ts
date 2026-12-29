@@ -40,6 +40,11 @@ export let world: SyncWorld;
 export let ids: readonly number[];
 export let appIds: readonly string[];
 
+/** For a test that starts its own world. */
+export function setWorld(started: SyncWorld): void {
+  world = started;
+}
+
 /** Before each test. The three above are new then. */
 export async function setUp(postgres: TestPostgres): Promise<void> {
   world = await startSyncWorld(postgres, 3);

@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
 import type { SanitisedHtml } from "@/lib/sanitised-html";
 import type { Database } from "@/platform/db";
@@ -55,26 +56,48 @@ export interface PrepareOptions extends RepositoryOptions {
 
 const isMarkdown = (path: string): boolean => path.endsWith(".md");
 
+/** The limit of npm. PyPI documents none. `features/packages` checks the whole form of a name. */
+const MAX_NAME = 214;
+const packageName = z
+  .string()
+  .max(MAX_NAME)
+  .regex(/^\P{Cc}*$/u)
+  .optional();
+
+interface Manifest {
+  readonly version: number;
+  /** Throws if the text is not in the format. */
+  readonly parse: (text: string) => unknown;
+  readonly fields: z.ZodObject;
+}
+
 /**
- * JSON files of which only these fields are stored, as JSON (ADR-0006). A missing field is no mistake. Raise
- * `version` with every change of `fields`: the files are then fetched again, because the stored text lacks
- * what was not known before. It is stored as `renderer_version`, which is empty for a text as it was read.
+ * Files of which only these fields are stored, always as JSON (ADR-0006). A missing field is no mistake.
+ * Raise `version` with every change of `fields`: the files are then fetched again, because the stored text
+ * lacks what was not known before. It is stored as `renderer_version`, which is empty for a text as it was
+ * read.
  */
-const JSON_FILES: Partial<
-  Record<KnownPath, { readonly version: number; readonly fields: z.ZodObject }>
-> = {
+const MANIFESTS: Partial<Record<KnownPath, Manifest>> = {
   // FR-16: the name of the npm package, unless it is private.
   "package.json": {
+    version: 2,
+    parse: (text) => JSON.parse(text) as unknown,
+    fields: z.object({ name: packageName, private: z.boolean().optional() }),
+  },
+  // FR-16: the name of the PyPI package.
+  "pyproject.toml": {
     version: 1,
-    fields: z.object({ name: z.string().optional(), private: z.boolean().optional() }),
+    // Without the option, one number over 2^53 anywhere in the file would be an error.
+    parse: (text) => parseToml(text, { integersAsBigInt: "asNeeded" }),
+    fields: z.object({ project: z.object({ name: packageName }).optional() }),
   },
 };
 /** NR-010 asks for a warning at 10,000 nested lists. A manifest needs fewer than ten levels. */
-const DEEPEST_JSON = 100;
+const DEEPEST_MANIFEST = 100;
 
 /** The version of what is made of a file, or `null` if its text is stored as it is. */
 const versionOf = (path: KnownPath): number | null =>
-  isMarkdown(path) ? RENDERER_VERSION : (JSON_FILES[path]?.version ?? null);
+  isMarkdown(path) ? RENDERER_VERSION : (MANIFESTS[path]?.version ?? null);
 
 /** For links in a text whose commit is not known. GitHub leads it to the default branch. */
 const DEFAULT_BRANCH = "HEAD";
@@ -158,22 +181,23 @@ async function processText(
   if (source !== null && isMarkdown(place.path)) {
     return { source, ...(await render(source, options, place)) };
   }
-  const json = JSON_FILES[place.path];
-  if (source === null || !json) return { source, html: null, rendererVersion: null, warningCode };
-  const kept = keepFields(source, json.fields);
+  const manifest = MANIFESTS[place.path];
+  if (source === null || !manifest)
+    return { source, html: null, rendererVersion: null, warningCode };
+  const kept = keepFields(source, manifest);
   return {
     source: kept,
     html: null,
-    rendererVersion: json.version,
+    rendererVersion: manifest.version,
     warningCode: kept === null ? "failed" : null,
   };
 }
 
-/** `null` if the text does not fit. Why is not said, because the errors of both parsers quote it. */
-function keepFields(text: string, fields: z.ZodObject): string | null {
+/** `null` if the text does not fit. Why is not said, because the errors of the parsers quote it. */
+function keepFields(text: string, { parse, fields }: Manifest): string | null {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = parse(text);
   } catch {
     return null;
   }
@@ -184,7 +208,7 @@ function keepFields(text: string, fields: z.ZodObject): string | null {
 /** Without recursion, because the text decides how deep it goes. */
 function isTooDeep(value: unknown): boolean {
   let level: unknown[] = [value];
-  for (let depth = 0; depth <= DEEPEST_JSON; depth++) {
+  for (let depth = 0; depth <= DEEPEST_MANIFEST; depth++) {
     level = level.flatMap((item) =>
       typeof item === "object" && item !== null ? (Object.values(item) as unknown[]) : [],
     );
@@ -232,7 +256,7 @@ async function render(
   };
 }
 
-/** Rows of a JSON file with an older version are not whole. They wait for the next read of the files. */
+/** Rows of a manifest with an older version are not whole. They wait for the next read of the files. */
 async function remakeStoredFiles(
   db: Database,
   options: PrepareOptions,
@@ -247,7 +271,7 @@ async function remakeStoredFiles(
         isNotNull(source),
         or(
           and(like(path, "%.md"), isOutdated(rendererVersion)),
-          and(inArray(path, Object.keys(JSON_FILES)), isNull(rendererVersion)),
+          and(inArray(path, Object.keys(MANIFESTS)), isNull(rendererVersion)),
         ),
       ),
     );

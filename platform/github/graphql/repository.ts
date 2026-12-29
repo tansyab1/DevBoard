@@ -134,10 +134,7 @@ const FILES_FIELDS = KNOWN_PATHS.map(
     `${alias(index)}: file(path: "${path}") { mode object { __typename ... on Blob { oid byteSize isBinary } } }`,
 ).join("\n          ");
 /** GitHub counts 2 connections here, so it costs 1 point. A connection needs `first`, also for its count. */
-const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    databaseId
-    pushedAt
+export const DEFAULT_BRANCH_FIELDS = `pushedAt
     openIssues: issues(states: [OPEN], first: 1) { totalCount }
     defaultBranchRef {
       target {
@@ -149,7 +146,11 @@ const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String
           ${FILES_FIELDS}
         }
       }
-    }
+    }`;
+const DEFAULT_BRANCH_QUERY = `query DefaultBranch($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    ${DEFAULT_BRANCH_FIELDS}
   }
 }`;
 
@@ -202,7 +203,7 @@ const branch = z.looseObject({
     .object({ __typename: z.literal("Commit"), oid: sha, committedDate: time, history: total })
     .and(z.object(Object.fromEntries(KNOWN_PATHS.map((_, index) => [alias(index), file])))),
 });
-const defaultBranchFields = z
+export const defaultBranchFields = z
   .object({ pushedAt: time.nullable(), openIssues: total, defaultBranchRef: branch.nullable() })
   .transform((body) => {
     const commit = body.defaultBranchRef?.target;
@@ -224,6 +225,12 @@ const defaultBranchFields = z
   });
 export type DefaultBranch = Readonly<z.infer<typeof defaultBranchFields>>;
 
+/** Without what else the answer has. */
+export const pickDefaultBranch = (body: DefaultBranch): DefaultBranch => {
+  const { lastCommit, commits, openIssues, pushedAt, files } = body;
+  return { lastCommit, commits, openIssues, pushedAt, files };
+};
+
 /**
  * What a push can change, and the number of open issues, in one request. No file is downloaded: `readBlob()`
  * does that with the ID and the size, and refuses one over 1 MB.
@@ -232,15 +239,11 @@ export async function readDefaultBranch(
   gateway: GithubGateway,
   options: RepositoryOptions,
 ): Promise<DefaultBranch> {
-  const { lastCommit, commits, openIssues, pushedAt, files } = await queryRepository(
-    gateway,
-    options,
-    {
-      operation: "DefaultBranch",
-      query: DEFAULT_BRANCH_QUERY,
-      cost: 1,
-      fields: defaultBranchFields,
-    },
-  );
-  return { lastCommit, commits, openIssues, pushedAt, files };
+  const body = await queryRepository(gateway, options, {
+    operation: "DefaultBranch",
+    query: DEFAULT_BRANCH_QUERY,
+    cost: 1,
+    fields: defaultBranchFields,
+  });
+  return pickDefaultBranch(body);
 }

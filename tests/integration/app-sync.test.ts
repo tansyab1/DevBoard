@@ -199,6 +199,37 @@ const startRun = (kind: "refresh_app" | "import") =>
     startSyncRun(transaction, { kind, appIds: [world.appIdOf()] }),
   );
 
+describe("the requests of the first sync", () => {
+  test("one query reads the branch and the items, and a roadmap file saves the milestones", async () => {
+    world.content({ items: [{ title: "Bug" }], commits: 3, files: ROADMAP });
+    await world.run(SHARED);
+    expect(world.requests()).toEqual([...PROBES.slice(0, 3), "FirstSync", "blob"]);
+  });
+
+  test("when it is behind the push that the probe saw, the validator of the repository is not kept", async () => {
+    world.content({ files: ROADMAP, commits: 1 });
+    push({ "ROADMAP.md": "# New" });
+    const gateway = world.watched({
+      asked: (name) => {
+        if (name === "FirstSync") {
+          world.control.updateRepository({ id: world.repositoryOf(), pushedAt: at(HOUR) });
+        }
+      },
+    });
+    await world.run(SHARED, { gateway });
+    expect((await world.validators()).repository).toEqual({ etag: null, lastModified: null });
+  });
+
+  test("the milestones come after it, and then the ID of the repository is checked again", async () => {
+    world.content({ milestones: [{ title: "Beta" }] });
+    await world.run(SHARED);
+    expect(world.requests()).toEqual([
+      ...PROBES.slice(0, 3),
+      ...["FirstSync", "milestone_list", "Repository"],
+    ]);
+  });
+});
+
 describe("what is read again", () => {
   /** GitHub's answer to one query, with other values for these fields of the repository. */
   const withFields = (query: string, fields: object) =>
@@ -354,12 +385,12 @@ describe("what is read again", () => {
 });
 
 describe("the items", () => {
-  const ALL_OPEN = { states: ["OPEN"] };
-  /** Runs a sync and gives the filters of its queries for issues. */
+  /** Runs a sync and gives the filters of its queries for issues, or the name of the query for all open ones. */
   async function askedSince(): Promise<unknown[]> {
     const filters: unknown[] = [];
     const gateway = world.watched({
       asked: (name, request) => {
+        if (name === "FirstSync") filters.push(name);
         if (name === "Issues" && "variables" in request) filters.push(request.variables?.filter);
       },
     });
@@ -373,7 +404,8 @@ describe("the items", () => {
 
   test("items are read from last_synced_at minus 10 minutes, and all open items when it is empty", async () => {
     world.content({ items: [{ title: "Bug", createdAt: at(HOUR) }] });
-    expect(await askedSince()).toEqual([ALL_OPEN]);
+    expect(await askedSince()).toEqual(["FirstSync"]);
+    expect(await world.items()).toHaveLength(1);
     const limit = present((await world.row()).lastSyncedAt).getTime() - 10 * MINUTE;
     comment();
     const since = new Date(limit).toISOString().replace(/\.\d+Z$/, "Z");
@@ -400,7 +432,7 @@ describe("the items", () => {
     await world.setApp({ lastSyncedAt: ago(-5 * HOUR) });
     world.content({ items: [{ title: "Two", number: 2, updatedAt: at(0) }] });
     world.requests();
-    expect(await askedSince()).toEqual([ALL_OPEN]);
+    expect(await askedSince()).toEqual([{ states: ["OPEN"] }]);
     expect(world.requests()).toContain("Issue");
     expect(await world.items()).toMatchObject([{ number: 2 }]);
     expectBetween((await world.row()).lastSyncedAt, Date.now() - MINUTE, Date.now());
@@ -753,6 +785,8 @@ describe("the queues", () => {
       await world.run(SHARED, { gateway });
       return [...found];
     };
+    // The query of the first sync has one attempt anyway.
+    await syncOnce();
     await world.setApp({ consecutiveFailures: 2 });
     expect(await chances()).toEqual([true]);
     await world.setApp({ consecutiveFailures: 3 });

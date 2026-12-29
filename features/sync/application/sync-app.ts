@@ -25,6 +25,7 @@ import { GatewayError, type GithubGateway } from "@/platform/github/gateway";
 import {
   readActivity,
   readActivityItem,
+  readFirstSync,
   type ActivityItem,
   type ActivityOptions,
   type OwnerAccount,
@@ -248,26 +249,72 @@ class RepositoryGoneError extends Error {
   override readonly name = "RepositoryGoneError";
 }
 
-/** The probes, then only what has changed. */
-async function readChanges(source: Source, start: Start, plan: ReadPlan) {
-  const { database, gateway } = source;
-  const { appId, githubRepoId: repositoryId } = start;
-  const { purpose, mayRetry, signal, owner, isFullPass } = plan;
-  const known: Start["validators"] = isFullPass ? {} : start.validators;
+/** The repository, and what the other reads need, because their links have the name of now. */
+async function probeRepository(
+  gateway: GithubGateway,
+  { appId, githubRepoId: repositoryId, repository: stored }: Start,
+  { purpose, mayRetry, signal }: ReadPlan,
+  validator?: Validator,
+) {
   const common = { purpose, mayRetry, signal };
-
   const probe = await readRepository(gateway, {
     ...common,
     repositoryId,
-    repository: { appId, ...start.repository },
-    validator: known.repository,
+    repository: { appId, ...stored },
+    validator,
   }).catch((error: unknown) => {
     throw isNotFound(error) && error.status === NOT_FOUND ? new RepositoryGoneError() : error;
   });
-  // The links of the other answers have the name of now.
-  const { owner: login, name } = probe.isChanged ? probe.data : start.repository;
-  const repository = { appId, owner: login, name };
-  const options = { ...common, repository, repositoryId };
+  const { owner, name } = probe.isChanged ? probe.data : stored;
+  return { probe, options: { ...common, repository: { appId, owner, name }, repositoryId } };
+}
+
+const branchResult = (branch: DefaultBranch): Pick<Result, "branch"> => ({
+  branch: {
+    lastCommitAt: branch.lastCommit?.at ?? null,
+    commits: branch.commits,
+    openIssues: branch.openIssues,
+  },
+});
+
+/**
+ * The first sync of an app: everything, in as few requests as possible, because the import has to read many apps
+ * in 2 minutes (R-005).
+ */
+async function readEverything(source: Source, start: Start, plan: ReadPlan) {
+  const { database, gateway } = source;
+  const { appId } = start;
+  const { probe, options } = await probeRepository(gateway, start, plan);
+  const newest = await readNewestItem(gateway, options);
+  const releases = await readReleases(gateway, options);
+  // REST answers do not say whose they are. This read checks the ID, so it comes after them.
+  const { branch, items } = await readFirstSync(gateway, {
+    ...options,
+    owner: plan.owner,
+  });
+  const milestones = (await hasRoadmapFile(database, appId, branch))
+    ? undefined
+    : await readMilestones(gateway, options);
+  if (milestones) await requireRepository(gateway, options);
+
+  const result: Result = {
+    repository: withoutLatePush(probe, branch),
+    ...branchResult(branch),
+    // Nothing is stored yet, so no stored item can be gone.
+    issues: { probe: newest, changedSince: null, items, gone: [] },
+    releases,
+    ...(milestones && { milestones }),
+  };
+  return { result, documents: { ...options, appId, branch } };
+}
+
+/** The probes, then only what has changed. */
+async function readChanges(source: Source, start: Start, plan: ReadPlan) {
+  const { database, gateway } = source;
+  const { appId } = start;
+  const { owner, isFullPass } = plan;
+  const known: Start["validators"] = isFullPass ? {} : start.validators;
+  const { probe, options } = await probeRepository(gateway, start, plan, known.repository);
 
   const newest = await readNewestItem(gateway, { ...options, validator: known.issues });
   const isChanged = probe.isChanged || newest.isChanged;
@@ -292,13 +339,7 @@ async function readChanges(source: Source, start: Start, plan: ReadPlan) {
 
   const result: Result = {
     repository: withoutLatePush(probe, branch),
-    ...(branch && {
-      branch: {
-        lastCommitAt: branch.lastCommit?.at ?? null,
-        commits: branch.commits,
-        openIssues: branch.openIssues,
-      },
-    }),
+    ...(branch && branchResult(branch)),
     issues: { probe: newest, changedSince, ...changes },
     releases,
     ...(milestones && { milestones }),
@@ -427,7 +468,8 @@ async function readAndStore<S extends Start>(
 ): Promise<Ending> {
   const { appId } = start;
   const { isFullPass } = plan;
-  const { result, documents } = await readChanges({ database, gateway, store }, start, {
+  const read = start.lastSyncedAt ? readChanges : readEverything;
+  const { result, documents } = await read({ database, gateway, store }, start, {
     ...plan,
     signal,
   });

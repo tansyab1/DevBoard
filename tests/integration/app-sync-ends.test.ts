@@ -130,7 +130,7 @@ describe("the repository is not found", () => {
 
   test("a repository that GraphQL does not find any more is looked for too", async () => {
     fill();
-    const gateway = world.interruptedAt(ISSUES, () =>
+    const gateway = world.interruptedAt(`${REPOSITORY}/releases`, () =>
       world.control.removeRepository({ id: world.repositoryOf() }),
     );
     await world.run(SCHEDULED, { gateway });
@@ -187,6 +187,21 @@ describe("another repository gets the old name during the sync", () => {
       items: [{ title: "Other" }],
     });
   }
+
+  test.each([
+    REPOSITORY,
+    ISSUES,
+    `${REPOSITORY}/releases`,
+    "FirstSync",
+    `${REPOSITORY}/milestones`,
+  ])("the first sync stores nothing of it, after %s", async (after) => {
+    fill();
+    const { name } = await world.row();
+    await world.run(SHARED, { gateway: world.interruptedAt(after, () => swap(name)) });
+    expect((await world.row()).lastErrorCode).toBe("github_error");
+    await expectNothingStored();
+    expect(await world.queued(RECONCILE)).toHaveLength(1);
+  });
 
   test.each<[when: string, after: string, before: () => void]>([
     ["nothing has changed until then", ISSUES, () => {}],
@@ -436,6 +451,29 @@ describe("the connection", () => {
 });
 
 describe("what is told about a sync", () => {
+  test("a first sync whose query is too heavy is no failure for the owner", async () => {
+    fill();
+    await startRun("import");
+    const errors = [{ type: "RESOURCE_LIMITS_EXCEEDED", message: MARKER }];
+    world.control.addFault({
+      match: { kind: "graphql" },
+      effect: { type: "answer", status: 200, body: { data: null, errors } },
+      times: 1,
+    });
+    await world.run(SHARED);
+    expect(world.requests()).toEqual([
+      ...["repository", "issue_list", "release_list", "FirstSync"],
+      ...["DefaultBranch", "Issues", "PullRequests", "milestone_list", "Repository", "blob"],
+    ]);
+    expect(await world.items()).toMatchObject([{ title: "Bug" }]);
+    expect(await world.row()).toMatchObject({ consecutiveFailures: 0, lastErrorCode: null });
+    expect(await world.runItems()).toMatchObject([{ trigger: "import", status: "succeeded" }]);
+    const events = (await world.events()).map(({ event }) => event);
+    expect(events).toContain("sync_completed");
+    expect(events).not.toContain("sync_failed");
+    await expectNoTrace(world, MARKER);
+  });
+
   test("a stored sync gives sync_completed and a failed one sync_failed, with trigger and duration", async () => {
     const appId = world.appIdOf();
     const duration = { duration_ms: expect.any(Number) as number };
@@ -489,7 +527,9 @@ describe("what is told about a sync", () => {
     await startRun();
     await world.run(SHARED, { gateway });
     expect(await world.row()).toMatchObject({ consecutiveFailures: 0, lastErrorCode: null });
-    expect((await world.events()).map(({ event }) => event)).toEqual(["sync_completed"]);
+    const events = (await world.events()).map(({ event }) => event);
+    expect(events).toContain("sync_completed");
+    expect(events).not.toContain("sync_failed");
     expect(await failures()).toEqual(before);
   });
 

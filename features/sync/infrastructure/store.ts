@@ -41,6 +41,7 @@ export interface SyncStart {
   /** By the clock of the database. It becomes `last_synced_at`. */
   readonly startedAt: Date;
   readonly lastSyncedAt: Date | null;
+  readonly lastAttemptAt: Date | null;
   readonly lastFullSyncAt: Date | null;
   readonly syncGeneration: number;
   readonly dataGeneration: number;
@@ -106,6 +107,7 @@ export async function readSyncStart(db: Database, appId: string): Promise<SyncSt
       isPrivate: apps.isPrivate,
       startedAt: sql`clock_timestamp()`.mapWith(apps.lastSyncedAt),
       lastSyncedAt: apps.lastSyncedAt,
+      lastAttemptAt: apps.lastAttemptAt,
       lastFullSyncAt: apps.lastFullSyncAt,
       syncGeneration: apps.syncGeneration,
       dataGeneration: instanceState.dataGeneration,
@@ -149,7 +151,7 @@ export async function storeSync(
   const lock = { lock: "key share", generation: start.dataGeneration } as const;
   try {
     const written = await writeWithLock(db, lock, async (transaction): Promise<StoreOutcome> => {
-      const reason = await lockApp(transaction, start);
+      const reason = await lockApp(transaction, start, "lastSyncedAt");
       if (reason) return { outcome: "discarded", reason };
       await storeApp(transaction, start, result);
       await storeItems(transaction, start.appId, result.issues);
@@ -170,13 +172,21 @@ export async function storeSync(
   }
 }
 
-/** Two syncs of one app come one after the other from here on, and a purge waits (ADR-0007, "Late writes"). */
-async function lockApp(transaction: Transaction, start: SyncStart) {
+/**
+ * Two syncs of one app come one after the other from here on, and a purge waits (ADR-0007, "Late writes").
+ * `null`, or why nothing of this sync may be written. `written` is the column that takes the start of the sync
+ * with this write, so it shows whether a newer sync has made the same write.
+ */
+export async function lockApp(
+  transaction: Transaction,
+  start: SyncStart,
+  written: "lastSyncedAt" | "lastAttemptAt",
+): Promise<"app_gone" | "app_hidden" | "newer_sync" | null> {
   const [app] = await transaction
     .select({
       visibility: apps.visibility,
       syncGeneration: apps.syncGeneration,
-      lastSyncedAt: apps.lastSyncedAt,
+      time: apps[written],
     })
     .from(apps)
     .where(eq(apps.id, start.appId))
@@ -187,8 +197,8 @@ async function lockApp(transaction: Transaction, start: SyncStart) {
   }
   // A time after the start is of a newer sync only if it was stored since the start. If it was there before,
   // the clock of the database was set back.
-  const isStoredSince = app.lastSyncedAt?.getTime() !== start.lastSyncedAt?.getTime();
-  const isNewer = app.lastSyncedAt !== null && app.lastSyncedAt > start.startedAt;
+  const isStoredSince = app.time?.getTime() !== start[written]?.getTime();
+  const isNewer = app.time !== null && app.time > start.startedAt;
   return isStoredSince && isNewer ? "newer_sync" : null;
 }
 

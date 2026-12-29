@@ -24,6 +24,7 @@ const address = vi.hoisted(() => {
   const state = {
     path: "/settings/sync",
     pushed: [] as string[],
+    replaced: [] as string[],
     tell: () => listeners.forEach((listener) => listener()),
     go: (path: string) => {
       state.path = path;
@@ -43,6 +44,10 @@ vi.mock("next/navigation", () => ({
       address.pushed.push(path);
       address.go(path);
     },
+    replace: (path: string) => {
+      address.replaced.push(path);
+      address.go(path);
+    },
   }),
 }));
 
@@ -60,7 +65,7 @@ beforeEach(() => {
   address.go = go;
   action.mockReset();
   Object.assign(api, { apps: appsOf(4), answer: undefined });
-  Object.assign(address, { path: "/settings/sync", pushed: [] });
+  Object.assign(address, { path: "/settings/sync", pushed: [], replaced: [] });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(callApi).mockImplementation((async (method: string, _path: string, input: never) => {
     if (method === "patch") {
@@ -677,7 +682,9 @@ describe("actions", () => {
     await user.type(field(), "hide");
     await user.keyboard("{Enter}");
 
-    await waitFor(() => expect(address.pushed).toEqual(["/"]));
+    // "Back" must not lead to the app again.
+    await waitFor(() => expect(address.replaced).toEqual(["/"]));
+    expect(address.pushed).toEqual([]);
     expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toHaveFocus();
     expect(
       await screen.findByText("octo/app-1 hidden. It won't sync until you unhide it."),

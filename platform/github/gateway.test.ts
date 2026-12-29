@@ -8,7 +8,6 @@ import { createOutboundFetch, OutboundError, type OutboundFetch } from "@/platfo
 import { createLogger } from "@/platform/logging";
 import { startFakeGithub, type FakeGithub } from "@/tools/fake-github/server";
 import { createBreaker } from "./breaker";
-import { createBudget } from "./budget";
 import {
   createGateway,
   GatewayError,
@@ -396,7 +395,7 @@ describe("the parts", () => {
   });
 
   test("the stubs let every request pass", async () => {
-    const stubs = createGateway(options());
+    const stubs = createGateway(options(), { ...parts, createProbe, createBreaker });
     await expect(stubs.rest(readRepository())).resolves.toMatchObject({ isChanged: true });
 
     // Without a test that failed, a failure is one of the app.
@@ -415,9 +414,11 @@ describe("the parts", () => {
     await expect(pauses.ended("outage", new Date(NOW))).resolves.toBeUndefined();
     const breakerStub = createBreaker({ ...options(), pauses, probe });
     expect(breakerStub.admit({} as RequestInfo)).toBe(true);
-    await expect(createBudget({ ...options(), pauses }).reserve({} as RequestInfo))
-      .resolves //
-      .toMatchObject({ isGranted: true });
+  });
+
+  test("the budget of the product lets nothing leave without a database", async () => {
+    await expect(createGateway(options()).rest(readRepository())).rejects.toThrow(TypeError);
+    expect(sent()).toBe(0);
   });
 
   test.each([

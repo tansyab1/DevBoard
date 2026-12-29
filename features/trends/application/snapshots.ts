@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { apps, metricSnapshots, starBackfills } from "@/platform/db/schema";
 import { JOBS, type Jobs } from "@/platform/jobs";
@@ -39,8 +39,7 @@ export async function insertStart(
   const [found] = await tx
     .select({ stars: apps.stars, day: sql<string>`(now() at time zone 'utc')::date::text` })
     .from(apps)
-    .leftJoin(starBackfills, eq(starBackfills.appId, apps.id))
-    .where(and(eq(apps.id, appId), isNotNull(apps.stars), isNull(starBackfills.appId)));
+    .where(eq(apps.id, appId));
   if (!found || found.stars === null) return false;
   const { stars, day } = found;
   // Without a star there is no history to read.

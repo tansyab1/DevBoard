@@ -366,6 +366,11 @@ describe("start", () => {
     await insertApp(world.database, { githubRepoId: 50, name: "Repo-2", ownerLogin: "Demo-Owner" });
     expect((await startImport()).total).toBe(1);
     expect(await repositoryIds()).toEqual([1, 50]);
+    // Every interval looks for them again, and uses no slot number for one that stays out.
+    const { nextSlotNumber } = await instance();
+    await later();
+    await later();
+    expect((await instance()).nextSlotNumber).toBe(nextSlotNumber);
     await world.owner.delete(apps).where(eq(apps.githubRepoId, 50));
     await later();
     expect(await repositoryIds()).toEqual([1, 2]);
@@ -549,10 +554,10 @@ describe("later grants", () => {
 
   test("more apps than one statement of PostgreSQL can have", async () => {
     await world.setInstance({ status: "active" });
-    await grant(1, 9_000);
+    await grant(1, 9_500);
     await later();
-    expect(await rows()).toHaveLength(9_000);
-    expect((await instance()).nextSlotNumber).toBe(9_000);
+    expect(await rows()).toHaveLength(9_500);
+    expect((await instance()).nextSlotNumber).toBe(9_500);
   });
 
   test("before the first import nothing is imported", async () => {
@@ -644,21 +649,27 @@ describe("at the same time", () => {
     expect(race.tablesWithRows).toEqual([]);
   });
 
-  test("an import from before a deletion does not start in the instance after it", async () => {
-    await grant(1, 1);
-    afterCheck.mockImplementationOnce(async () => {
-      await deleteWithLock(world.app, async (tx) => {
-        await deleteEverything(tx);
-        await tx.execute(sql`update instance_state set status = 'active'`);
-      });
+  test.each([
+    ["during the body", 0],
+    ["after the last check", 1],
+  ])(
+    "an import from before a deletion does not start in the instance after it: %s",
+    async (_name, checks) => {
       await grant(1, 1);
-      await world.owner.insert(githubConnection).values({ status: "connected" });
-    });
-    // The first check is that of the kit, before the body.
-    afterCheck.mockImplementationOnce(async () => {});
-    expect(await status(send())).toBe(401);
-    expect(await rows()).toEqual([]);
-  });
+      // The first check is that of the kit, before the body.
+      for (let left = checks; left > 0; left--) afterCheck.mockImplementationOnce(async () => {});
+      afterCheck.mockImplementationOnce(async () => {
+        await deleteWithLock(world.app, async (tx) => {
+          await deleteEverything(tx);
+          await tx.execute(sql`update instance_state set status = 'active'`);
+        });
+        await grant(1, 1);
+        await world.owner.insert(githubConnection).values({ status: "connected" });
+      });
+      expect(await status(send())).toBe(401);
+      expect(await rows()).toEqual([]);
+    },
+  );
 
   /** An app of an earlier import, hidden and never synced, that can be purged. */
   const hiddenApp = async (githubRepoId: number) => {

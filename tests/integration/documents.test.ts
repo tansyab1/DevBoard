@@ -372,6 +372,8 @@ describe("a file that cannot be shown", () => {
   });
 });
 
+const nested = (depth: number) => "[".repeat(depth) + "]".repeat(depth);
+
 describe("package.json", () => {
   const PATH = "package.json";
   const MARKER = "never stored";
@@ -397,8 +399,6 @@ describe("package.json", () => {
     expect(await sync(null)).toBe(0);
     expect(downloads()).toBe(0);
   });
-
-  const nested = (depth: number) => "[".repeat(depth) + "]".repeat(depth);
 
   test.each([
     ["no JSON", `{ "name": "${MARKER}" `],
@@ -473,6 +473,71 @@ describe("package.json", () => {
     expect(await sync()).toBe(1);
     expect(downloads()).toBe(1);
     expect(await row(PATH)).toMatchObject({ source: '{"name":"demo"}', rendererVersion: 1 });
+  });
+});
+
+describe("pyproject.toml", () => {
+  const PATH = "pyproject.toml";
+  const MARKER = "never stored";
+  const more = `description = "${MARKER}"\nversion = "1"\n[tool.x]\ny = ["${MARKER}"]\n`;
+  const named = { project: { name: "demo" } };
+  const LONG = MAX_SOURCE_BYTES - 100;
+
+  test.each([
+    ["the name, and nothing beside it", `[project]\nname = "demo"\n${more}`, named],
+    ["a dotted key", 'project.name = "demo"', named],
+    // T-085 decides which names a registry can have.
+    ["any text as a name", '[project]\nname = "Not A Name"', { project: { name: "Not A Name" } }],
+    ["no name", `[project]\n${more}`, { project: {} }],
+    ["no project, as for a tool alone", `[tool.x]\nname = "${MARKER}"`, {}],
+    ["an empty file", "", {}],
+    ["a 64-bit number", '[project]\nname = "demo"\nx = 9007199254740993', named],
+    ["a very long line", `# ${"x".repeat(LONG)}\n[project]\nname = "demo"`, named],
+    ["keys of the prototype", `[__proto__.project]\nname = "${MARKER}"`, {}],
+    ["keys of the constructor", `[constructor.prototype.project]\nname = "${MARKER}"`, {}],
+    ["prototype keys in the project", `[project.__proto__]\nname = "${MARKER}"`, { project: {} }],
+  ])("only the name is stored: %s", async (_, text, kept) => {
+    const { sync, row, fake, downloads } = await setUp({ [PATH]: text });
+    await sync();
+    const { source, warningCode } = present(await row(PATH));
+    expect(JSON.parse(present(source))).toEqual(kept);
+    expect(warningCode).toBeNull();
+    expect({}).not.toHaveProperty("project");
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(await sync(null)).toBe(0);
+    expect(downloads()).toBe(0);
+  });
+
+  test.each([
+    ["no TOML", `[project\nname = "${MARKER}"`],
+    ["a name that is given twice", `[project]\nname = "${MARKER}"\nname = "${MARKER}"`],
+    ["a name that is no text", `[project]\nname = ["${MARKER}"]`],
+    ["a project that is no table", `project = "${MARKER}"`],
+    ["a very long line without an end", `project = "${MARKER}${"x".repeat(LONG)}`],
+    ["10,000 nested lists", `x = ${nested(10_000)}\n[project]\nname = "${MARKER}"`],
+    ["500 nested lists", `x = ${nested(500)}\n[project]\nname = "${MARKER}"`],
+    ["a key as deep as a file of 1 MB can have it", `${"a.".repeat(LONG / 2)}a = "${MARKER}"`],
+  ])("%s gives a warning code, and nothing of the text gets out", async (_, text) => {
+    const { sync, row, fake, downloads, lines } = await setUp({ [PATH]: text, [ROADMAP]: "Good" });
+    expect(await sync()).toBe(2);
+    expect(await row(PATH)).toMatchObject({ source: null, warningCode: "failed" });
+    expect(await row()).toMatchObject({ html: "<p>Good</p>" });
+    expect(lines.join()).not.toContain(MARKER);
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(downloads()).toBe(0);
+  });
+
+  test("a whole text of an older version is replaced without a request", async () => {
+    const text = `[project]\nname = "demo"\n${more}`;
+    const { sync, row, owner, requests, fake } = await setUp({ [PATH]: text });
+    await sync();
+    await owner.update(repoDocuments).set({ source: text, rendererVersion: null });
+    forget(fake);
+    expect(await sync(null)).toBe(1);
+    expect(await row(PATH)).toMatchObject({ source: JSON.stringify(named), warningCode: null });
+    expect(requests()).toEqual([]);
   });
 });
 

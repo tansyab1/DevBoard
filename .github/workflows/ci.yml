@@ -124,7 +124,7 @@ jobs:
         run: pnpm api:types:check
       # The last milestone that has ended. A test compares it with specs/tasks.md.
       - name: Stubs left over
-        run: pnpm stubs:check M0
+        run: pnpm stubs:check M1
       - name: Migrations up, down and up
         run: pnpm db:check
 

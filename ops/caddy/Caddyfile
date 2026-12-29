@@ -45,16 +45,21 @@ http:// {
 		protocols tls1.2 tls1.3
 	}
 
-	@trace method TRACE
-	respond @trace 405
+	@refused method TRACE CONNECT
+	respond @refused 405
+
+	# `next start` never answers a request for an upgrade, such as to a WebSocket, and never closes its
+	# connection. DevBoard uses none. Without this header `web` gets an ordinary request.
+	request_header -Upgrade
 
 	# `web` has the exact limits: 5 MB for webhooks, and 64 KB for the rest. These are a little higher, so
 	# that `web` answers a body that is only just too large.
-	@webhook path /api/webhooks/github
+	# A `path` matcher would also accept other spellings, such as upper case and `%67ithub`.
+	@webhook vars_regexp {uri} ^/api/webhooks/github(\?|$)
 	request_body @webhook {
 		max_size 5400KB
 	}
-	@other not path /api/webhooks/github
+	@other not vars_regexp {uri} ^/api/webhooks/github(\?|$)
 	request_body @other {
 		max_size 80KB
 	}

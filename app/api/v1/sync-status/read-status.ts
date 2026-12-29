@@ -14,30 +14,39 @@ import type { components } from "@/platform/http/api-types.gen";
 type Schemas = components["schemas"];
 type SyncStatus = Schemas["SyncStatus"];
 type AppStatus = SyncStatus["apps"][number];
+type Freshness = Schemas["Freshness"];
 type Reader = Pick<Database, "select">;
 
-/** What an app waits for in a run of the owner, or `null` if it waits in none. */
-interface Waiting {
+/** The item of an app in a run of the owner that is not done, or `null` without one. */
+interface OwnersItem {
+  readonly isWaiting: boolean;
   readonly reason: AppStatus["deferredReason"];
   readonly expectedAt: string | null;
 }
 
 /**
- * The item that waits longest: of equal keys the last one counts. Only those of the owner's runs, because an
- * app that waits for its next slot is not deferred. While GitHub has asked for a pause, no item starts, so
- * also one without a reason is there. For the form of the query, see `isSyncing`.
+ * The item that waits longest, or else one that runs: of equal keys the last one counts. Only those of the
+ * owner's runs, because an app that waits for its next slot is not deferred. While GitHub has asked for a
+ * pause, no item starts, so also one without a reason is there.
+ *
+ * For the form of the query, see `isSyncing`. No test covers its `offset 0`: without it the answer is the
+ * same, and only slow once there are many days of runs.
  */
-const waiting = sql<Waiting | null>`(
+const ownersItem = sql<OwnersItem | null>`(
   select jsonb_object_agg(
     item.app_id,
-    jsonb_build_object('reason', item.deferred_reason, 'expectedAt', item.expected_at)
-    order by item.expected_at nulls first)
+    jsonb_build_object(
+      'isWaiting', item.status <> 'running',
+      'reason', item.deferred_reason,
+      'expectedAt', item.expected_at)
+    order by item.status <> 'running', item.expected_at nulls first)
   from ${syncRuns}
   cross join lateral (
-    select ${syncRunItems.appId}, ${syncRunItems.deferredReason}, ${syncRunItems.expectedAt}
+    select ${syncRunItems.appId}, ${syncRunItems.status}, ${syncRunItems.deferredReason},
+      ${syncRunItems.expectedAt}
     from ${syncRunItems}
     where ${syncRunItems.runId} = ${syncRuns.id}
-      and ${inArray(syncRunItems.status, ["waiting", "deferred"])}
+      and ${inArray(syncRunItems.status, ["waiting", "deferred", "running"])}
     offset 0) as item
   where ${inArray(syncRuns.status, ACTIVE)} and ${inArray(syncRuns.trigger, ["manual", "import"])}
   ) -> ${apps.id}::text`;
@@ -64,7 +73,7 @@ async function readApps(db: Reader) {
         consecutiveFailures: apps.consecutiveFailures,
         lastErrorCode: apps.lastErrorCode,
       },
-      ...{ isSyncing, waiting },
+      ...{ isSyncing, ownersItem },
     })
     .from(instanceState)
     // The one row of `instance_state` is there also without an app. Nothing shows without an owner.
@@ -84,7 +93,7 @@ async function readApps(db: Reader) {
   return {
     ...{ serverTime, long, pausedUntil: latestEnd(first.pauses, serverTime.getTime()) },
     apps: rows.flatMap(({ app, ...row }) =>
-      app ? [{ ...app, isSyncing: row.isSyncing, waiting: row.waiting }] : [],
+      app ? [{ ...app, isSyncing: row.isSyncing, ownersItem: row.ownersItem }] : [],
     ),
   };
 }
@@ -108,8 +117,9 @@ function statusOf(
   { long, pausedUntil, serverTime }: Awaited<ReturnType<typeof readApps>>,
 ): AppStatus {
   const syncError = syncErrorState(app, long, serverTime);
-  const isPaused = app.waiting !== null && pausedUntil !== null;
-  const expectedAt = app.waiting?.expectedAt;
+  const waiting = app.ownersItem?.isWaiting ? app.ownersItem : null;
+  const isPaused = waiting !== null && pausedUntil !== null;
+  const expectedAt = waiting?.expectedAt;
   return {
     ...{ appId: app.id, owner: app.ownerLogin, name: app.name },
     freshness: {
@@ -121,23 +131,45 @@ function statusOf(
     ...(isPaused
       ? { deferredReason: "rate_limit", expectedAt: pausedUntil }
       : {
-          deferredReason: app.waiting?.reason ?? null,
+          deferredReason: waiting?.reason ?? null,
           expectedAt: expectedAt ? new Date(expectedAt).toISOString() : null,
         }),
   };
 }
 
-/** Never synced is oldest. Of several such apps, one in the error state tells the owner more. */
-const isOlder = ({ freshness: a }: AppStatus, { freshness: b }: AppStatus): boolean => {
+/**
+ * Whether the header may say "Syncing…" for the oldest app. An assumption (open question 26): only if the
+ * owner waits for the sync, or if the app has no age yet. DevBoard's own syncs take the oldest app first, so
+ * otherwise the header would seldom show an age, and no warning while the worker is behind (R-036).
+ */
+const isGlobalSyncing = ({ ownersItem: item, lastSyncedAt, isSyncing: isRunning }: StoredApp) =>
+  item !== null || (lastSyncedAt === null && isRunning);
+
+/** The freshness of an app as the global one. Only "syncing" differs from that of the app itself. */
+const asGlobal = (app: StoredApp, { freshness }: AppStatus, now: Date): Freshness => ({
+  ...freshness,
+  state: freshnessState(
+    { ...app, isSyncing: isGlobalSyncing(app) },
+    freshness.state === "error",
+    now,
+  ),
+});
+
+/** Of several apps that were never synced, the one with the most to tell counts. */
+const TELLS_MORE: readonly Freshness["state"][] = ["error", "syncing"];
+
+/** Never synced is oldest. */
+const isOlder = (a: Freshness, b: Freshness): boolean => {
   if (a.lastSyncedAt !== b.lastSyncedAt) {
     if (a.lastSyncedAt === null || b.lastSyncedAt === null) return a.lastSyncedAt === null;
     return Date.parse(a.lastSyncedAt) < Date.parse(b.lastSyncedAt);
   }
-  return a.state === "error" && b.state !== "error";
+  const more = TELLS_MORE.find((state) => a.state === state || b.state === state);
+  return a.state === more && b.state !== more;
 };
 
 /** The contract has no state for an instance without a visible app. Nothing was synced there. */
-const NO_APP: Schemas["Freshness"] = { state: "never", lastSyncedAt: null, errorCode: null };
+const NO_APP: Freshness = { state: "never", lastSyncedAt: null, errorCode: null };
 
 /**
  * The page of apps is in the order of their IDs, so that none is missed or comes twice if another one is
@@ -151,17 +183,23 @@ export async function readSyncStatus(
   // First, so that a run that ends in between never hides behind older apps.
   const activeRun = await readActive(db);
   const stored = await readApps(db);
-  const all = stored.apps.map((app) => statusOf(app, stored));
-  const oldest = all.reduce<AppStatus | undefined>(
-    (found, app) => (!found || isOlder(app, found) ? app : found),
-    undefined,
-  );
+  const both = stored.apps.map((app) => {
+    const status = statusOf(app, stored);
+    return { status, global: asGlobal(app, status, stored.serverTime) };
+  });
+  const all = both.map(({ status }) => status);
+  const oldest = both
+    .map(({ global }) => global)
+    .reduce<Freshness | undefined>(
+      (found, one) => (!found || isOlder(one, found) ? one : found),
+      undefined,
+    );
   const rest = all
     .filter(({ appId }) => appId > cursor.toLowerCase())
     .toSorted((a, b) => (a.appId < b.appId ? -1 : 1));
   const page = rest.slice(0, limit);
   const status: SyncStatus = {
-    global: oldest?.freshness ?? NO_APP,
+    global: oldest ?? NO_APP,
     appsInError: all.filter(({ freshness }) => freshness.state === "error").length,
     // Without an owner, a run that is left tells nothing either.
     activeRun: all.length > 0 ? activeRun : null,

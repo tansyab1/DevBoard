@@ -151,6 +151,106 @@ describe("the global age", () => {
     expect((await open()).data.global).toMatchObject({ state: "error", errorCode: "timeout" });
   });
 
+  describe("tells of a sync only if the owner waits for it (open question 26)", () => {
+    const FAILING = { consecutiveFailures: 3, lastErrorCode: "timeout" } as const;
+    const running = { status: "running" } as const;
+    const globalState = async () => (await open()).data.global.state;
+
+    test.each([
+      ["scheduled", 5 * HOUR, "stale"],
+      ["scheduled", 4 * MINUTE, "fresh"],
+      ["webhook", 5 * HOUR, "stale"],
+    ] as const)("a %s sync of the oldest app hides no age", async (trigger, age, state) => {
+      const old = synced("old", age);
+      await store(old, synced("new", MINUTE));
+      await storeRun({ trigger }, [[old, running]]);
+
+      const { data } = await open();
+
+      expect(data.global).toEqual({
+        ...{ state, errorCode: null },
+        lastSyncedAt: ago(age).toISOString(),
+      });
+      // The state of the app itself stays that of the overview.
+      expect(appOf({ data } as Answer, "old")?.freshness.state).toBe("syncing");
+    });
+
+    test.each(["waiting", "deferred", "running"] as const)(
+      "Refresh all shows it while the oldest app is %s, and not after it is done",
+      async (status) => {
+        const [old, other] = [synced("old", 5 * HOUR), synced("new", MINUTE)];
+        await store(old, other);
+        await storeRun({ trigger: "manual" }, [
+          [old, { status }],
+          [other, { status: "succeeded" }],
+        ]);
+        expect(await globalState()).toBe("syncing");
+
+        await writeRows(db, async (tx) => {
+          await tx.update(schema.syncRunItems).set({ status: "succeeded" });
+          await tx.update(schema.apps).set({ lastSyncedAt: now });
+        });
+        expect(await globalState()).toBe("fresh");
+      },
+    );
+
+    test("the sync by DevBoard does not hide that the owner waits too", async () => {
+      const old = synced("old", 5 * HOUR);
+      await store(old);
+      await storeRun({ trigger: "scheduled" }, [[old, running]]);
+      await storeRun({ trigger: "manual" }, [[old, { status: "waiting" }]]);
+
+      expect(await globalState()).toBe("syncing");
+    });
+
+    test("a run of the owner that was stopped tells nothing", async () => {
+      const old = synced("old", 5 * HOUR);
+      await store(old);
+      await storeRun({ trigger: "manual", status: "stopped" }, [[old, running]]);
+
+      expect(await globalState()).toBe("stale");
+    });
+
+    test("a first sync shows it, whoever asked for it and whatever other app was never synced", async () => {
+      const first = never("first");
+      await store(never("a"), first, never("z"));
+      expect(await globalState()).toBe("never");
+      await storeRun({ trigger: "scheduled" }, [[first, running]]);
+
+      expect(await globalState()).toBe("syncing");
+    });
+
+    test("a refresh of an app that is not the oldest changes nothing", async () => {
+      const other = synced("new", MINUTE);
+      await store(synced("old", 5 * HOUR), other);
+      await storeRun({ trigger: "manual" }, [[other, running]]);
+
+      expect(await globalState()).toBe("stale");
+    });
+
+    test("the sync error state of the oldest app stays", async () => {
+      const old = synced("old", 5 * HOUR, FAILING);
+      await store(old);
+      await storeRun({ trigger: "manual" }, [[old, running]]);
+
+      expect(await globalState()).toBe("error");
+    });
+  });
+
+  test("a run that ends while the status is read does not leave its old ages", async () => {
+    await store(synced("a", 5 * HOUR));
+    const endMeanwhile = async () => {
+      await writeRows(db, async (tx) => {
+        await tx.update(schema.apps).set({ lastSyncedAt: now });
+      });
+      return null;
+    };
+
+    const { status } = await readSyncStatus(db, { limit: 1 }, endMeanwhile);
+
+    expect(status.global.state).toBe("fresh");
+  });
+
   test("every page counts all apps", async () => {
     const failing = { consecutiveFailures: 3, lastErrorCode: "timeout" } as const;
     await store(
@@ -384,7 +484,7 @@ describe("the active run", () => {
       const { data } = await open();
 
       expect(data.activeRun).toBeNull();
-      expect(data.global.state).toBe("syncing");
+      expect(statesOf(data.apps)).toEqual({ a: "syncing" });
     },
   );
 
@@ -484,6 +584,16 @@ describe("an app that waits", () => {
 
     const left = Date.parse(data.apps[0]?.expectedAt ?? "") - Date.parse(meta.serverTime);
     expect(Math.abs(left - RESUMES)).toBeLessThanOrEqual(1);
+  });
+
+  test("in one run waits also while it runs in another", async () => {
+    const app = synced("a", MINUTE);
+    await store(app);
+    await storeRun({ trigger: "manual" }, [[app, { status: "waiting" }]]);
+    await storeRun({ trigger: "import" }, [[app, { status: "running" }]]);
+    await storeLimit({ blockedUntil: ahead(RESUMES) });
+
+    expect(appOf(await open(), "a")?.deferredReason).toBe("rate_limit");
   });
 
   test("an app that waits for nothing has no reason during a pause", async () => {

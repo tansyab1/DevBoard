@@ -51,7 +51,11 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
   connectOptions: [
     async ({ browsersFrom }, provide) =>
-      provide(browsersFrom === "container" ? { wsEndpoint: await askForBrowsers() } : undefined),
+      provide(
+        browsersFrom === "container"
+          ? { wsEndpoint: (await askForBrowsers()).endpoint }
+          : undefined,
+      ),
     { scope: "worker", timeout: BROWSERS_START_MS },
   ],
 
@@ -61,8 +65,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
 
   outside: [
-    async ({ browserName }, provide) => {
-      const outside = await startOutsideProxy();
+    async ({ browserName, browsersFrom }, provide, { parallelIndex }) => {
+      if (browsersFrom === "container" && parallelIndex > 0) {
+        throw new Error("The container with the browsers has one proxy, so it needs `workers: 1`.");
+      }
+      const outside = await startOutsideProxy(
+        browsersFrom === "container" ? (await askForBrowsers()).proxySocket : undefined,
+      );
       await provide(outside);
       await outside.close();
       // A request that a page sent while it was closing.
@@ -72,9 +81,15 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         throw new Error(`After a test in ${browserName} had ended`, { cause: error });
       }
     },
-    { scope: "worker" },
+    { scope: "worker", timeout: BROWSERS_START_MS },
   ],
 
+  // For the shared sign-in below, whose context is made before Playwright knows the settings of the test.
+  launchOptions: [
+    async ({ outside }, provide) => provide({ proxy: outside.settings }),
+    { scope: "worker" },
+  ],
+  // For every other context, also in a file that has launch options of its own.
   proxy: async ({ outside }, provide) => provide(outside.settings),
 
   baseURL: async ({ runningStack }, provide) => provide(runningStack?.appUrl),

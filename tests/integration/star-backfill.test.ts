@@ -1,7 +1,10 @@
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { queueStarBackfill } from "@/features/trends/application/ports/queue-backfill";
+import { writeWithLock } from "@/platform/db/instance-lock";
 import {
   apps,
+  instanceState,
   metricSnapshots,
   rateLimitState,
   starBackfills,
@@ -55,6 +58,20 @@ const errorState = async () => {
   return [consecutiveFailures, lastErrorCode];
 };
 
+/** Ends the job after the request with this number for a page. */
+const stopAfterPage = async (page: number) => {
+  const stop = new AbortController();
+  let asked = 0;
+  const gateway = world.watched({
+    asked: (name) => {
+      if (name !== HISTORY || (asked += 1) <= page) return;
+      stop.abort(new Error("stop"));
+      stop.signal.throwIfAborted();
+    },
+  });
+  await expect(world.backfill({ gateway, signal: stop.signal })).rejects.toThrow("stop");
+};
+
 describe("a backfill", () => {
   test("stores the stars of each day before the first snapshot, and no others", async () => {
     await world.imported({ ...THREE_PAGES, [daysAgo(0)]: 5 });
@@ -77,7 +94,7 @@ describe("a backfill", () => {
   });
 
   test("the first snapshot can be older than the row of the backfill", async () => {
-    await world.imported(THREE_PAGES);
+    await world.imported({ ...THREE_PAGES, ...daysOfAges({ 20: 4 }) });
     await world.firstSnapshotIs(39);
     await world.owner
       .insert(metricSnapshots)
@@ -87,7 +104,7 @@ describe("a backfill", () => {
     expect(await world.history()).toEqual(
       daysOfAges({ 40: 30, 230: 13, 300: 25, 440: 24, 500: 1 }),
     );
-    expect(await world.progress()).toMatchObject({ historyTotal: 120, comparedTotal: 120 });
+    expect(await world.progress()).toMatchObject({ historyTotal: 124, comparedTotal: 124 });
   });
 
   test("pays with the star share, and asks for no person who starred", async () => {
@@ -327,20 +344,6 @@ describe("the total check", () => {
 });
 
 describe("stop and resume", () => {
-  /** Ends the job after the request with this number for a page. */
-  const stopAfterPage = async (page: number) => {
-    const stop = new AbortController();
-    let asked = 0;
-    const gateway = world.watched({
-      asked: (name) => {
-        if (name !== HISTORY || (asked += 1) <= page) return;
-        stop.abort(new Error("stop"));
-        stop.signal.throwIfAborted();
-      },
-    });
-    await expect(world.backfill({ gateway, signal: stop.signal })).rejects.toThrow("stop");
-  };
-
   test("stop and resume over a new week", async () => {
     await world.imported(THREE_PAGES);
     await stopAfterPage(1);
@@ -561,6 +564,15 @@ describe("the app changes meanwhile", () => {
     expect(await world.progress()).toMatchObject({ status: "complete", historyTotal: 120 });
   });
 
+  test("a slower second job does not set the first one back", async () => {
+    await world.imported(THREE_PAGES);
+    const act = () => stopAfterPage(2);
+    await world.backfill({ gateway: world.interruptedAt("Repository", act) });
+    // The slow job read page 1, the other one pages 1 and 2. Page 1 at the end is the total check.
+    expect(world.pages()).toEqual([1, 1, 2, 3, 1]);
+    expect(await world.history()).toEqual(THREE_PAGES);
+  });
+
   test("too many permissions stop the write, and the pages stay", async () => {
     await world.imported(THREE_PAGES);
     const gateway = world.interruptedAt("Repository", () => world.setStatus("excess_permissions"));
@@ -591,6 +603,19 @@ describe("which apps the daily full pass asks for", () => {
     expect(await waitingJobs()).toBe(1);
     await world.backfill();
     expect(await world.history()).toEqual(YOUNG);
+  });
+
+  test("a missing backfill is begun by the port itself", async () => {
+    await world.imported(YOUNG);
+    await world.owner.delete(starBackfills);
+    const appId = world.appIdOf();
+    const [state] = await world.owner.select().from(instanceState);
+    const generation = present(state).dataGeneration;
+    const queued = await writeWithLock(world.app, { lock: "key share", generation }, (tx) =>
+      queueStarBackfill(tx, { appId, jobs: { send: () => Promise.resolve("queued") } }),
+    );
+    expect(queued).toEqual({ outcome: "written", value: true });
+    expect(await world.progress()).toMatchObject({ status: "pending", totalAtStart: 120 });
   });
 
   test("another sync than a full pass asks for none", async () => {

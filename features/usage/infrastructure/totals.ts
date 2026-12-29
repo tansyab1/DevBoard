@@ -61,11 +61,13 @@ export async function deleteBatch(
   isOld: SQL | undefined,
   lock: SQL = sql`for update skip locked`,
 ): Promise<number> {
-  const { rowCount } = await transaction.execute(sql`
-    delete from ${table} where ctid = any(array(
-      select ctid from ${table} where ${isOld} limit ${BATCH_ROWS} ${lock}))`);
+  const { rowCount } = await transaction.execute(deletionOf(table, isOld, lock));
   return Number(rowCount);
 }
+
+const deletionOf = (table: SQL, isOld: SQL | undefined, lock: SQL) => sql`
+  delete from ${table} where ctid = any(array(
+    select ctid from ${table} where ${isOld} limit ${BATCH_ROWS} ${lock}))`;
 
 /**
  * For a batch of rows that refer to apps. A purge locks its app and then changes or deletes these rows, so
@@ -80,6 +82,28 @@ async function deleteEvents(transaction: LockedTransaction, isOld: SQL | undefin
   await lockApps(transaction);
   return deleteBatch(transaction, sql`${usageEvents}`, isOld, sql``);
 }
+
+/** A trigger that nobody knows gives a metric that the database refuses, so its day gets no totals. */
+function metricsOf(day: string): SQL {
+  const { event, fields } = usageEvents;
+  return sql`
+    select ${event} || '_' || coalesce(${fields}->>'trigger', 'unknown') as metric,
+      count(*)::double precision as value
+    from ${usageEvents}
+    where ${event} in ('sync_completed', 'sync_failed') and ${isOfDay(day)}
+    group by 1
+    union all
+    select 'budget_share_peak',
+      greatest(0, max(
+        ((${fields}->>'limit')::double precision - (${fields}->>'remaining')::double precision)
+        / nullif((${fields}->>'limit')::double precision, 0)))
+    from ${usageEvents}
+    where ${event} = 'rate_limit_sampled' and ${isOfDay(day)}`;
+}
+
+type MetricRow = { metric: string; value: number };
+const byMetric = (rows: readonly MetricRow[]): DayTotals =>
+  Object.fromEntries(rows.map(({ metric, value }) => [metric, value]));
 
 export const totalsStore = (db: Database): TotalsStore => ({
   async daysWithoutTotals(now) {
@@ -114,24 +138,9 @@ export const totalsStore = (db: Database): TotalsStore => ({
     return rows.map(({ day }) => day);
   },
 
-  /** A trigger that nobody knows gives a metric that the database refuses, so its day gets no totals. */
   async addUp(transaction, day) {
-    const { event, fields, occurredAt } = usageEvents;
-    const [start, end] = [startOf(day), endOf(day)];
-    const { rows } = await transaction.execute<{ metric: string; value: number }>(sql`
-      select ${event} || '_' || coalesce(${fields}->>'trigger', 'unknown') as metric,
-        count(*)::double precision as value
-      from ${usageEvents}
-      where ${event} in ('sync_completed', 'sync_failed') and ${occurredAt} >= ${start} and ${occurredAt} < ${end}
-      group by 1
-      union all
-      select 'budget_share_peak',
-        greatest(0, max(
-          ((${fields}->>'limit')::double precision - (${fields}->>'remaining')::double precision)
-          / nullif((${fields}->>'limit')::double precision, 0)))
-      from ${usageEvents}
-      where ${event} = 'rate_limit_sampled' and ${occurredAt} >= ${start} and ${occurredAt} < ${end}`);
-    return Object.fromEntries(rows.map(({ metric, value }) => [metric, value]));
+    const { rows } = await transaction.execute<MetricRow>(metricsOf(day));
+    return byMetric(rows);
   },
 
   async storeTotals(transaction, day, totals) {
@@ -150,8 +159,20 @@ export const totalsStore = (db: Database): TotalsStore => ({
       });
   },
 
-  deleteRawEvents: (transaction, day, limit) =>
-    deleteEvents(transaction, and(isHighVolume, isOfDay(day), lt(usageEvents.occurredAt, limit))),
+  /** One statement sees one state of the table, so no event is deleted that the totals do not hold. */
+  async deleteRawEvents(transaction, day, limit) {
+    await lockApps(transaction);
+    const isOld = and(isHighVolume, isOfDay(day), lt(usageEvents.occurredAt, limit));
+    const { rows } = await transaction.execute<MetricRow>(sql`
+      with deleted as (${deletionOf(sql`${usageEvents}`, isOld, sql``)} returning 1)
+      ${metricsOf(day)}
+      union all select 'deleted', count(*) from deleted`);
+    const isCount = ({ metric }: MetricRow) => metric === "deleted";
+    return {
+      totals: byMetric(rows.filter((row) => !isCount(row))),
+      deleted: Number(rows.find(isCount)?.value),
+    };
+  },
 
   deleteLowVolumeEvents: (transaction, limit) =>
     deleteEvents(transaction, and(not(isHighVolume), lt(usageEvents.occurredAt, limit))),

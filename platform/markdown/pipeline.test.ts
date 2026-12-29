@@ -400,10 +400,13 @@ describe("limits", () => {
     2 * PATIENT.timeMs,
   );
 
-  test("HTML that grows over its limit is refused", () => {
+  test("more than 5 MB of HTML gives failed", () => {
+    expect(MAX_HTML_BYTES).toBe(5 * 1_024 * 1_024);
     const address = `https://example.com/${"a".repeat(10_000)}`;
     const markdown = `${"[a] ".repeat(MAX_HTML_BYTES / 10_000)}\n\n[a]: ${address}`;
-    expect(render(markdown, FILE)).toEqual({ ok: false, code: "too_large" });
+    // Not `too_large`, whose text speaks of a source over 1 MB. This one is small.
+    expect(Buffer.byteLength(markdown)).toBeLessThan(MAX_SOURCE_BYTES);
+    expect(render(markdown, FILE)).toEqual({ ok: false, code: "failed" });
   });
 
   test("the limit of the HTML counts bytes, not characters", () => {
@@ -418,10 +421,10 @@ describe("limits", () => {
     expect(left).toBeGreaterThan(10_000);
     // Two bytes for each "é", so both are far from the limit in characters.
     expect(ofBytes(left)).toMatchObject({ ok: true });
-    expect(ofBytes(left + 1)).toEqual({ ok: false, code: "too_large" });
+    expect(ofBytes(left + 1)).toEqual({ ok: false, code: "failed" });
   });
 
-  /** The limit is 5 seconds. The rest is for a busy machine, which takes longer to stop a thread. */
+  /** The limit is 5 seconds. The rest is for a busy machine, which takes longer to stop a process. */
   const IN_TIME = 10 * SECOND;
   const near = (part: string) => part.repeat(Math.floor(MAX_SOURCE_BYTES / part.length));
 

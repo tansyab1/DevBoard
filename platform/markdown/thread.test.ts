@@ -1,178 +1,315 @@
-import { execFile } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import type * as Threads from "node:worker_threads";
-import { describe, expect, test, vi } from "vitest";
-import { LIMITS, renderInThread, threadFile } from "./thread";
+import type * as Processes from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { MAX_HTML_BYTES } from "./pipeline";
+import { LIMITS, MAX_ANSWER_BYTES, renderInThread, threadFile } from "./thread";
 
-const started = vi.hoisted((): Threads.WorkerOptions[] => []);
-vi.mock("node:worker_threads", async (importOriginal) => {
-  const original = await importOriginal<typeof Threads>();
-  class Worker extends original.Worker {
-    constructor(file: string | URL, options: Threads.WorkerOptions = {}) {
-      super(file, options);
-      started.push(options);
-    }
-  }
-  return { ...original, Worker };
+const children = vi.hoisted((): Processes.ChildProcess[] => []);
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal<typeof Processes>();
+  const spawn = (command: string, args: string[], options: Processes.SpawnOptions) => {
+    const child = original.spawn(command, args, options);
+    children.push(child);
+    return child;
+  };
+  return { ...original, spawn };
 });
 
 const FILE = { owner: "octo", repo: "app", ref: "main", path: "README.md" };
+const FAILED = { ok: false, code: "failed" };
+const HI = { ok: true, html: "<p><em>hi</em></p>" };
+const SECOND = 1_000;
+/** Ends what hangs. A busy machine needs some of it for the start of a process alone. */
+const PATIENT = { timeMs: 60 * SECOND, memoryMb: 512 };
+const SMALL = { ...PATIENT, memoryMb: 32 };
+const folder = mkdtempSync(join(tmpdir(), "devboard-markdown-child-"));
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
+beforeEach(() => void children.splice(0));
 
-/** A thread that runs `code` in place of the parser. */
-const running = (code: string) => ({
-  url: new URL(`data:text/javascript,${encodeURIComponent(code)}`),
-  execArgv: [],
-});
-const PORT = 'import { parentPort, workerData } from "node:worker_threads";';
-const ANSWER = "const answer = (html) => parentPort.postMessage({ ok: true, html });";
-/** Ends a program that hangs. A busy machine needs some of it for the start alone. */
-const PROGRAM_MS = 60_000;
+/** A child that runs `code` in place of the parser. */
+function running(code: string) {
+  const path = join(folder, `${randomUUID()}.mjs`);
+  writeFileSync(path, code);
+  return { url: pathToFileURL(path), execArgv: [] };
+}
+const answering = (text: string) => running(`process.stdout.write(${JSON.stringify(text)});`);
+const ENDLESS_LIST = "const all = []; for (;;) all.push(1.5);";
+const ANSWER = "const answer = (html) => process.stdout.write(JSON.stringify({ ok: true, html }));";
 
-describe("the parse thread", () => {
-  test("renders", async () => {
-    expect(await renderInThread("*hi*", FILE)).toEqual({ ok: true, html: "<p><em>hi</em></p>" });
+/** How the last child ended. It has ended already when the caller gets its result. */
+const end = () => {
+  const { exitCode, signalCode } = children.at(-1) ?? {};
+  return { exitCode, signalCode };
+};
+/** What the last child answered as its HTML, read as JSON. */
+const told = (result: Awaited<ReturnType<typeof renderInThread>>): unknown =>
+  JSON.parse(result.ok ? result.html : "null");
+
+describe("the parse process", () => {
+  test("renders in a process of its own, which has ended when the result is there", async () => {
+    expect(await renderInThread("*hi*", FILE, PATIENT)).toEqual(HI);
+    expect(children).toHaveLength(1);
+    expect(end()).toEqual({ exitCode: 0, signalCode: null });
   });
 
   test("has the approved limits", () => {
     expect(LIMITS).toEqual({ timeMs: 5_000, memoryMb: 512 });
   });
 
-  test("gets the source and the file, and no environment variable", async () => {
-    vi.stubEnv("DEVBOARD_TEST_MARKER", "marker");
+  test("the heap limit is the one of the limits", async () => {
     const thread = running(
-      `${PORT} ${ANSWER} answer(JSON.stringify({ env: Object.keys(process.env), workerData }));`,
+      `${ANSWER} import v8 from "node:v8"; answer(String(v8.getHeapStatistics().heap_size_limit));`,
     );
-    expect(await renderInThread("text", FILE, LIMITS, thread)).toEqual({
-      ok: true,
-      html: JSON.stringify({ env: [], workerData: { markdown: "text", file: FILE } }),
-    });
+    const [small, large] = [
+      told(await renderInThread("", FILE, { ...PATIENT, memoryMb: 100 }, thread)),
+      told(await renderInThread("", FILE, PATIENT, thread)),
+    ] as [number, number];
+    // V8 adds the same space for young objects to both.
+    expect(large - small).toBe(412 * 1_024 * 1_024);
   });
 
-  // Not read from inside the thread: 4096 MB is also the default on a computer with much memory.
-  test("has a limit of Node's own far above the watched one", async () => {
-    await renderInThread("", FILE, LIMITS, running(""));
-    expect(started.at(-1)?.resourceLimits).toEqual({ maxOldGenerationSizeMb: 4_096 });
+  test("the child gets no environment variables", async () => {
+    vi.stubEnv("DATABASE_URL", "marker");
+    vi.stubEnv("NODE_OPTIONS", "--no-warnings");
+    // Node itself hands this one to each child while the coverage is measured.
+    vi.stubEnv("NODE_V8_COVERAGE", undefined);
+    const thread = running(`${ANSWER} answer(JSON.stringify(Object.keys(process.env)));`);
+    expect(told(await renderInThread("", FILE, PATIENT, thread))).toEqual([]);
   });
 
+  test("the child gets the source and the file on its input", async () => {
+    const thread = running(
+      `${ANSWER} import { text } from "node:stream/consumers"; answer(await text(process.stdin));`,
+    );
+    const result = await renderInThread("é \ud800", FILE, PATIENT, thread);
+    expect(told(result)).toEqual({ markdown: "é \ud800", file: FILE });
+  });
+
+  test("the child gets none of the open files of this process", async () => {
+    const marker = join(folder, "marker-open");
+    const open = openSync(marker, "w");
+    const thread = running(
+      `${ANSWER} import { readdirSync, readlinkSync } from "node:fs";
+       const files = readdirSync("/proc/self/fd").map((fd) => {
+         try { return [fd, readlinkSync("/proc/self/fd/" + fd)]; } catch { return [fd, "closed"]; }
+       });
+       answer(JSON.stringify(files));`,
+    );
+    const files = told(await renderInThread("", FILE, PATIENT, thread)) as [string, string][];
+    closeSync(open);
+    const kinds = Object.fromEntries(files.map(([fd, file]) => [fd, file.replace(/:.*/, "")]));
+    expect(kinds).toMatchObject({ 0: "socket", 1: "socket", 2: "/dev/null", 3: "socket" });
+    // The rest is what Node opens for itself.
+    expect(files.filter(([, file]) => file.startsWith("socket"))).toHaveLength(3);
+    expect(files.map(([, file]) => file)).not.toContain(marker);
+  });
+
+  test("a signal for the group of this process, such as Ctrl+C, does not reach the child", async () => {
+    const thread = running(
+      `${ANSWER} import { readFileSync } from "node:fs";
+       const group = readFileSync("/proc/self/stat", "utf8").split(") ")[1].split(" ")[2];
+       answer(JSON.stringify(Number(group) === process.pid));`,
+    );
+    expect(told(await renderInThread("", FILE, PATIENT, thread))).toBe(true);
+  });
+});
+
+describe("the answer", () => {
   test.each([
+    ["nothing", ""],
+    ["no JSON", "<p>a</p>"],
+    ["half of an answer", '{"ok":true,"html":"<p>'],
+    ["two answers", '{"ok":true,"html":""}{"ok":true,"html":""}'],
     ["null", "null"],
     ["a text", '"<p>a</p>"'],
     ["no fields", "{}"],
-    ["HTML that is no text", "{ ok: true, html: { toString: 1 } }"],
-    ["no HTML", '{ ok: true, code: "failed" }'],
-    ["an unknown code", '{ ok: false, code: "marker" }'],
-    ["no code", '{ ok: false, html: "<p>a</p>" }'],
-    ["another kind of failure", '{ ok: 0, code: "too_large" }'],
-    ["another kind of success", '{ ok: 1, html: "<p>a</p>" }'],
-  ])("an answer of another shape is no result: %s", async (_name, message) => {
-    const thread = running(`${PORT} parentPort.postMessage(${message});`);
-    expect(await renderInThread("", FILE, LIMITS, thread)).toEqual({ ok: false, code: "failed" });
+    ["HTML that is no text", '{"ok":true,"html":{"toString":1}}'],
+    ["no HTML", '{"ok":true,"code":"failed"}'],
+    ["an unknown code", '{"ok":false,"code":"marker"}'],
+    ["no code", '{"ok":false,"html":"<p>a</p>"}'],
+    ["another kind of failure", '{"ok":0,"code":"too_slow"}'],
+    ["another kind of success", '{"ok":1,"html":"<p>a</p>"}'],
+  ])("of another shape is no result: %s", async (_name, text) => {
+    expect(await renderInThread("", FILE, PATIENT, answering(text))).toEqual(FAILED);
+    expect(end()).toEqual({ exitCode: 0, signalCode: null });
   });
 
-  test("only the known fields of an answer are passed on", async () => {
+  test("only the known fields are passed on", async () => {
     for (const result of [
-      { ok: true, html: "<p>a</p>" },
+      { ok: true, html: "<p>é</p>" },
       { ok: false, code: "too_large" },
     ]) {
-      const message = JSON.stringify({ ...result, more: "marker" });
-      const thread = running(`${PORT} parentPort.postMessage(${message});`);
-      expect(await renderInThread("", FILE, LIMITS, thread)).toEqual(result);
+      const thread = answering(JSON.stringify({ ...result, more: "marker" }));
+      expect(await renderInThread("", FILE, PATIENT, thread)).toEqual(result);
     }
   });
 
-  test("is stopped at the time limit, also in a loop that never yields", async () => {
-    const channel = new BroadcastChannel("devboard-thread-test");
-    const counted = new Promise<Int32Array>((done) => {
-      channel.onmessage = (event) => done((event as unknown as { data: Int32Array }).data);
-    });
+  test("does not count when the child fails after it", async () => {
+    const thread = running(`${ANSWER} answer("<p>a</p>"); process.exitCode = 1;`);
+    expect(await renderInThread("", FILE, PATIENT, thread)).toEqual(FAILED);
+  });
+
+  test("has room for the largest HTML, also when JSON needs six bytes for each of its own", () => {
+    const html = "\u0001".repeat(1_000);
+    const perByte = (JSON.stringify(html).length - 2) / html.length;
+    const rest = JSON.stringify({ ok: true, html: "" }).length;
+    expect(MAX_ANSWER_BYTES).toBeGreaterThanOrEqual(perByte * MAX_HTML_BYTES + rest);
+    expect(MAX_ANSWER_BYTES).toBeLessThan(32 * 1_024 * 1_024);
+  });
+
+  test("a child that floods its output is ended, and little of it is kept", async () => {
     const thread = running(
-      `const count = new Int32Array(new SharedArrayBuffer(4));
-       new BroadcastChannel("devboard-thread-test").postMessage(count);
-       setTimeout(() => { for (;;) Atomics.add(count, 0, 1); }, 50);`,
+      `const part = Buffer.alloc(65_536, 32);
+       const more = () => { while (process.stdout.write(part)); process.stdout.once("drain", more); };
+       more();`,
     );
+    const before = process.memoryUsage.rss();
+    expect(await renderInThread("", FILE, PATIENT, thread)).toEqual(FAILED);
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGKILL" });
+    expect(process.memoryUsage.rss() - before).toBeLessThan(5 * MAX_ANSWER_BYTES);
+  });
+});
+
+describe("a child that fails", () => {
+  test("one endless list ends the child, and the caller gets a code", async () => {
+    expect(await renderInThread("", FILE, SMALL, running(ENDLESS_LIST))).toEqual(FAILED);
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGABRT" });
+  });
+
+  test("a Markdown list that needs more memory than allowed ends the child too", async () => {
+    expect(await renderInThread("- a\n".repeat(250_000), FILE, SMALL)).toEqual(FAILED);
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGABRT" });
+  });
+
+  test("a parse over 5 s is ended with SIGKILL", async () => {
     const start = performance.now();
-    const result = renderInThread("", FILE, { ...LIMITS, timeMs: 1_000 }, thread);
-    const count = await counted;
-    expect(await result).toEqual({ ok: false, code: "too_slow" });
-    // The usual limit would stop it too, only later.
-    expect(performance.now() - start).toBeLessThan(LIMITS.timeMs);
-    channel.close();
-
-    // Two equal counts in a row: nothing runs any more.
-    await vi.waitFor(() => {
-      const before = Atomics.load(count, 0);
-      expect(before).toBeGreaterThan(0);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-      expect(Atomics.load(count, 0)).toBe(before);
-    }, 3_000);
-  });
-
-  // With Node's own limit as the cap, the first of these ended this whole process.
-  test.each([
-    ["one large array", "const all = []; for (;;) all.push(1.5);"],
-    ["many objects", "const all = []; for (;;) all.push({ a: { b: [1] } });"],
-    ["many texts", "const all = []; for (let i = 0; ; i++) all.push('x'.repeat(1000) + i);"],
-  ])("is stopped at the memory limit, and this process lives on: %s", async (_name, code) => {
-    const limits = { ...LIMITS, memoryMb: 32 };
-    expect(await renderInThread("", FILE, limits, running(code))).toEqual({
-      ok: false,
-      code: "failed",
-    });
-  });
-
-  test("is watched all the time, not only at the end of a long parse", async () => {
+    // It ignores every signal that a process can ignore.
     const thread = running(
-      `${PORT} ${ANSWER} globalThis.all = new Array(1e7).fill(0.5);
-       setTimeout(() => answer(""), 500);`,
+      `for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => {}); for (;;);`,
     );
-    expect(await renderInThread("", FILE, { ...LIMITS, memoryMb: 32 }, thread)).toEqual({
-      ok: false,
-      code: "failed",
-    });
+    expect(await renderInThread("", FILE, LIMITS, thread)).toEqual({ ok: false, code: "too_slow" });
+    expect(performance.now() - start).toBeGreaterThanOrEqual(5 * SECOND - 10);
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGKILL" });
+  });
+
+  test("a child that answers and does not end is ended at the time limit", async () => {
+    const thread = running(`${ANSWER} answer(""); setInterval(() => {}, 1_000);`);
+    const result = await renderInThread("", FILE, { ...PATIENT, timeMs: SECOND }, thread);
+    expect(result).toEqual({ ok: false, code: "too_slow" });
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGKILL" });
+  });
+
+  test("the next parse works", async () => {
+    expect(await renderInThread("", FILE, SMALL, running(ENDLESS_LIST))).toEqual(FAILED);
+    expect(await renderInThread("*hi*", FILE, PATIENT)).toEqual(HI);
+    expect(children.map(({ signalCode }) => signalCode)).toEqual(["SIGABRT", null]);
   });
 
   test.each([
     ["throws", 'throw new Error("marker-content");'],
-    ["ends without an answer", ""],
     ["ends itself", "process.exit(1);"],
+    ["ends itself with a signal", 'process.kill(process.pid, "SIGTERM");'],
+    ["closes its input at once", 'import { closeSync } from "node:fs"; closeSync(0);'],
     ["does not exist", undefined],
-  ])("a thread that %s gives only a code", async (_name, code) => {
+  ])("one that %s gives only a code", async (_name, code) => {
     const thread =
       code === undefined
         ? { url: new URL("./missing.js", import.meta.url), execArgv: [] }
         : running(code);
-    expect(await renderInThread("", FILE, LIMITS, thread)).toEqual({ ok: false, code: "failed" });
+    // Larger than the buffer of a pipe, so writing it fails when nobody reads it.
+    expect(await renderInThread("a".repeat(1_000_000), FILE, PATIENT, thread)).toEqual(FAILED);
   });
 
-  // In a program of its own, because only its end shows all that it wrote and that nothing is left.
+  test("a process that cannot start gives a code", async () => {
+    vi.spyOn(process, "execPath", "get").mockReturnValue(join(folder, "missing"));
+    expect(await renderInThread("", FILE, PATIENT)).toEqual(FAILED);
+    expect(children.at(-1)?.pid).toBeUndefined();
+  });
+
+  test("so does one for which Node throws at once", async () => {
+    // Too little memory for a new process is such a case.
+    const thread = { url: new URL("./missing.js", import.meta.url), execArgv: ["\0"] };
+    expect(await renderInThread("", FILE, PATIENT, thread)).toEqual(FAILED);
+    expect(children).toHaveLength(0);
+  });
+});
+
+/** In a program of its own, because only its end shows what it wrote and what is left. */
+describe("a program that parses", () => {
+  const THREAD = JSON.stringify(new URL("./thread.ts", import.meta.url).href);
+  async function program(code: string) {
+    const { spawn } = await vi.importActual<typeof Processes>("node:child_process");
+    const args = ["--import", "tsx", "--input-type=module", "--eval"];
+    const source = `import { renderInThread } from ${THREAD}; ${code}`;
+    const running = spawn(process.execPath, [...args, source], { timeout: PATIENT.timeMs });
+    const output = { stdout: "", stderr: "" };
+    running.stdout.on("data", (text: Buffer) => (output.stdout += text.toString()));
+    running.stderr.on("data", (text: Buffer) => (output.stderr += text.toString()));
+    const ended = new Promise((done) => running.once("close", done));
+    return { pid: running.pid ?? 0, output, ended, kill: () => running.kill("SIGKILL") };
+  }
+
   test(
-    "prints nothing of its own, and leaves nothing that keeps the process running",
+    "prints nothing of the child, and nothing keeps it running",
     async () => {
       const { url } = running(
-        `${PORT} ${ANSWER} console.log("marker-out"); console.error("marker-err");
-         setTimeout(() => answer("done"), 200);`,
+        `${ANSWER} console.error("marker-err"); setTimeout(() => answer("done"), 200);`,
       );
-      const program = `
-        import { renderInThread } from ${JSON.stringify(new URL("./thread.ts", import.meta.url).href)};
+      const { output, ended } = await program(`
         const thread = { url: new URL(${JSON.stringify(url.href)}), execArgv: [] };
-        const limits = { timeMs: ${10 * PROGRAM_MS}, memoryMb: 512 };
-        const result = await renderInThread("", {}, limits, thread);
-        await new Promise((done) => setTimeout(done, 200));
-        process.stdout.write(JSON.stringify(result));`;
-      const { stdout, stderr } = await promisify(execFile)(
-        process.execPath,
-        ["--import", "tsx", "--input-type=module", "--eval", program],
-        { timeout: PROGRAM_MS },
-      );
-      expect(JSON.parse(stdout)).toEqual({ ok: true, html: "done" });
-      expect(stderr).toBe("");
+        const limits = { timeMs: ${10 * PATIENT.timeMs}, memoryMb: 512 };
+        process.stdout.write(JSON.stringify(await renderInThread("", {}, limits, thread)));`);
+      expect(await ended).toBe(0);
+      expect(output).toEqual({ stdout: '{"ok":true,"html":"done"}', stderr: "" });
     },
-    2 * PROGRAM_MS,
+    2 * PATIENT.timeMs,
+  );
+
+  /** Processor time in ticks of 10 ms, or `undefined` when the process is gone. */
+  function ticksOf(pid: number): number | undefined {
+    try {
+      const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.split(" ") ?? [];
+      // A process that ended and that nobody has asked about yet.
+      return fields[0] === "Z" ? undefined : Number(fields[11]) + Number(fields[12]);
+    } catch {
+      return undefined;
+    }
+  }
+
+  test.each([
+    ["is killed", ""],
+    ["ends by itself", "process.once('SIGUSR2', () => process.exit(0));"],
+  ])(
+    "leaves no parse behind when it %s",
+    async (_name, onSignal) => {
+      const parent = await program(`${onSignal}
+        const limits = { timeMs: ${10 * PATIENT.timeMs}, memoryMb: 512 };
+        await renderInThread("> ".repeat(500_000), ${JSON.stringify(FILE)}, limits);`);
+      const child = await vi.waitFor(() => {
+        const pids = readFileSync(`/proc/${parent.pid}/task/${parent.pid}/children`, "utf8");
+        const pid = Number(pids.trim().split(" ").at(-1));
+        // Well after its start, so it is in the parse, which never yields.
+        expect(ticksOf(pid)).toBeGreaterThan(200);
+        return pid;
+      }, PATIENT.timeMs);
+      if (onSignal) process.kill(parent.pid, "SIGUSR2");
+      else parent.kill();
+      await parent.ended;
+      try {
+        await vi.waitFor(() => expect(ticksOf(child)).toBeUndefined(), 5 * SECOND);
+      } finally {
+        if (ticksOf(child) !== undefined) process.kill(child, "SIGKILL");
+      }
+    },
+    3 * PATIENT.timeMs,
   );
 });
 
-describe("the address of the thread file", () => {
+describe("the address of the child's file", () => {
   test("is beside the bundle in the build", () => {
     expect(threadFile("file:///app/dist/worker/main.js")).toEqual({
       url: new URL("file:///app/dist/worker/render.worker.js"),

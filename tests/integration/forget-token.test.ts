@@ -230,6 +230,28 @@ describe("two deletions", () => {
     expect(await statusOf(second)).toEqual([401]);
     expect(revocations()).toBe(2);
   });
+
+  test("a deletion while the tick waits for a token request is found by the next tick", async () => {
+    world.control.addFault({
+      match: { kind: "token" },
+      effect: { type: "delay", ms: 500 },
+      times: 1,
+    });
+    const late = world.connection.tokens.get();
+    await vi.waitFor(() => expect(world.sent("token")).toHaveLength(1));
+    await deleteAll();
+    const drop = vi.spyOn(world.connection.tokens, "drop");
+    const ticking = runTick();
+    await vi.waitFor(() => expect(drop).toHaveBeenCalled());
+    await signIn();
+    const second = await world.connection.tokens.get();
+    await deleteAll();
+    await Promise.allSettled([ticking, late]);
+    expect(await statusOf(second)).toEqual([200]);
+    await runTick();
+    expect(await statusOf(second)).toEqual([401]);
+    expect(revocations()).toBe(2);
+  });
 });
 
 describe("requests that may not leave", () => {

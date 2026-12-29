@@ -3,7 +3,6 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -24,7 +23,8 @@ import { createSession } from "@/features/auth/infrastructure/sessions";
 import { signInWithLock } from "@/platform/db/instance-lock";
 import { BODY_LIMIT } from "@/platform/http/body";
 import { securityHeaders } from "@/platform/http/security-headers";
-import { watchPolicy } from "../e2e/support/watch";
+import { BROWSERS_START_MS, startBrowsers, type Browsers } from "../e2e/support/browsers";
+import { startOutsideProxy, watchPolicy } from "../e2e/support/watch";
 import { watchOutput } from "../helpers/child-output";
 import { setupPostgres } from "./support/postgres";
 import { newClient, OWNER, OWNER_ID } from "./support/web";
@@ -632,14 +632,22 @@ describe("bodies behind proxy.ts", () => {
 
 describe("in a browser", () => {
   const postgres = setupPostgres();
-  let browser: Browser;
+  let browsers: Browsers | undefined;
+  let outside: Awaited<ReturnType<typeof startOutsideProxy>> | undefined;
+  let browser: Browser | undefined;
 
+  // A container of this file alone, so other files can run beside it. A browser on this machine would lose
+  // its connections whenever one of them starts a container.
   beforeAll(async () => {
-    // The browser of Playwright if it is installed, and else the one of the system, as on the CI machines.
-    const isInstalled = existsSync(chromium.executablePath());
-    browser = await chromium.launch(isInstalled ? {} : { channel: "chrome" });
+    browsers = await startBrowsers();
+    outside = await startOutsideProxy(browsers.proxySocket);
+    browser = await chromium.connect(browsers.endpoint);
+  }, BROWSERS_START_MS);
+  afterAll(async () => {
+    await browser?.close();
+    await outside?.close();
+    await browsers?.stop();
   });
-  afterAll(() => browser?.close());
 
   /** Stands for the reference proxy: TLS, and the request as it is. */
   async function startFront() {
@@ -684,7 +692,9 @@ describe("in a browser", () => {
     const token = await signInWithLock(database.app, (tx) => createSession(tx, OWNER));
     const cookie = sessionCookie(token, appUrl).split(";")[0] ?? "";
     const [name = "", value = ""] = cookie.split("=");
+    if (!browser || !outside) throw new Error("The browser has not started.");
     const context = await browser.newContext({
+      proxy: outside.settings,
       baseURL: appUrl,
       ignoreHTTPSErrors: true,
       colorScheme: "dark",

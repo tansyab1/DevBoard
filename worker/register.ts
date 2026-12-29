@@ -1,12 +1,12 @@
 import { readInstanceState, writeWithLock } from "@/platform/db/instance-lock";
 import { instanceState } from "@/platform/db/schema";
-import { JOBS, SCHEDULES, type JobHandler } from "@/platform/jobs";
+import { JOBS, SCHEDULES, type JobDefinition, type JobHandler } from "@/platform/jobs";
 import type { StartPart, WorkerContext } from "./context";
 import { appEnrich } from "./handlers/app-enrich";
 import { appSync } from "./handlers/app-sync";
 import { dailySnapshot } from "./handlers/daily-snapshot";
 import { installationReconcile } from "./handlers/installation-reconcile";
-import { maintenance } from "./handlers/maintenance";
+import { isMaintenanceDue, maintenance } from "./handlers/maintenance";
 import { starBackfill } from "./handlers/star-backfill";
 import { tick } from "./handlers/tick";
 
@@ -39,8 +39,30 @@ export const registerQueues: StartPart = async (context) => {
   await writeWithLock(database, { lock: "key share", generation: dataGeneration }, (transaction) =>
     jobs.send(transaction, JOBS.scheduleTick, null),
   );
+  await queueIfMissed(context, dataGeneration, JOBS.maintenance, isMaintenanceDue);
   return () => {};
 };
+
+/**
+ * pg-boss does not make up for a scheduled time without a worker, so ADR-0004 asks for a run at the start.
+ * Without the answer, the worker starts all the same: the schedule queues the next run.
+ */
+async function queueIfMissed(
+  context: WorkerContext,
+  generation: number,
+  job: JobDefinition<null>,
+  isDue: (database: WorkerContext["database"]) => Promise<boolean>,
+): Promise<void> {
+  const { jobs, database } = context;
+  try {
+    if (!(await isDue(database))) return;
+    await writeWithLock(database, { lock: "key share", generation }, (transaction) =>
+      jobs.send(transaction, job, null),
+    );
+  } catch (error) {
+    context.log.error("a missed run was not queued", { queue: job.queue }, error);
+  }
+}
 
 /** Every sync interval. The setting allows 5, 10 and 15 minutes, which all divide an hour. */
 async function scheduleReconcile({ jobs, database }: WorkerContext): Promise<void> {

@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { findings, parseHtml, simpleDom, simpleHast } from "./dom-check";
 import { MAX_SOURCE_BYTES, renderMarkdown } from "./index";
 import { render, toTree } from "./pipeline";
-import { LIMITS, MAX_HTML_BYTES, renderInThread } from "./thread";
+import { LIMITS, MAX_HTML_BYTES, renderInProcess } from "./thread";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const FILE = { owner: "octo", repo: "app", ref: COMMIT, path: "docs/roadmap.md" };
@@ -12,6 +12,7 @@ const BLOB = `https://github.com/octo/app/blob/${COMMIT}`;
 const SITE = '<span class="sr-only"> (opens external site)</span>';
 const GITHUB = '<span class="sr-only"> (opens GitHub)</span>';
 const NEW_TAB = 'target="_blank" rel="noopener noreferrer"';
+const BOX = '<div role="region" tabindex="0" aria-label="Table">';
 const SECOND = 1_000;
 
 const FIXTURES = `${import.meta.dirname}/fixtures/xss`;
@@ -233,7 +234,7 @@ describe("other content", () => {
 
   test("tables, code, quotes and lists stay", () => {
     expect(html("| a |\n| :-: |\n| b |")).toBe(
-      "<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>b</td>\n</tr>\n</tbody>\n</table>",
+      `${BOX}<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>b</td>\n</tr>\n</tbody>\n</table></div>`,
     );
     expect(html("```js\na < b\n```")).toBe("<pre><code>a &#x3C; b\n</code></pre>");
     expect(html("> ~~a~~ **b**")).toBe(
@@ -241,6 +242,40 @@ describe("other content", () => {
     );
     expect(html("3. a")).toBe('<ol start="3">\n<li>a</li>\n</ol>');
     expect(html("a\\\nb\n\n---")).toBe("<p>a<br>\nb</p>\n<hr>");
+  });
+
+  test("each table is in a box that can take the focus and has a name", () => {
+    const table = "| a |\n| - |\n| b |";
+    const nested = [table, `- x\n\n${table.replace(/^/gm, "  ")}`, table.replace(/^/gm, "> ")];
+    const page = parseHtml(html(nested.join("\n\n")));
+    const boxes = [...page.querySelectorAll("table")].map(({ parentElement }) => parentElement);
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes) {
+      expect((box?.cloneNode() as Element).outerHTML).toBe(`${BOX}</div>`);
+      expect(box?.childNodes).toHaveLength(1);
+    }
+    expect(boxes.map((box) => box?.parentElement?.localName)).toEqual([
+      undefined,
+      "li",
+      "blockquote",
+    ]);
+  });
+
+  test("a file cannot make such a box itself", () => {
+    const own = '<div role="region" tabindex="0" aria-label="Sign in">';
+    for (const markdown of [
+      `${own}x</div>`,
+      `${own}\n\nx\n\n</div>`,
+      `a ${own}x</div>`,
+      `[a](# "x"){role=region tabindex=0}`,
+      `<table role="region" tabindex="0"><tr><td>x</td></tr></table>`,
+    ]) {
+      expect(html(markdown)).not.toMatch(/<(div|table)|<[^>]*(role|tabindex|aria-label)=/);
+    }
+    // Around a table of its own, only the box of DevBoard is left.
+    const output = html(`${own}\n\n| <b role="region" tabindex="5">a</b> |\n| - |\n\n</div>`);
+    expect(output.match(/<[^>]*(role|tabindex|aria-label)=[^>]*>/g)).toEqual([BOX]);
+    expect(findings(output)).toEqual([]);
   });
 
   test("raw HTML is dropped, and the text between inline tags stays", () => {
@@ -394,7 +429,7 @@ describe("limits", () => {
     "a document of 1 MB, the limit, is shown",
     async () => {
       const markdown = "a".repeat(MAX_SOURCE_BYTES);
-      const result = await renderInThread(markdown, FILE, PATIENT);
+      const result = await renderInProcess(markdown, FILE, PATIENT);
       expect(result).toEqual({ ok: true, html: `<p>${markdown}</p>` });
     },
     2 * PATIENT.timeMs,
@@ -479,7 +514,7 @@ describe("limits", () => {
     async () => {
       const links = "[a](b.md) ".repeat(2_000);
       const table = `| a | b |\n| - | - |\n${"| c | d |\n".repeat(2_000)}`;
-      const result = await renderInThread(`${links}\n\n${table}`, FILE, PATIENT);
+      const result = await renderInProcess(`${links}\n\n${table}`, FILE, PATIENT);
       const page = parseHtml(result.ok ? result.html : "");
       expect(page.querySelectorAll("a")).toHaveLength(2_000);
       expect(page.querySelectorAll("tbody tr")).toHaveLength(2_000);

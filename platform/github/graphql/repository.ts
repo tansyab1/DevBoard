@@ -2,7 +2,8 @@ import { z } from "zod";
 import { GatewayError, type GithubGateway, type GraphqlRequest } from "../gateway";
 import type { ReadOptions } from "../reads";
 import { count, id, ownerLogin, repositoryName, time } from "../reads/fields";
-import { requestOptions } from "../reads/pages";
+import { MOST_PAGES, requestOptions } from "../reads/pages";
+import { anotherRepository } from "../reads/repository";
 
 /** What every read of a repository by GraphQL needs. */
 export interface RepositoryOptions extends ReadOptions {
@@ -56,7 +57,7 @@ export async function queryRepository<T>(
     const { status, errorTypes, isAppFailure } = error;
     throw new GatewayError("not_found", { status, errorTypes, isAppFailure });
   }
-  throw new GatewayError("not_found");
+  throw anotherRepository(options.purpose);
 }
 
 const REPOSITORY_QUERY = `query Repository($owner: String!, $name: String!) {
@@ -92,16 +93,17 @@ export const connectionPage = <T>(node: z.ZodType<T>) =>
     .looseObject({ nodes: z.array(node), pageInfo: nextPlace })
     .transform(({ nodes, pageInfo }): Page<T> => ({ nodes, next: pageInfo }));
 
-/** Gives the pages one after the other. The caller stops when it has enough. */
+/** Gives the pages one after the other. The caller stops when it has enough. A list without an end fails. */
 export async function* pagesOf<T>(
   read: (after: string | null) => Promise<Page<T>>,
   start: string | null = null,
+  mostPages = MOST_PAGES,
 ): AsyncGenerator<readonly T[], void, void> {
   const seen = new Set<string | null>();
   let after = start;
   do {
     // Without this, places that lead in a circle would use up the budget.
-    if (seen.has(after)) throw new GatewayError("invalid_response");
+    if (seen.has(after) || seen.size === mostPages) throw new GatewayError("invalid_response");
     seen.add(after);
     const page = await read(after);
     yield page.nodes;

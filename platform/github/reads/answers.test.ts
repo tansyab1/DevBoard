@@ -378,6 +378,61 @@ describe("pages", () => {
     expect((await read).isComplete).toBe(isComplete);
   });
 
+  test.each([
+    [[2, 2], true],
+    [[2, 3], false],
+    [[3, 2], false],
+  ])("two parts of a page that count %j: complete is %s", async (totals, isComplete) => {
+    const body = fixture("repository") as Json;
+    const rest = ({ schema, parameters = {} }: RestRequest) => {
+      if (parameters.per_page === 100) {
+        const cause = new OutboundError("too_large", "api.github.com");
+        return Promise.reject(new GatewayError("invalid_response", { cause }));
+      }
+      const page = Number(parameters.page ?? 1);
+      const data = schema.parse({
+        total_count: totals[page - 1],
+        repositories: [{ ...body, id: page }],
+      });
+      const nextPage = page < totals.length ? { page: String(page + 1) } : null;
+      return Promise.resolve({ isChanged: true, data, validator: VALIDATOR, nextPage });
+    };
+    const gateway = { rest } as unknown as GithubGateway;
+    const read = await readInstallationRepositories(gateway, { purpose: "reconcile" });
+    expect(read.repositories).toHaveLength(2);
+    expect(read.isComplete).toBe(isComplete);
+  });
+
+  test("a release that is published while they are read one by one is not given twice", async () => {
+    const release = (number: number) => ({
+      ...first("releases"),
+      id: number,
+      tag_name: `v${number}`,
+      published_at: `2026-12-${String(number).padStart(2, "0")}T10:00:00Z`,
+    });
+    const numbers = [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+    const rest = ({ schema, parameters = {} }: RestRequest) => {
+      if (parameters.per_page !== 1) {
+        const cause = new OutboundError("too_large", "api.github.com");
+        return Promise.reject(new GatewayError("invalid_response", { cause }));
+      }
+      const page = Number(parameters.page ?? 1);
+      // After v9 was read, a new one moves all others back. So the next answer is v9 again.
+      const listed = page > 3 ? [12, ...numbers] : numbers;
+      const data = schema.parse(listed.slice(page - 1, page).map(release));
+      const nextPage = { page: String(page + 1) };
+      return Promise.resolve({ isChanged: true, data, validator: VALIDATOR, nextPage });
+    };
+
+    const read = await readReleases({ rest } as unknown as GithubGateway, target);
+
+    expect(read.isChanged && read.data.map(({ tag }) => tag)).toEqual(
+      [11, 10, 9, 8, 7, 6, 5, 4, 3].map((number) => `v${number}`),
+    );
+    // So the next sync reads the list again, and finds v12 and the tenth.
+    expect(read).toMatchObject({ validator: { etag: null, lastModified: null } });
+  });
+
   test("a chain of ever new pages ends with an error", async () => {
     let count = 0;
     const endless = {

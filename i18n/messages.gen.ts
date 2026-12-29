@@ -26,6 +26,7 @@ export type Messages = {
     "refreshApp": "Refresh {app}",
     "required": "(required)",
     "retry": "Retry",
+    "source": "from {source}",
     "syncDetails": "Sync details",
     "tryAgain": "Try again",
     "undo": "Undo",
@@ -225,7 +226,10 @@ export type Messages = {
       "excludedPurged": "{count, plural, one {# purged repository} other {# purged repositories}}",
       "previewFailed": "Couldn't count the repositories.",
       "nothingToImport": "No repositories match these choices. Include forks or archived repositories to import them.",
-      "empty": "No repositories were shared with DevBoard. Adjust the GitHub App's repository access, then come back.",
+      "empty": {
+        "heading": "No repositories were shared with DevBoard",
+        "body": "Adjust the GitHub App's repository access, then come back."
+      },
       "start": "Start import",
       "startFailed": "Couldn't start the import."
     },
@@ -402,7 +406,6 @@ export type Messages = {
     },
     "roadmap": {
       "heading": "Roadmap",
-      "source": "from {source}",
       "releasePlan": "\"Release plan\" in docs/product/prd.md",
       "milestones": "GitHub milestones",
       "milestoneDue": "Due {due, date, day}",
@@ -411,7 +414,11 @@ export type Messages = {
       "milestoneProgressName": "{milestone}: {share, number, percent} complete",
       "tooLarge": "{file} wasn't read: it is larger than 1 MB.",
       "tooSlow": "{file} wasn't read: it took too long to process.",
-      "empty": "No roadmap found. DevBoard looked in ROADMAP.md, docs/roadmap.md, docs/product/roadmap.md, the PRD's Release plan, and GitHub milestones.",
+      "failed": "{file} wasn't read: it couldn't be processed.",
+      "empty": {
+        "heading": "No roadmap found",
+        "body": "DevBoard looked in ROADMAP.md, docs/roadmap.md, docs/product/roadmap.md, the PRD's Release plan, and GitHub milestones."
+      },
       "loadFailed": "Couldn't load the roadmap."
     },
     "journeys": {
@@ -422,7 +429,10 @@ export type Messages = {
       "story": "Story",
       "priority": "Priority",
       "asWritten": "Couldn't read a journeys table, so the section is shown as written.",
-      "empty": "No user journeys found. Checked docs/product/prd.md, docs/ux/user-journeys.md, docs/design/ux-spec.md.",
+      "empty": {
+        "heading": "No user journeys found",
+        "body": "Checked docs/product/prd.md, docs/ux/user-journeys.md, docs/design/ux-spec.md."
+      },
       "loadFailed": "Couldn't load the user journeys."
     },
     "workflow": {
@@ -470,8 +480,12 @@ export type Messages = {
       "noNotes": "No release notes",
       "notesTooLarge": "The release notes aren't shown: they are larger than 1 MB.",
       "notesTooSlow": "The release notes aren't shown: they took too long to process.",
+      "notesFailed": "The release notes aren't shown: they couldn't be processed.",
       "viewOnGithub": "View on GitHub",
-      "empty": "No published releases yet. Releases you publish on GitHub appear here.",
+      "empty": {
+        "heading": "No published releases yet",
+        "body": "Releases you publish on GitHub appear here."
+      },
       "loadFailed": "Couldn't load releases."
     },
     "community": {
@@ -493,7 +507,10 @@ export type Messages = {
       "unknownAuthor": "Unknown author",
       "contributions": "{count, plural, one {# contribution} other {# contributions}}",
       "noContributors": "No contributors yet.",
-      "empty": "No open issues or pull requests.",
+      "empty": {
+        "heading": "No open issues or pull requests",
+        "body": "New issues and pull requests appear here after the next sync."
+      },
       "loadFailed": "Couldn't load community activity."
     },
     "trends": {
@@ -736,7 +753,10 @@ export type Messages = {
     "deferredUntil": "Deferred until {until, time, clock}",
     "deferredWithoutTime": "Deferred",
     "budget": "{share, number, percent} of the hourly limit used · cap 50%",
-    "empty": "No apps to sync. Import repositories, or unhide an app, to start syncing.",
+    "empty": {
+      "heading": "No apps to sync",
+      "body": "Import repositories, or unhide an app, to start syncing."
+    },
     "hiddenApps": "Hidden apps",
     "noMatch": "No apps in this state.",
     "showAll": "Show all apps",

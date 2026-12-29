@@ -9,11 +9,13 @@ import {
   createGateway,
   GatewayError,
   type GithubGateway,
+  type GraphqlRequest,
   type Outcome,
   type RequestInfo,
 } from "../gateway";
 import { createPauseRecorder, createProbe } from "../probe";
-import { KNOWN_PATHS, readDefaultBranch, type DefaultBranch } from "./repository";
+import { readActivity } from "./activity";
+import { KNOWN_PATHS, pagesOf, readDefaultBranch, type DefaultBranch } from "./repository";
 
 const NOW = Date.parse("2026-12-29T12:00:00Z");
 const PUSHED = "2026-12-20T10:00:00Z";
@@ -307,6 +309,58 @@ describe("what fails the read", () => {
     fake.control.removeRepository({ id: repositoryId });
     expect(await failureOf(read())).toMatchObject({ code: "not_found" });
   });
+
+  test.each([
+    ["scheduled", true],
+    ["import", true],
+    ["enrich", false],
+    ["star_history", false],
+  ] as const)("another repository, read as %s: a failure of the app is %s", async (purpose, is) => {
+    const reading = readDefaultBranch(gateway, {
+      ...target,
+      purpose,
+      repositoryId: repositoryId + 1,
+    });
+    expect(await failureOf(reading)).toMatchObject({ code: "not_found", isAppFailure: is });
+  });
+
+  test("a list without an end is not believed", async () => {
+    let count = 0;
+    const read = () => {
+      count += 1;
+      // Without this, a missing limit would block the test instead of failing it.
+      if (count > 600) return Promise.reject(new Error("Read on without a limit"));
+      return Promise.resolve({ nodes: [], next: `place ${count}` });
+    };
+    const readAll = async () => {
+      for await (const nodes of pagesOf(read)) expect(nodes).toEqual([]);
+    };
+    expect(await failureOf(readAll())).toMatchObject({ code: "invalid_response" });
+    // As many as for the lists of REST.
+    expect(count).toBe(500);
+  });
+});
+
+test("the lists of issues and pull requests may be as long as those of REST", async () => {
+  let count = 0;
+  const endless = {
+    graphql: ({ schema }: GraphqlRequest) => {
+      count += 1;
+      // Without this, a missing limit would block the test instead of failing it.
+      if (count > 2_000) return Promise.reject(new Error("Read on without a limit"));
+      const pageInfo = { hasNextPage: true, endCursor: `place ${count}` };
+      const items = { nodes: [], pageInfo };
+      return Promise.resolve(schema.parse({ repository: { databaseId: repositoryId, items } }));
+    },
+  } as unknown as GithubGateway;
+  const reading = readActivity(endless, {
+    ...target,
+    owner: { id: 1, login: "demo-owner" },
+    changedSince: null,
+  });
+  expect(await failureOf(reading)).toMatchObject({ code: "invalid_response" });
+  // 50,000 items with 33 on each page.
+  expect(count).toBe(1_516);
 });
 
 describe("what is sent", () => {

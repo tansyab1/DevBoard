@@ -436,6 +436,23 @@ test("releases that are too large together are read one by one, without a valida
   expect(places()).toEqual([[10, 1], ...smallPages(1).map(([, page]) => [1, page])]);
 });
 
+test("a stored validator is sent only with the whole list of releases", async () => {
+  const release = (tag: string) => ({ tag, body: "x".repeat(MAX_SOURCE_BYTES + 1) });
+  fake.control.putContent({ repository: repositoryId, releases: [{ tag: "old" }] });
+  const old = await readReleases(gateway, target);
+  const validator = old.isChanged ? old.validator : null;
+  const releases = Array.from({ length: 10 }, (_, index) => release(`v${index}`));
+  fake.control.putContent({ repository: repositoryId, releases });
+  fake.control.clearRequests();
+
+  const read = await readReleases(gateway, { ...target, validator });
+
+  expect(read).toMatchObject({ isChanged: true, validator: NO_VALIDATOR });
+  expect(read.isChanged && read.data).toHaveLength(10);
+  const conditional = fake.control.requests({}).map(({ isConditional }) => isConditional);
+  expect(conditional).toEqual([true, ...Array.from({ length: 10 }, () => false)]);
+});
+
 describe("milestones", () => {
   test("gives the open ones with their numbers of issues", async () => {
     fake.control.putContent({

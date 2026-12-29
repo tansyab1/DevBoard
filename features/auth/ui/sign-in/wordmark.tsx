@@ -1,8 +1,11 @@
-import { useTranslations } from "next-intl";
+import { Logo } from "@/components/devboard/logo";
 
-/** The name of the product as its logo, for the pages without the app shell. */
+/** The logo at the top of the pages without the app shell. */
 export function Wordmark() {
-  const t = useTranslations("app");
-
-  return <p className="w-full max-w-120 text-lg font-semibold tracking-heading">{t("name")}</p>;
+  return (
+    <div className="w-full max-w-120">
+      {/* The drawing has some clear space on its left, so its rows line up with the text below. */}
+      <Logo variant="horizontal" className="-ms-1" />
+    </div>
+  );
 }

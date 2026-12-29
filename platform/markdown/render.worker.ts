@@ -4,7 +4,7 @@ import type { RepositoryFile } from "./links";
 import { render } from "./pipeline";
 import { PERMISSION } from "./thread";
 
-/** What `renderInThread` writes to the input of this process, as JSON. */
+/** What `renderInProcess` writes to the input of this process, as JSON. */
 export interface ChildInput {
   readonly markdown: string;
   readonly file: RepositoryFile;
@@ -29,6 +29,6 @@ if (!process.execArgv.includes(PERMISSION)) {
   new Worker(END_WITH_PARENT, { eval: true, execArgv: [] }).unref();
 }
 
-// An error ends this process, and `renderInThread` turns that into a code.
+// An error ends this process, and `renderInProcess` turns that into a code.
 const { markdown, file } = JSON.parse(await text(process.stdin)) as ChildInput;
 process.stdout.write(JSON.stringify(render(markdown, file)));

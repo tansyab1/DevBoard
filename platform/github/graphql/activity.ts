@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GatewayError, type GithubGateway } from "../gateway";
 import { id, itemNumber } from "../reads/fields";
+import { MOST_PAGES, PAGE_SIZE } from "../reads/pages";
 import {
   ISSUE_FIELDS,
   issueSchema,
@@ -26,6 +27,8 @@ import { ownerSchema, withResponse, type ActivityItem, type ActivityOptions } fr
  */
 const ITEMS = 33;
 const COST = 1;
+/** As many items as a list of REST may have, whose pages are larger. */
+const MOST_ITEM_PAGES = Math.ceil((MOST_PAGES * PAGE_SIZE) / ITEMS);
 
 const ISSUES_QUERY = `query Issues(
   $owner: String!, $name: String!, $after: String, $filter: IssueFilters!
@@ -109,12 +112,29 @@ function pullRequestPages(
   };
 }
 
+/** What `read` gives, or `null` if the item is gone. */
+async function unlessGone<T>(
+  gateway: GithubGateway,
+  options: ActivityOptions,
+  read: () => Promise<T>,
+): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof GatewayError) || error.code !== "not_found") throw error;
+    // It can also be the repository that is not found, and then nothing is known about the item.
+    await requireRepository(gateway, options);
+    return null;
+  }
+}
+
 /**
  * The issues and pull requests that changed at `changedSince` or later, in every state. With `null`, all
  * open ones: for the first sync and for the daily full pass (ADR-0005).
  *
  * All pages are read. If one is missing or has errors, the read fails, because items on it would look
- * unchanged or deleted. An item that changes during the read can be missing; the next sync finds it.
+ * unchanged or deleted. An item that changes during the read can be missing; the next sync finds it. One that
+ * is deleted before all its comments were read is left out.
  */
 export async function readActivity(
   gateway: GithubGateway,
@@ -128,17 +148,22 @@ export async function readActivity(
   // One number belongs to one item. The version that was read last stays.
   const byNumber = new Map<number, ItemNode>();
   for (const pages of [issuePages, pullRequestPages]) {
-    for await (const nodes of pagesOf(pages(gateway, options, limit))) {
+    const read = pages(gateway, options, limit);
+    for await (const nodes of pagesOf(read, null, MOST_ITEM_PAGES)) {
       for (const node of nodes) byNumber.set(node.facts.number, node);
     }
   }
   const items: ActivityItem[] = [];
   // One after the other, as GitHub recommends.
-  for (const node of byNumber.values()) items.push(await withResponse(gateway, options, node));
+  for (const node of byNumber.values()) {
+    const item = await unlessGone(gateway, options, () => withResponse(gateway, options, node));
+    if (item) items.push(item);
+  }
   return items;
 }
 
-const located = z.looseObject({ repository: z.looseObject({ databaseId: id }) });
+// Keeps nothing else, because the fields as they came would clash with those of the node that were checked.
+const located = z.object({ repository: z.object({ databaseId: id }) });
 const ISSUE_QUERY = `query Issue($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
@@ -190,14 +215,9 @@ export async function readActivityItem(
 ): Promise<ActivityItem | null> {
   requireValid(ownerSchema, options.owner);
   requireValid(itemNumber, options.number);
-  try {
+  return unlessGone(gateway, options, async () => {
     const { item } = await queryItem(gateway, options);
     if (item?.repository.databaseId !== options.repositoryId) return null;
-    return await withResponse(gateway, options, item);
-  } catch (error) {
-    if (!(error instanceof GatewayError) || error.code !== "not_found") throw error;
-    // It can also be the repository that is not found, and then nothing is known about the item.
-    await requireRepository(gateway, options);
-    return null;
-  }
+    return withResponse(gateway, options, item);
+  });
 }

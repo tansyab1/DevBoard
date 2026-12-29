@@ -5,7 +5,7 @@
 | Owner (architect) | Architecture stage, BMAD architect role (autopilot). The DevBoard maintainer owns it after approval |
 | Status | In review |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user with the answer "ok": M, R, S, T, U and V (`openspec/changes/open-questions-2026-12-29`) |
+| Amended | 2026-12-29, accepted by the user with the answer "ok": M, R, S, T, U and V (`openspec/changes/open-questions-2026-12-29`). Then accepted with the answer "yes": the added protections of the parse process (§10) (`openspec/changes/open-questions-2026-12-29`). Then accepted with the answer "yes, keep it": the guard of the clean-up (§6) (the same proposal) |
 | Inputs | `docs/product/prd.md`, `docs/design/ux-spec.md`, `docs/design/design-system.md`, `docs/design/accessibility.md`, `design/tokens.json` |
 | ADRs | `docs/architecture/adr/` (0001 to 0008) |
 | Related | `docs/architecture/threat-model.md` |
@@ -289,6 +289,8 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 
 **FR-30 metrics stay answerable.** Each night `maintenance` adds up every finished day that has no `totals_done` row, per trigger: completed and failed, and the peak budget share. Queries read raw events for the last 14 days and the totals before that. The p95 of manual refreshes uses the raw events, which are kept for 13 months.
 
+**Guard of the clean-up.** If no usage event and no daily total exists for the 14 UTC days before today, `maintenance` adds up and deletes nothing, except expired sign-ins, which it still removes. This guards against a wrong clock, for one night only: if the clock is far ahead, the job stops on the first night but can delete old data on the second. The totals of each night count as records, so an idle instance whose worker runs goes on cleaning up. If the worker did not run for more than 14 days and nothing else was recorded, old data stays until DevBoard records something again.
+
 **Freshness metric with its exclusions (G3).** Each tick makes one check and adds it to `usage_daily_stats` at once: `freshness_checks`, and `freshness_passed` if every visible app passes. An app passes if its age, minus the time covered by `sync_pauses` since its `last_synced_at`, is at most 15 minutes. That is the rule of FR-23. Overlapping pauses count once (`range_agg`), and an open one counts until now. `freshness_passed_raw` counts the same without the exclusion, so the effect of pauses stays visible. These three stay as the strict and the raw value. Two more are counted: `freshness_checks_in_limit` (checks with at most 10% of the apps failing or recovering, at least 1) and `freshness_healthy_passed` (those in which every healthy app passes). G3 is the second divided by the first. No check is made while the worker is stopped. A worker stop starts at the last heartbeat, so up to 10 seconds too much can be left out. The query was tried on PostgreSQL 18 with overlapping and open pauses. Delays caused only by DevBoard's own 50% budget are **not** left out, which is the stricter reading of "rate-limit exhaustion" in G3. The user confirmed this reading on 2026-12-23 (`openspec/changes/v1-scope-decisions` §2).
 
 PostgreSQL has no built-in encryption of its data files, so encryption at rest comes from the host's encrypted disk or the provider's. The deployment stage must check it (SR-16).
@@ -477,7 +479,7 @@ Expected load: 1 owner, up to 10 requests at once and 20 per second, 200 apps, 5
 | The operator skips disk encryption, backups or updates | M | H | Compose defaults, README checklist, checks at the deployment gate (SR-16) |
 | Drizzle 0.x breaks on upgrade | M | L | Pinned version, repository layer, integration tests |
 | Next.js needs an urgent security update | M | H | Automated update PRs, weekly audit, authorisation outside `proxy.ts` |
-| A pathological Markdown file uses too much CPU | L | M | 1 MB limit. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 s, and the sync goes on (ADR-0006) |
+| A pathological Markdown file uses too much CPU | L | M | 1 MB limit. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 s, and the sync goes on (ADR-0006). The built process runs with Node's permission model and may read only the files that it loads (`dist/worker/*`, `node_modules/*`, `package.json`). It can use at most 20 s of processor time (`ulimit`). The worker runs with `--disable-sigusr1`. Node does not call its permission model a protection against malicious code. Hostile code in the process could still use the network and send signals to the worker. Outside a container a parse can outlive a killed worker by up to 20 s of processor time. |
 | Rate limits are in memory and reset on restart | L | L | One `web` process. Move them to PostgreSQL before adding a second |
 | `style-src` allows inline styles | L | L | Source styles are stripped and `img-src` is narrow. Listed for the maintainer in `threat-model.md` §5 |
 

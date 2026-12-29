@@ -48,6 +48,10 @@ const newestFirst = (first: Release, second: Release): number =>
  *
  * Full notes and a thousand files each can be too large for one answer. Then they are read one by one, and
  * without a validator.
+ *
+ * A release that is published between two of these reads moves the others back, and the last one is read
+ * twice. It is given once, so there are only 9: the new one and the tenth are missing. The next sync finds
+ * both, because without a validator it reads the list again.
  */
 export async function readReleases(
   gateway: GithubGateway,
@@ -61,6 +65,7 @@ export async function readReleases(
   } as const;
   const answer = await readProbe(gateway, request, SHOWN_RELEASES, options.validator);
   if (!answer.isChanged) return answer;
-  const data = answer.data.items.filter(isPublished).toSorted(newestFirst);
+  const byId = new Map(answer.data.items.map((item) => [item.id, item]));
+  const data = [...byId.values()].filter(isPublished).toSorted(newestFirst);
   return { isChanged: true, data, validator: answer.validator };
 }

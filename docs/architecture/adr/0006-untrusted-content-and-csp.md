@@ -4,6 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
+| Amended | 2026-12-29, accepted by the user: IF-6 with F-20, F-23 to F-25 (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The DevBoard maintainer can revise it |
 
 ## Context
@@ -48,9 +49,9 @@ DevBoard shows Markdown, titles, links and avatars that other people wrote. NFR-
 
 `rehype-sanitize` fills the role that `standards/security.md` §2 gives to DOMPurify. It works on the syntax tree on the server, so no DOM is needed.
 
-**Limits.** Files and release notes over 1 MB are not downloaded or stored; the UI says so. Each parse runs in a Node worker thread with a 5-second limit and a memory cap. On failure the document gets a warning code and the sync continues.
+**Limits.** Files and release notes over 1 MB are not downloaded or stored; the UI says so. 1 MB is the limit for the download. Large files can reach the 5 seconds earlier. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 seconds. Any end without an answer gives a code, and the sync goes on. More than 5 MB of HTML gives `failed`.
 
-**Display.** Stored HTML is inserted in one component only, `Prose`. ESLint forbids `dangerouslySetInnerHTML` elsewhere, except in shadcn's chart style block, which contains only our own tokens. Titles, names and descriptions are plain React text.
+**Display.** Stored HTML is inserted in one component only, `Prose`. ESLint forbids `dangerouslySetInnerHTML` elsewhere, except in one place that holds only our own fixed text: the nonced theme script in `app/layout.tsx`, where only `<script>` may use it. Titles, names and descriptions are plain React text.
 
 **Structured files**
 

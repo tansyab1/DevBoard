@@ -4,6 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes. The hosting target stays open until the human deployment gate |
 | Date | 2026-12-23 |
+| Amended | 2026-12-29, accepted by the user: IF-5a, IF-5b, F-6, F-14, F-17 (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot) for the topology. The DevBoard maintainer for the hosting target |
 
 ## Context
@@ -22,15 +23,16 @@ We will ship one image and a Compose file. No vendor-specific service is used.
 
 | Service | Role | Network |
 |---|---|---|
-| `proxy` (Caddy, profile that `.env.example` turns on) | TLS 1.2+, request size limit. No access log. Can be replaced by the host's own proxy | Public 80 and 443 |
-| `web` | Next.js server | Internal. Bound to localhost when `proxy` is off |
-| `worker` | Jobs, `/metrics` and `/healthz` on port 9464. The Compose health check calls `/healthz`, which fails when no tick has finished for 3 minutes. A second worker stands by (ADR-0004) | Internal only |
+| `proxy` (Caddy, profile that `.env.example` turns on) | TLS 1.2+, request size limit, and 10 s for a request body. Answers `421` to any other host and `405` to `TRACE`. No access log. Can be replaced by the host's own proxy | Public 80 and 443 |
+| `web` | Next.js server | Internal. Without the proxy, set `COMPOSE_FILE=compose.yaml:ops/compose/no-proxy.yaml` as well, which binds it to localhost |
+| `worker` | Jobs, `/metrics` and `/healthz` on port 9464. The Compose health check calls `/healthz`, which fails when no tick has finished for 3 minutes. A second worker stands by (ADR-0004). It has `stop_grace_period: 30s`, because Docker otherwise kills it after 10 seconds | Internal only |
 | `migrate` | One-shot: migrations and the pg-boss schema, with the owner role | Internal only |
 | `db` | PostgreSQL 18 | Internal only, never published |
 | `backup` (optional profile) | Nightly `pg_dump`, encrypted with `age`, kept for 14 days | Internal only |
 
 - "Internal" means that no port is published. `web` and `worker` still need outbound access to the hosts in ADR-0006; `db` has none.
 - Containers run as a non-root user with a read-only root file system, temporary files in memory (`tmpfs`), no core dumps, no added capabilities and `restart: unless-stopped`. Images are pinned by digest.
+- Each service has a limit for memory and for processes. The values come from the load tests.
 - Secrets come from environment variables or mounted files (`*_FILE`). `web` and `worker` each receive only what they need (ADR-0002).
 - **No request paths in logs.** App pages have the repository name in the path, and the sign-in callback has `code` and `state` in the query. So:
   - `proxy` has no access log. Its runtime and error log uses Caddy's `filter` format to delete the request fields, because an error entry can include the address.

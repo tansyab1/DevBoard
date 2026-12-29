@@ -4,6 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
+| Amended | 2026-12-29, accepted by the user: RF-1, E-1 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The user chose the star-history source on 2026-12-23. The DevBoard maintainer can revise the rest |
 
 ## Context
@@ -38,8 +39,18 @@ We will use option C, with webhooks as an accelerator.
 3. **Changed parts only:**
    - *Milestones:* read again whenever the milestone, issues or push probe changed.
    - *Pushes:* GraphQL reads the default branch commit, its total commit count, and `oid` plus `byteSize` for the ten known file paths. A file is downloaded with `GET /git/blobs/{sha}` only if its `oid` changed and it is at most 1 MB.
-   - *Issues and PRs:* GraphQL reads items updated since the stored cursor, with the first 20 comments, the owner's reviews (`reviews(author:)`) and the latest ready-for-review event. If an item has more comments and no owner response yet, up to 5 more pages are read.
+   - *Issues and PRs:* GraphQL reads items updated since the limit described in "Up to where issues and pull requests are read", with the first 20 comments, the owner's reviews (`reviews(author:)`) and the latest ready-for-review event. If an item has more comments and no owner response yet, up to 5 more pages are read.
 4. **Store** everything for the app in one transaction, guarded by `sync_generation` and by the start time (ADR-0004, ADR-0007). `last_synced_at` is the start time, taken from the database clock, so the age never looks better than the data is.
+
+**Up to where issues and pull requests are read.** Issues can be filtered by "updated at or after". Pull requests can only be sorted by their last update, so they are read newest first until the first one that is older than the limit.
+1. The limit is `last_synced_at` minus 10 minutes. Empty means: read all open items. `last_synced_at` is taken before the first request whose answer is stored.
+2. All pages up to the limit are read. A missing page, or an answer with errors, makes the sync fail, and nothing is stored.
+3. Items are read in every state, so a closed item is noticed. Reading one twice changes nothing.
+4. The issues probe returns the item that changed last. If that item is newer than the limit and the read did not return it in at least that version, the new validator is not stored. The next sync then reads again.
+5. The daily full pass ignores the limit as well as the validators and reads all open items.
+6. An item that is open in DevBoard, but missing from that complete list, is read by its number. If GitHub no longer has it in this repository, it is deleted.
+
+The 10 minutes are a choice that covers different clocks. They are not a measured value.
 
 **Renamed and transferred repositories.** GitHub answers `301` for a renamed repository, and the gateway follows it within `api.github.com`. The sync then compares the returned `id` with `github_repo_id`. If it is the same, the new owner and name are stored. If it differs, because another repository now uses the old name, or if the answer is `404`, the result is discarded and `installation-reconcile` runs. That job lists repositories with their IDs, so it finds the new name or confirms that access is gone. `GET /repositories/{id}` would be shorter, but it is not in GitHub's documentation or OpenAPI description, so DevBoard does not build this path itself.
 
@@ -51,7 +62,7 @@ We will use option C, with webhooks as an accelerator.
 
 An app is therefore synced again at most one period after its last sync, plus the wait for the tick (up to 1 minute) and for a free worker. A fixed delay after the last sync does not work: an import or "Refresh all" gives all apps the same age, they fall due together, and with 200 apps the oldest reached 21.4 minutes in the simulation.
 
-Once every 24 hours an app's scheduled sync ignores validators. This daily full pass repairs anything a probe missed. It runs in the app's own slot and costs what the table below already assumes, a sync with no `304`.
+Once every 24 hours an app's scheduled sync ignores the validators and the limit for issues and pull requests. This daily full pass repairs anything a probe missed. It runs in the app's own slot and costs what the table below already assumes, a sync with no `304`.
 
 The known paths are `.devboard.yml`, `ROADMAP.md`, `docs/roadmap.md`, `docs/product/roadmap.md`, `docs/product/prd.md`, `docs/ux/user-journeys.md`, `docs/design/ux-spec.md`, `workflow/state.json`, `package.json` and `pyproject.toml`.
 
@@ -73,12 +84,16 @@ All GitHub traffic from the worker goes through one module, `platform/github/gat
 - **Backoff:** after a secondary-limit response, no request leaves until `retry-after`, or until the reset time, or for 60 s, doubling each time. The time is stored, so a restart does not forget it. When it is over, the tick runs at once. The gateway also keeps it in memory, so "Delete all data" does not lift it.
 - **Timeouts:** 15 s per request. Up to 2 retries with exponential backoff and jitter, only for reads and only after a network error, `502`, `503` or `504`.
 - **Circuit breaker.** It must open for an outage of GitHub, not for a few broken repositories.
-  - *Suspicion:* 5 failed attempts in a row (network error, timeout, `5xx`), from at least 3 different apps, or from all apps if there are fewer. Any successful answer sets the count back to 0.
-  - *Test:* one request to an app that synced successfully most recently, a different one each time, without retries. If it succeeds, GitHub works and the breaker stays closed.
-  - *Open:* if the test fails, all sync pauses for 30 seconds, and then the test is repeated. The pause is always 30 seconds and does not grow. When a test succeeds, sync resumes and the tick runs at once.
+  - *Suspicion:* one sync request that still fails with a network error, a timeout or a `5xx` after its own retries. Nothing is counted. A timeout is not retried inside a sync. Contributors, star history, npm and PyPI are not sync requests, so their failures start no test.
+  - *Test:* the **same kind of request** to **2 other healthy apps at the same time**, and only if neither answers to **3 more**, without retries, chosen **at random**. One answer keeps the breaker closed. If there is no other healthy app, `GET /rate_limit` is asked. The choice is random, because a fixed order asks the same broken apps again when they relapse, and DevBoard would then pause although GitHub works.
+  - *When a failure counts:* the failing sync waits for the test. Its failure counts only if the test got an answer. A sync that a pause ends counts as no failure and no attempt.
+  - *Open:* if the test fails, all sync pauses for 30 seconds, and then the test is repeated, with up to 5 apps at once. The pause is always 30 seconds and does not grow. When a test succeeds, sync resumes and the tick runs at once. While the breaker is open and fewer than 2 healthy apps are left, an answer of `GET /rate_limit` also closes it.
+  - *A partial outage that lasts:* after 30 minutes every visible app shows the sync error state (`architecture.md` §6). The pause and the tests go on.
+  - *Who pays for the tests:* the shared budget with the cap of 50%, and scheduled tokens if it has no room, like `installation-reconcile`. `GET /rate_limit` costs nothing.
+  - *Requests without a repository* (installation, token, repository list): the same request is repeated once as the test. They never count as a failure of an app.
   - An app with 3 or more consecutive failures gets one attempt per sync, without retries, so broken repositories do not occupy the workers.
 - **Pauses.** During a backoff or an open circuit breaker:
-  - Running scheduled syncs end without storing anything. Their apps stay due, their failure count does not change, and the oldest go first afterwards. The steps of 1, 2, 4 and 8 minutes in ADR-0004 are only for a failure of one app.
+  - Running scheduled syncs end without storing anything. Their apps stay due, their failure count does not change, and they keep their place in the order of the tick: the app whose last attempt started longest ago goes first (`apps.last_attempt_at`). The steps of 1, 2, 4 and 8 minutes in ADR-0004 are only for a failure of one app.
   - Import items wait. A manual refresh waits during a backoff, and fails at once with the code `github_unavailable` during an outage.
   - The gateway stores the pause in `sync_pauses`: `outage` from the first failed attempt to the first success, `rate_limit` from the response to the time GitHub allows the next request. The end stays empty while the pause lasts. A delay caused only by DevBoard's own 50% budget is not a pause and is not stored.
   - The UI keeps showing cached data with its true age. The stale banner depends on the age alone: it appears when data is more than 30 minutes old (FR-26), not when a pause starts.
@@ -99,7 +114,9 @@ The low estimate counts only repositories above the first 20. Validators may sto
 **Other work at the start of an hour**, when the reserve is largest: import and manual refresh have 12.8% of the limit. That is 1,152 requests with 100 apps, against about 402 for their import, and 1,600 with 200 apps, against 800 for a "Refresh all". Anything above that waits and continues as the reserve shrinks.
 
 ### Freshness simulation
-The rules above were simulated on 2026-12-23 with a script that is not part of the repository. It uses four probes, no `304`, three extra requests in one sync of ten, 0.2 to 1 s per request, 4 scheduled and 4 other workers, and 10 random seeds of 5 hours each. The same script gives 16.3, 18.3 and 21.4 minutes for the earlier rule, which matches the gate review. The table shows the **oldest age any app reached, in minutes**.
+> **Note of 2026-12-29.** This section and the stop tests below describe the rules of 2026-12-23. The rules for the breaker, for quick retries and for the order of the tick changed with RF-1. Their evidence, with failing apps, relapses and partial outages, is in `openspec/changes/outage-and-lifecycle-rules/proposal.md` §3: within 10% failing apps no healthy app got older than 13.7 minutes in the model. T-055 repeats the cases with the real code.
+
+The rules of that day were simulated on 2026-12-23 with a script that is not part of the repository. It uses four probes, no `304`, three extra requests in one sync of ten, 0.2 to 1 s per request, 4 scheduled and 4 other workers, and 10 random seeds of 5 hours each. The same script gives 16.3, 18.3 and 21.4 minutes for the earlier rule, which matches the gate review. The table shows the **oldest age any app reached, in minutes**.
 
 | Situation | 15 min: 1 app | 50 | 100 | 200 | 5 min: 1 app | 50 | 100 | 200 |
 |---|---|---|---|---|---|---|---|---|

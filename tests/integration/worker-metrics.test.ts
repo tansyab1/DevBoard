@@ -1,4 +1,5 @@
 import { createPrivateKey, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { HOUR, startSyncWorld } from "./support/app-sync";
@@ -24,6 +25,8 @@ const postgres = setupPostgres();
 const bundle = setupBundle();
 
 const REAL_TEST_MS = 300_000;
+/** Of the pool, for a connection in use (platform/db). */
+const CHECKOUT_LIMIT_MS = 35_000;
 const UNTIL = { timeout: 60_000, interval: 100 };
 const MINUTE = 60_000;
 const NOW = new Date("2026-12-29T12:00:00.000Z");
@@ -286,6 +289,42 @@ describe("the values of the database", () => {
     time.advance(9_000);
     expect(await answer).toBeUndefined();
     proxy.state.isSilent = false;
+    expect(await read()).toBeDefined();
+  });
+
+  test("two measurements that hang block the next ones only until the pool ends their connections", async () => {
+    const made = await activeInstance(postgres);
+    await start(made, "web");
+    const cleanUps: CleanUps = [];
+    const proxy = await proxyTo(made.appUrl, cleanUps);
+    const config = readConfig("worker", workerSettings(proxy.url, temporaryFile("not read")));
+    const database = openDatabase("worker", config);
+    const time = manualClock();
+    const parts = { database, clock: time.clock, log: createLogger(() => {}) };
+    const stop = await startMetrics(parts as unknown as WorkerContext);
+    onTestFinished(async () => {
+      vi.useRealTimers();
+      await stop();
+      proxy.disconnect();
+      await database.$client.end();
+      for (const cleanUp of cleanUps.toReversed()) await cleanUp();
+    });
+    const read = async () => metricsReader()?.();
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (let hanging = 1; hanging <= 2; hanging += 1) {
+      // Opens a connection first, because one that cannot be opened fails soon.
+      await database.execute(sql`select 1`);
+      const swallowed = once(proxy.server, "swallowed");
+      proxy.state.isSilent = true;
+      const answer = read();
+      await swallowed;
+      time.advance(9_000);
+      expect(await answer).toBeUndefined();
+      proxy.state.isSilent = false;
+    }
+    expect(await read()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(CHECKOUT_LIMIT_MS);
     expect(await read()).toBeDefined();
   });
 

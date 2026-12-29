@@ -71,16 +71,8 @@ const SHOWN = {
   homepageUrl: "https://example.com/",
 };
 const facts = (more: object = {}) => ({
-  ...{
-    id: 1,
-    owner: OWNER,
-    name: "app",
-    isPrivate: false,
-    isArchived: false,
-    isFork: false,
-    ...SHOWN,
-  },
-  ...{ pushedAt: at("01T10:00:00"), ...more },
+  ...{ id: 1, owner: OWNER, name: "app", isPrivate: false, isArchived: false, ...SHOWN },
+  ...{ isFork: false, pushedAt: at("01T10:00:00"), ...more },
 });
 const CHANGED = { isChanged: true } as const;
 const changed = <T>(data: T, validator = tag("new")) => ({ ...CHANGED, data, validator });

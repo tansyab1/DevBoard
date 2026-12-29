@@ -3,6 +3,8 @@ import type { LockedTransaction } from "@/platform/db/instance-lock";
 import type { Jobs } from "@/platform/jobs";
 import { insertSnapshot, insertStart } from "../snapshots";
 
+export { isContributorCountIncomplete } from "../../domain/contributor-count";
+
 /**
  * Writes the numbers of one app for one UTC day (`YYYY-MM-DD`) inside the caller's transaction.
  * `true` only if a row was written.

@@ -432,16 +432,22 @@ describe("proxy", () => {
 
   test("lets a webhook of 5 MB through and stops a larger chunked body", () => {
     expect(probe.status.allowed).toBe(200);
-    expect(probe.received["/allowed"]).toMatchObject({ bytes: 5 * MB, isComplete: true });
+    expect(probe.received["/api/webhooks/github?allowed"]).toMatchObject({
+      bytes: 5 * MB,
+      isComplete: true,
+    });
 
     expect(probe.status.tooLarge).toBe(413);
-    expect(probe.received["/large"]).toMatchObject({ isComplete: false });
-    expect(probe.received["/large"]?.bytes).toBeLessThan(5.5 * MB);
+    const large = probe.received["/api/webhooks/github?large"];
+    expect(large).toMatchObject({ isComplete: false });
+    expect(large?.bytes).toBeLessThan(5.5 * MB);
   });
 
   test("ends connections with slow headers and slow bodies", () => {
     expect(probe.slowHeaderSeconds).toBeLessThan(20);
-    expect(probe.slowBodySeconds).toBeLessThan(90);
+    // The limit is 10 seconds. The rest is for a busy machine.
+    expect(probe.slowBodySeconds).toBeGreaterThan(9);
+    expect(probe.slowBodySeconds).toBeLessThan(25);
     expect(probe.received["/slow-body"]).toMatchObject({ isComplete: false });
   });
 

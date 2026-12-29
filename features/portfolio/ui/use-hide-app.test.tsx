@@ -731,6 +731,48 @@ describe("a request that fails says only what the server has", () => {
     await waitFor(() => expect(link("app-2")).toHaveFocus());
   });
 
+  /** Hides from an app page that was opened directly, and opens the overview while the request runs. */
+  async function hideDirectly() {
+    const { client, setOpen } = await show();
+    setOpen(false);
+    client.removeQueries({ queryKey: APP_LIST });
+    renderInTheme("light", hiderIn(client));
+    const { fail } = gate();
+    act(() => hideApp(appOf(1)));
+    await act(() => Promise.resolve(setOpen(true)));
+    expect(names()).toEqual(["app-0", "app-2", "app-3"]);
+    return fail;
+  }
+  const failList = () => {
+    const list = Promise.withResolvers<undefined>();
+    server.listGates.push(list.promise);
+    return () => act(() => Promise.resolve(list.reject(noAnswer)));
+  };
+
+  it("a slow failure brings the app back into an overview whose list cannot be read", async () => {
+    const fail = await hideDirectly();
+    const stop = failList();
+    await fail(refusal("internal"));
+    await stop();
+    expect(await messages()).toEqual(["Couldn't hide octo/app-1."]);
+    expect(names()).toContain("app-1");
+  });
+
+  it("Retry without a connection brings the app back too", async () => {
+    const fail = await hideDirectly();
+    await fail(refusal("internal"));
+    await waitFor(() => expect(names()).toEqual(["app-0", "app-1", "app-2", "app-3"]));
+
+    const again = gate();
+    await press("Retry");
+    await waitFor(() => expect(names()).not.toContain("app-1"));
+    const stop = failList();
+    await again.fail(noAnswer);
+    await stop();
+    expect(await messages()).toEqual(["Couldn't hide octo/app-1."]);
+    expect(names()).toContain("app-1");
+  });
+
   it("claims nothing if a list was asked for and never came", async () => {
     const client = await open("an app page that was opened directly");
     const never = () => Promise.reject(noAnswer);

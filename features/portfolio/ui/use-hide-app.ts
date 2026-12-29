@@ -60,7 +60,9 @@ export function useHideApp(): (app: OverviewApp) => void {
           reversed?.state.status === "error" &&
           reversed.state.variables?.visibility !== change.visibility;
         if (!isThereAlready) {
-          const back = { ...change, visibility: isHide ? "visible" : "hidden" } as const;
+          // First in the list if nobody knows its place: the server may not say it now.
+          const before = change.before ?? [];
+          const back = { ...change, before, visibility: isHide ? "visible" : "hidden" } as const;
           client.setQueryData<AppList>(APP_LIST, (list) => list && changed(list, back));
           focusRestoredApp(undefined);
         }

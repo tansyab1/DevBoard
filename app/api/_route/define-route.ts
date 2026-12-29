@@ -1,5 +1,6 @@
 import "server-only";
 import type { z } from "zod";
+import { getConfig } from "@/platform/config";
 import {
   BODY_LIMIT,
   parseJson,
@@ -13,6 +14,7 @@ import {
   type NavigationSource,
 } from "@/platform/http/navigation";
 import { ProblemError, problemResponse } from "@/platform/http/problem";
+import { createNonce, isOwnHost, setSecurityHeaders } from "@/platform/http/security-headers";
 import {
   assertExplicitObjects,
   validate,
@@ -63,6 +65,7 @@ type Access =
   | ({ readonly access?: "owner" | "public" } & { readonly [K in keyof SignatureCheck]?: never })
   /**
    * For webhooks: up to 5 MB, no owner and no CSRF check. The signature is checked before parsing.
+   * They pass by `proxy.ts`, so the kit checks the `Host` first and sets the security headers.
    * The kit records each refusal as the security event `webhook_refusal`.
    */
   | ({ readonly access: "signature" } & SignatureCheck);
@@ -162,6 +165,10 @@ export function defineRoute<
       requestId,
       log,
     });
+    // Behind `proxy.ts`, as without a signature, Next.js keeps the headers that are there already.
+    if (access === "signature") {
+      setSecurityHeaders(response.headers, getConfig("web").appUrl, createNonce());
+    }
     log[levelOf(response, failure, definition.successLogLevel)](
       "request",
       {
@@ -224,6 +231,7 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
   const { request, requestId, log } = input;
   const { navigation } = definition;
   try {
+    if (definition.access === "signature") checkHost(request);
     if (navigation && !isPageNavigation(request.headers, navigation.from)) {
       return { response: withoutCaching(navigation.refusal()), failure: [] };
     }
@@ -252,6 +260,12 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
       failure: problem.status >= 500 ? [error] : [],
     };
   }
+}
+
+/** The check of `proxy.ts`, for the requests that pass by it. The rest of the body is not received. */
+function checkHost({ headers }: Request): void {
+  if (isOwnHost(headers.get("host"), getConfig("web").appUrl)) return;
+  throw new ProblemError("wrong_host", { closesConnection: true });
 }
 
 const readOnly = (query: URLSearchParams): UncheckedQuery =>

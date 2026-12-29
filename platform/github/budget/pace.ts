@@ -26,7 +26,7 @@ export interface Pace {
 interface Waiter {
   readonly isFirst: boolean;
   readonly start: () => void;
-  readonly fail: (error: unknown) => void;
+  readonly fail: (error: Error) => void;
 }
 
 /** First come, first served, but those that are `isFirst` before the others. */
@@ -42,7 +42,7 @@ function createQueue() {
       if (next) remove(next);
       return next;
     },
-    failAll(error: unknown): void {
+    failAll(error: Error): void {
       const all = waiters;
       waiters = [];
       for (const { fail } of all) fail(error);
@@ -114,7 +114,7 @@ function createSpacing(clock: GatewayClock) {
       }
     } catch (error) {
       // The worker stops.
-      queue.failAll(error);
+      queue.failAll(error as Error);
     } finally {
       isWorking = false;
     }

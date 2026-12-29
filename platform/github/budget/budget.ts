@@ -197,7 +197,7 @@ export function createBudgetOn(options: BudgetOptions): Required<Budget> {
             () => resolve(answer),
             () => void ("payment" in answer && giveBack(answer)),
           ),
-        (error: unknown) =>
+        (error: Error) =>
           end(
             () => reject(error),
             () => log.warn("A reservation that nobody waits for has failed", {}, error),

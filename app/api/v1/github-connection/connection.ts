@@ -87,14 +87,18 @@ function permissionsOf(row: Row | null): Connection["permissions"] {
   );
 }
 
-/** Permissions are changed in the registration of the App, everything else in its installation. */
+/**
+ * Permissions are changed in the registration of the App, everything else in its installation: a suspension
+ * ends only there, also after a sync that got no token. Without an installation there is nothing to manage.
+ */
 function linksOf(
   row: Row | null,
   hasSyncError: boolean,
   { githubWebUrl, githubAppSlug }: Pick<Config<"web">, "githubWebUrl" | "githubAppSlug">,
 ): Pick<Connection, "installUrl" | "manageUrl"> {
   const installUrl = `${githubWebUrl}/apps/${githubAppSlug}/installations/new`;
-  if (hasSyncError || row?.status === "excess_permissions") {
+  const status = row?.status;
+  if (status === "excess_permissions" || (hasSyncError && status === "connected")) {
     return { installUrl, manageUrl: `${githubWebUrl}/settings/apps/${githubAppSlug}` };
   }
   const id = row?.installationId ?? null;

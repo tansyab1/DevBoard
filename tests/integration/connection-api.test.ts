@@ -215,6 +215,38 @@ describe("the error of the last sync", () => {
     expect(await shown()).toEqual({ ...connected, ...error });
   });
 
+  const INSTALLATION = connected.manageUrl;
+  test.each([
+    ["connected", INSTALLATION, REGISTRATION],
+    // Only the page of the installation ends a suspension, and syncs go on failing while it lasts.
+    ["suspended", INSTALLATION, INSTALLATION],
+    ["checking", INSTALLATION, INSTALLATION],
+    ["excess_permissions", REGISTRATION, REGISTRATION],
+  ] as const)(
+    "the status %s leads to the page that helps, without and with the error",
+    async (status, without, withError) => {
+      await reconcile();
+      await setConnection({ status });
+      expect(await shown()).toEqual({ ...connected, status, manageUrl: without });
+
+      await setConnection({ status: "connected" });
+      await refusedSync();
+      await setConnection({ status });
+      expect(await shown()).toEqual({ ...connected, ...error, status, manageUrl: withError });
+    },
+  );
+
+  test("where no installation is, there is none to manage, without and with the error", async () => {
+    const { lastSyncError } = error;
+    await reconcile();
+    await refusedSync();
+    world.control.removeInstallation({ id: INSTALLATION_ID });
+    await reconcile();
+    expect(await shown()).toEqual({ ...nothing, lastSyncError });
+    await check();
+    expect(await shown()).toEqual({ ...nothing, lastSyncError, status: "checking" });
+  });
+
   test("another failure neither shows nor ends it", async () => {
     await reconcile();
     const outage = world.watched({

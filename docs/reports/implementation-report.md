@@ -296,10 +296,12 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 | T-163 | None of critical or high. 2 medium, 2 low, on what the parse process can reach. 20 of 22 planted faults were caught | All fixed in 34e23bc, 302d76d and 79c401a, merged in c087004. ADR-0006, architecture §10 and T13 describe the result |
 | T-048 (second look), T-049 | None of critical or high. 49 of 54 planted faults were caught | Changes in 71cf9f4 and 42a05a3 |
 | T-172, 71cf9f4, 42a05a3 | None of critical, high or medium. 1 low, about the limit of pages of a list | Fixed in ef68939, merged in 060e28d |
-| T-114 | 2 medium, 4 low | Fixed in b06ac05, merged in 8223ec0. A recheck is running |
+| T-114 | 2 medium, 4 low | Fixed in b06ac05, merged in 8223ec0 |
+| T-114, recheck of b06ac05 | Approved. None of critical, high or medium. 1 low: a race between adding up a day and deleting its events | Being fixed |
+| T-052 (61e9550) | None of critical or high. 2 medium: results are discarded after the clock was set back, and tests are missing for some updated columns. 4 low | Both medium and one low are being fixed. Notes for later tasks are in `specs/tasks.md` (T-053, T-058) |
 | T-153 | Running, no result yet | — |
 
-**No independent review** has covered T-162 and T-170. No review of T-051, T-052, T-164, T-167, T-168 and T-173 is known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
+**No independent review** has covered T-162 and T-170. No review of T-051, T-164, T-167, T-168 and T-173 is known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
 
 **Fixes of the test tools:**
 
@@ -571,6 +573,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | `caniuse-lite` 1.0.30001835 | CC-BY-4.0 | `next` directly, and `next` > `styled-jsx` > `@babel/core` > `browserslist` | Yes, browser support data |
 
 **Known limits of the merged code:**
+- **Release notes that took too long to render stay missing for a while (T-052, T-051).** By the code of today, the next sync tries once more. If that fails too, they stay missing until the releases change, the daily full pass runs, or the renderer gets a new version. No sync runs before T-053.
 - **A daily total can stay too low (T-114).** If the clock was ahead for a while, a day is added up too early. It is added up again before its events are deleted, and the higher number stays. If some of its events were deleted already and others came after that, the total is the higher number and not the sum.
 - **`github:register` over `ssh -L`:** the unsafe line is fixed (0cd1ef1). What remains: once ssh has ended, any program on the owner's computer can take the port. If the owner opens the address then, or ssh breaks while the owner is at GitHub, that program can get the secrets of the new App. Only the printed text guards against this. The command was never tried with the real GitHub (T-136).
 - **Below 768 px there is no sign-out before T-154.** The approved design puts it in Settings › Account. "Sign out everywhere" has no button at any width until then.

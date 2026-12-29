@@ -117,6 +117,11 @@ interface Common<P extends Schema, B extends Schema> {
    * no usable answer or a 2xx.
    */
   readonly failureResponse?: () => Response;
+  /**
+   * For a page of the owner that a browser opens: without a session the answer is 303 to the sign-in page, not
+   * 401. The place is fixed here, so nothing in a request can choose another one.
+   */
+  readonly redirectsToSignIn?: true;
 }
 
 export type RouteDefinition<P extends Schema, Q extends Schema, B extends Schema> = Access &
@@ -150,6 +155,9 @@ export function defineRoute<
     throw new TypeError("A route has either a schema for its query or rawQuery.");
   }
   const { route, access = "owner" } = definition;
+  if (definition.redirectsToSignIn && access !== "owner") {
+    throw new TypeError("Only a route of the owner redirects to the sign-in page.");
+  }
   for (const schema of [definition.params, definition.query, definition.body]) {
     if (schema) assertExplicitObjects(schema);
   }
@@ -251,6 +259,9 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
     return { response: withoutCaching(response), failure: [] };
   } catch (error) {
     const isProblem = error instanceof ProblemError;
+    if (definition.redirectsToSignIn && isProblem && error.code === "unauthenticated") {
+      return { response: withoutCaching(signInRedirect()), failure: [] };
+    }
     const ownResponse = isProblem ? undefined : failureResponseOf(definition);
     if (ownResponse) return { response: ownResponse, failure: [error] };
 
@@ -261,6 +272,9 @@ async function answer<P extends Schema, Q extends Schema, B extends Schema>(
     };
   }
 }
+
+const signInRedirect = (): Response =>
+  new Response(null, { status: 303, headers: { Location: "/sign-in" } });
 
 /** The check of `proxy.ts`, for the requests that pass by it. The rest of the body is not received. */
 function checkHost({ headers }: Request): void {

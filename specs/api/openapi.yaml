@@ -2199,6 +2199,7 @@ components:
       - permissions
       - installUrl
       - manageUrl
+      - lastSyncError
       additionalProperties: false
       properties:
         status:
@@ -2249,6 +2250,14 @@ components:
           - string
           - 'null'
           format: uri
+        lastSyncError:
+          type:
+          - string
+          - 'null'
+          enum:
+          - connection_error
+          - null
+          description: The connection error of the last sync, until a sync succeeds.
     ImportPreview:
       type: object
       required:

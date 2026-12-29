@@ -836,6 +836,11 @@ export interface components {
             installUrl: string;
             /** Format: uri */
             manageUrl: string | null;
+            /**
+             * @description The connection error of the last sync, until a sync succeeds.
+             * @enum {string|null}
+             */
+            lastSyncError: "connection_error" | null;
         };
         ImportPreview: {
             willImport: number;

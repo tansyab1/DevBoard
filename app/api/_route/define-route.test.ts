@@ -539,6 +539,60 @@ describe("request log", () => {
   });
 });
 
+describe("a page of the owner without a session", () => {
+  const SETUP = "/github/setup";
+  const page = (handler = () => noContent()) =>
+    defineRoute({ route: SETUP, redirectsToSignIn: true, handler });
+
+  it("goes to the sign-in page in place of 401, whatever the request says, and logs no error", async () => {
+    vi.mocked(checkOwner).mockRejectedValue(new ProblemError("unauthenticated"));
+    const handler = vi.fn(() => noContent());
+
+    const answer = await page(handler)(get(`${SETUP}?redirect=https://evil.test`), withParams());
+
+    await expectContractResponse(answer, { method: "GET", path: SETUP, status: 303 });
+    expect(answer.headers.get("Location")).toBe("/sign-in");
+    expect(answer.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(handler).not.toHaveBeenCalled();
+    expect(lines).toMatchObject([{ level: "info", route: SETUP, status: 303 }]);
+    expect(lines[0]).not.toHaveProperty("err");
+  });
+
+  it("also if the session ends while the handler works", async () => {
+    const ended = page(() => {
+      throw new ProblemError("unauthenticated");
+    });
+    expect((await ended(get(SETUP), withParams())).status).toBe(303);
+  });
+
+  it("changes nothing for the owner, for another refusal or for an error", async () => {
+    const call = async () => (await page()(get(SETUP), withParams())).status;
+    expect(await call()).toBe(204);
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(
+      new ProblemError("rate_limited", { retryAfterSeconds: 1 }),
+    );
+    expect(await call()).toBe(429);
+    vi.mocked(checkOwner).mockRejectedValueOnce(new TypeError("marker"));
+    expect(await call()).toBe(500);
+  });
+
+  it("is only for a route that asks for it", async () => {
+    vi.mocked(checkOwner).mockRejectedValue(new ProblemError("unauthenticated"));
+    const usual = defineRoute({ route: SETUP, handler: () => noContent() });
+    expect((await usual(get(SETUP), withParams())).status).toBe(401);
+  });
+
+  it.each(["public", "signature"] as const)("cannot be combined with the access %s", (access) => {
+    const definition = {
+      ...{ route: SETUP, access, redirectsToSignIn: true, handler: () => noContent() },
+      ...(access === "signature" && {
+        ...{ signatureHeader: "x", isConfigured: () => true, verifySignature: () => true },
+      }),
+    };
+    expect(() => defineRoute(definition as never)).toThrow("Only a route of the owner");
+  });
+});
+
 describe("a query that the route checks itself", () => {
   const CALLBACK = "/auth/github/callback";
   const MARKER = "marker-raw-query";

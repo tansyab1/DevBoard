@@ -1,7 +1,9 @@
 import { asc, eq, inArray, sql } from "drizzle-orm";
+import { createSyncRuns } from "@/features/sync/application/runs";
 import { readWaitingItems, type WaitingItem } from "@/features/sync/application/waiting-items";
 import { queueFor } from "@/features/sync/domain/retry";
 import { isDue, isSlotReached, nextSlot } from "@/features/sync/domain/slots";
+import { runStore } from "@/features/sync/infrastructure/runs";
 import {
   recordFreshnessCheck,
   recordUsageEvent,
@@ -133,6 +135,8 @@ export function tick(
     }
     await storeSamples(limits, generation);
     await recordFreshnessCheck({ now });
+    // Also with too many permissions. Last, so that a failure stops nothing else.
+    await createSyncRuns(runStore).endFinished(database, generation);
   });
 }
 

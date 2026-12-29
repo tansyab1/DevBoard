@@ -170,6 +170,41 @@ function changeOf(status: ItemResult["status"], isOwners: boolean) {
 }
 
 /**
+ * The items of these runs without a result. A purge that has one of them deletes it anyway, and to wait for it
+ * could end in a deadlock, so those are left out.
+ */
+function isLeftIn(transaction: LockedTransaction, runIds: readonly string[]) {
+  const { runId, appId } = syncRunItems;
+  const left = transaction
+    .select({ runId, appId })
+    .from(syncRunItems)
+    .where(and(inArray(runId, [...runIds]), inArray(syncRunItems.status, UNFINISHED)))
+    .for("update", { skipLocked: true });
+  return sql`(${runId}, ${appId}) in ${left}`;
+}
+
+/** As after a sync that was interrupted: the items wait, and the app comes at its next slot. */
+const stopAutomaticRuns: RunStore["stopAutomaticRuns"] = async (transaction) => {
+  const runs = await transaction
+    .select({ id: syncRuns.id })
+    .from(syncRuns)
+    .where(
+      and(inArray(syncRuns.trigger, ["scheduled", "webhook"]), inArray(syncRuns.status, ACTIVE)),
+    )
+    .orderBy(asc(syncRuns.id))
+    .for("no key update");
+  const ids = runs.map(({ id }) => id);
+  await transaction
+    .update(syncRuns)
+    .set({ status: "stopped", finishedAt: NOW })
+    .where(inArray(syncRuns.id, ids));
+  await transaction
+    .update(syncRunItems)
+    .set({ status: "waiting" })
+    .where(isLeftIn(transaction, ids));
+};
+
+/**
  * Ends every run that has nothing left to do. One transaction ends a run, so its caller alone reports it. The
  * search is not only for the runs of one app, because no item ends after the last app of a run was deleted.
  *
@@ -185,14 +220,7 @@ const endFinishedRuns: RunStore["endFinishedRuns"] = async (transaction) => {
     .for("no key update", { skipLocked: true });
   const ids = runs.map(({ id }) => id);
   if (ids.length === 0) return [];
-  const { runId, appId } = syncRunItems;
-  // A purge that has one of these rows deletes it anyway. To wait for it could end in a deadlock.
-  const left = transaction
-    .select({ runId, appId })
-    .from(syncRunItems)
-    .where(and(inArray(runId, ids), inArray(syncRunItems.status, UNFINISHED)))
-    .for("update", { skipLocked: true });
-  await transaction.delete(syncRunItems).where(sql`(${runId}, ${appId}) in ${left}`);
+  await transaction.delete(syncRunItems).where(isLeftIn(transaction, ids));
   return transaction
     .update(syncRuns)
     .set({
@@ -212,7 +240,7 @@ const endFinishedRuns: RunStore["endFinishedRuns"] = async (transaction) => {
     });
 };
 
-/** The run with its items, those first that need attention. */
+/** The run with its items, those first that need attention. A hidden app is not among them (R-007). */
 const findRun: RunStore["findRun"] = async (db, runId, mostItems) => {
   const [found] = await db
     .select({ run: syncRuns, serverTime: NOW.mapWith(syncRuns.startedAt) })
@@ -230,7 +258,7 @@ const findRun: RunStore["findRun"] = async (db, runId, mostItems) => {
       durationMs: syncRunItems.durationMs,
     })
     .from(syncRunItems)
-    .innerJoin(apps, eq(apps.id, syncRunItems.appId))
+    .innerJoin(apps, and(eq(apps.id, syncRunItems.appId), eq(apps.visibility, "visible")))
     .where(eq(syncRunItems.runId, runId))
     .orderBy(
       sql`array_position(array['failed', 'running', 'deferred', 'waiting'], ${syncRunItems.status})`,
@@ -276,6 +304,7 @@ export const runStore: RunStore = {
   insertRun,
   storeResults,
   endFinishedRuns,
+  stopAutomaticRuns,
   findRun,
   findRetriable,
   findOwnersRun,

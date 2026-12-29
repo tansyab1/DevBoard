@@ -1,6 +1,10 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, not, or, sql } from "drizzle-orm";
 import { createSyncRuns } from "@/features/sync/application/runs";
-import { readWaitingItems, type WaitingItem } from "@/features/sync/application/waiting-items";
+import {
+  hasSharedJob,
+  readWaitingItems,
+  type WaitingItem,
+} from "@/features/sync/application/waiting-items";
 import { queueFor } from "@/features/sync/domain/retry";
 import { isDue, isFullPassDue, isSlotReached, nextSlot } from "@/features/sync/domain/slots";
 import { runStore } from "@/features/sync/infrastructure/runs";
@@ -31,10 +35,17 @@ const APP = {
   syncSlot: apps.syncSlot,
   nextSyncAt: apps.nextSyncAt,
   lastAttemptAt: apps.lastAttemptAt,
+  lastSyncedAt: apps.lastSyncedAt,
   lastFullSyncAt: apps.lastFullSyncAt,
   consecutiveFailures: apps.consecutiveFailures,
 };
 type App = Pick<typeof apps.$inferSelect, keyof typeof APP>;
+/**
+ * Not an app whose first sync has a job already, such as that of the import: it reads everything, so a second one
+ * beside it would only cost requests (R-005). Without a job, for example when its item waits for the budget, the
+ * app is in the list.
+ */
+const hasNoFirstSync = or(isNotNull(apps.lastSyncedAt), not(hasSharedJob(apps.id)));
 
 /** By the clock of the database, as all times of an app are. */
 interface Schedule {
@@ -43,7 +54,7 @@ interface Schedule {
 }
 
 export interface TickInput extends Schedule {
-  /** The visible ones, due or not. */
+  /** The visible ones, due or not, without those whose first sync has a job. */
   readonly apps: readonly App[];
   readonly waiting: readonly WaitingItem[];
   /** Takes the cost of one sync from the budget of this tick, if there is room. */
@@ -93,10 +104,12 @@ export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
   // An app that is in both has paid already. Its job gets the higher priority.
   const isPaid = ({ appId }: WaitingItem) => failed.some((other) => other.appId === appId);
   const started = waiting.filter((item) => isPaid(item) || takeRoom(item.priority));
-  // The sync of its item serves the app too, but only a scheduled one makes the full pass. If this tick does not
-  // start the item, the app keeps its scheduled sync, so none waits for a sync that does not come.
-  const isServed = ({ id, lastFullSyncAt }: App) =>
-    !isFullPassDue(lastFullSyncAt, now) && started.some(({ appId }) => appId === id);
+  // The sync of its item serves the app too, but only a scheduled one makes the full pass. The first sync of an app
+  // reads everything in any case. If this tick does not start the item, the app keeps its scheduled sync, so none
+  // waits for a sync that does not come.
+  const isServed = ({ id, lastSyncedAt, lastFullSyncAt }: App) =>
+    (!lastSyncedAt || !isFullPassDue(lastFullSyncAt, now)) &&
+    started.some(({ appId }) => appId === id);
   return {
     scheduled: appsOf("scheduled")
       .filter((app) => !isServed(app))
@@ -161,7 +174,10 @@ async function runTick(
   const end = { ...schedule, limits };
   if (await hasTooManyPermissions(transaction)) return end;
 
-  const visible = await transaction.select(APP).from(apps).where(eq(apps.visibility, "visible"));
+  const visible = await transaction
+    .select(APP)
+    .from(apps)
+    .where(and(eq(apps.visibility, "visible"), hasNoFirstSync));
   if (!limits.has("rest") && visible.length > 0) await startBucket(transaction, processNow);
   const plan = planTick({
     ...schedule,

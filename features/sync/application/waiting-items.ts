@@ -1,5 +1,6 @@
 import "server-only";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, not, sql, type SQL } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { apps, syncRunItems, syncRuns } from "@/platform/db/schema";
 
@@ -14,6 +15,11 @@ export const UNFINISHED = [
   "deferred",
   "running",
 ] as const satisfies readonly (typeof syncRunItems.$inferSelect)["status"][];
+
+/** Whether `app-sync` has a job for the app that waits or runs. */
+export const hasSharedJob = (appId: PgColumn): SQL<boolean> => sql<boolean>`exists (
+  select 1 from pgboss.job
+  where name = 'app-sync' and state < 'completed' and singleton_key = ${appId}::text)`;
 
 /** The app of a run item that waits for room in the shared budget. */
 export interface WaitingItem {
@@ -47,10 +53,7 @@ export const readWaitingItems: ReadWaitingItems = async (tx) => {
         inArray(syncRuns.status, ACTIVE),
         inArray(syncRuns.trigger, ["manual", "import"]),
         inArray(syncRunItems.status, UNFINISHED),
-        sql`not exists (
-          select 1 from pgboss.job
-          where name = 'app-sync' and state < 'completed'
-            and singleton_key = ${syncRunItems.appId}::text)`,
+        not(hasSharedJob(syncRunItems.appId)),
       ),
     )
     .groupBy(syncRunItems.appId)

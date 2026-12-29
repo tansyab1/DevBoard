@@ -10,3 +10,4 @@
 export { readActivity, readActivityItem } from "./activity";
 export { earlierItemsOf, readItemsOfAuthor, type ItemOfAuthor } from "./author";
 export type { ActivityItem, ActivityOptions, OwnerAccount } from "./responses";
+export { readFirstSync, type FirstSync } from "./first-sync";

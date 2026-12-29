@@ -58,6 +58,7 @@ describe("the documented answers", () => {
         owner: "octocat",
         name: "Hello-World",
         isPrivate: false,
+        isFork: false,
         isArchived: false,
         description: "This your first repo!",
         topics: ["octocat", "atom", "electron", "api"],
@@ -275,6 +276,8 @@ describe("texts and addresses of strangers", () => {
     { description: "a".repeat(10_001) },
     { topics: Array.from({ length: 101 }, () => "a") },
     { private: "no" },
+    { fork: undefined },
+    { fork: null },
     { stargazers_count: -1 },
   ])("a repository with a wrong field is refused", async (change) => {
     await expect(readFacts(change)).rejects.toBeInstanceOf(z.ZodError);

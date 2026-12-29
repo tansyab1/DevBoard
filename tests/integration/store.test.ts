@@ -72,7 +72,7 @@ const SHOWN = {
 };
 const facts = (more: object = {}) => ({
   ...{ id: 1, owner: OWNER, name: "app", isPrivate: false, isArchived: false, ...SHOWN },
-  ...{ pushedAt: at("01T10:00:00"), ...more },
+  ...{ isFork: false, pushedAt: at("01T10:00:00"), ...more },
 });
 const CHANGED = { isChanged: true } as const;
 const changed = <T>(data: T, validator = tag("new")) => ({ ...CHANGED, data, validator });

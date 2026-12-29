@@ -6,7 +6,7 @@ import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { Database } from "@/platform/db";
 import { connectionOptions } from "@/platform/db/address";
 import { createLogger } from "@/platform/logging";
-import type { WorkerContext } from "@/worker/context";
+import type { Clock, WorkerContext } from "@/worker/context";
 import { connectLock, lockSession } from "@/worker/lock";
 import { registerQueues } from "@/worker/register";
 import type * as RegisterModule from "@/worker/register";
@@ -178,22 +178,39 @@ describe("the lock connection", () => {
   async function lockThrough(url: string) {
     const time = manualClock();
     const onLost = vi.fn();
+    let waits = 0;
+    const clock: Clock = {
+      ...time.clock,
+      wait: (ms, signal) => {
+        waits += 1;
+        return time.clock.wait(ms, signal);
+      },
+    };
     const lock = await connectLock({
       connection: connectionOptions("worker", "test", url),
-      clock: time.clock,
+      clock,
       log: createLogger(() => {}),
       onLost,
     });
     cleanUps.push(() => lock.release());
-    return { ...time, onLost, lock };
+    /**
+     * Ends when so many questions have their answer, the one for the lock among them, or when the lock is lost.
+     * Each question waits for its limit, and only after its answer for the next question. Both take 5 seconds,
+     * so the time alone does not say which of them runs.
+     */
+    const answered = (questions: number) =>
+      vi.waitUntil(() => waits >= 2 * questions || onLost.mock.calls.length > 0, {
+        timeout: 60_000,
+      });
+    return { ...time, answered, onLost, lock };
   }
   const forever = new AbortController().signal;
 
   test("a silent one is given up after at most 10 seconds", async () => {
     const proxy = await proxyTo((await postgres.createDatabase()).appUrl, cleanUps);
-    const { lock, onLost, advance, reached } = await lockThrough(proxy.url);
+    const { lock, onLost, advance, answered } = await lockThrough(proxy.url);
     await lock.acquire(forever);
-    await reached(CHECK_MS);
+    await answered(1);
 
     proxy.state.isSilent = true;
     const swallowed = once(proxy.server, "swallowed");
@@ -220,19 +237,18 @@ describe("the lock connection", () => {
 
   test("a check that is answered keeps the lock", async () => {
     const database = await postgres.createDatabase();
-    const { lock, onLost, advance, reached } = await lockThrough(database.appUrl);
+    const { lock, onLost, advance, answered } = await lockThrough(database.appUrl);
     await lock.acquire(forever);
-    for (let check = 0; check < 3; check += 1) {
-      await reached(CHECK_MS);
+    for (let questions = 1; questions <= 3; questions += 1) {
+      await answered(questions);
       advance(CHECK_MS);
-      await vi.waitFor(async () => {
-        const { rows } = await database.app.execute(sql`
-          select 1 from pg_stat_activity where pid = ${(await holders(database))[0]}
-            and state = 'idle' and query ilike 'select 1'`);
-        expect(rows).toHaveLength(1);
-      });
+      await answered(questions + 1);
+      expect(onLost).not.toHaveBeenCalled();
+      const { rows } = await database.app.execute(sql`
+        select 1 from pg_stat_activity where pid = ${(await holders(database))[0]}
+          and state = 'idle' and query ilike 'select 1'`);
+      expect(rows).toHaveLength(1);
     }
-    expect(onLost).not.toHaveBeenCalled();
     expect(await holders(database)).toHaveLength(1);
   });
 

@@ -11,6 +11,11 @@ const LOCK_KEY = 7_305_418_226;
 /** For the wait behind another runner and for locks on tables. Then the run fails and can be repeated. */
 const LOCK_TIMEOUT_MS = 60_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+/**
+ * A migration may take long, so nothing limits it, and on a silent network it would wait for ever. After this
+ * time without a word the kernel asks the other side, and ends the connection after about 11 minutes more.
+ */
+const KEEPALIVE_AFTER_MS = 30_000;
 
 interface Session {
   readonly client: Client;
@@ -62,6 +67,8 @@ async function withLock<T>(options: ClientConfig, work: (session: Session) => Pr
     ...options,
     lock_timeout: LOCK_TIMEOUT_MS,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: KEEPALIVE_AFTER_MS,
   });
   // A connection lost between two statements. The next statement fails and reports it.
   client.on("error", () => {});

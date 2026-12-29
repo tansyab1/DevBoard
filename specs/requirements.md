@@ -50,7 +50,7 @@ Source: a question dialog with the answer "Accept all". The coordinator passed i
 | Gaps closed in any case, and the wording of the decided part (`outage-and-lifecycle-rules` §2) | Six rules on pauses, locks and statuses; the wording for `outage_partial`, the two freshness counters and "Sign out everywhere"; the totals of a day are complete when `totals_done` exists | R-032, R-033, R-039, R-042, R-043, R-045, R-046 |
 | Page for other accounts (`decisions-2026-12-29`) | No link besides the button; the button makes GitHub show its account picker | R-002 |
 | Tokens and the full pass (`decisions-2026-12-29`) | A token with wrong permissions: nothing is stored, the connection error of the last sync shows, no new status, no failure of the app. "Delete all data" during a pause: the token is dropped and not revoked. `last_full_sync_at` is the start of the pass | R-003, R-031, R-039 |
-| Questions H to P and R to X (`open-questions-2026-12-29`) | 16 rules for rare cases of outages, tokens, budget and links, the logo, and one text of the architecture. Source: the question "Do you accept my recommendations for all 16?", answer "ok". H was asked again and corrected, together with the protections of the parse process and the first response of the owner: "Do you accept all three?", answer "yes" | R-006, R-021, R-024, R-027, R-030, R-032, R-036, NR-010 |
+| Questions H to P and R to X (`open-questions-2026-12-29`) | 16 rules for rare cases of outages, tokens, budget and links, the logo, and one text of the architecture. Source: the question "Do you accept my recommendations for all 16?", answer "ok". H was asked again and corrected, together with the protections of the parse process and the first response of the owner: "Do you accept all three?", answer "yes". Last, the 14-day guard of the nightly clean-up: "Do you want to keep this 14-day protection in the nightly clean-up?", answer "yes, keep it" | R-006, R-021, R-024, R-027, R-030, R-032, R-036, R-042, NR-010, NR-013 |
 
 ### Not confirmed by the user
 These are assumptions or open risks. Work continues on them, and the user can change any of them. **None of them is approved or accepted.**
@@ -2312,10 +2312,16 @@ Scenario: A day without events
 
 Scenario: Retention
   Then raw high-volume events older than 14 days with totals are gone, and manual refreshes, low-volume events and totals stay for 13 months
+
+Scenario: No activity for 14 days
+  Given nothing was recorded in the last 14 days, because DevBoard was idle or its clock is far ahead
+  When `maintenance` runs
+  Then it adds up no day and deletes no old data, but removes expired sign-ins
+  And once DevBoard has recorded something again, the next run adds up and deletes as usual
 ```
 
 **UI states:** n/a — no UI by design
-**Notes:** "Done" is decided by the metric row `totals_done` of a day, never by the presence of other rows. Retention periods are A-AR7, unconfirmed.
+**Notes:** "Done" is decided by the metric row `totals_done` of a day, never by the presence of other rows. Retention periods are A-AR7, unconfirmed. The guard of 14 days helps for one night only: if the clock is far ahead, the second night can delete old data.
 
 ### R-043 — Metrics by query, and no data leaves the instance
 **Trace:** FR-30, NFR-7, NFR-8 / J1–J5 · n/a · Should · integration + E2E capture
@@ -2793,7 +2799,7 @@ Scenario: Shared contributors
   Given two apps with the same contributors that sync during the purge of one
   Then the other app keeps its contributors
 Scenario: Retention
-  Then every period of architecture §6 is applied by the daily `maintenance` run, except that jobs are cleaned up by pg-boss
+  Then every period of architecture §6 is applied by the daily `maintenance` run, except that jobs are cleaned up by pg-boss, and that old data stays while nothing was recorded for 14 days (R-042)
 Scenario: pg-boss cannot save the end of a job
   When its own statement fails, or the deadline of a job passes and the handler obeys
   Then the job table holds only a code

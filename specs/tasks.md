@@ -10,7 +10,7 @@ Sizes: **S** is up to half a day, **M** up to one day. They are estimates for on
 
 **Decisions of 2026-12-29.** The user accepted RF-1 to RF-4 (with A-SP2), IF-1 to IF-8, rows A, B, E and F, and DG-1 to DG-6. The record is in the decision tables of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §9, `implementation-findings-m0/proposal.md` §8 and `document-gaps-m0/proposal.md` §8. So the 14 tasks that were `blocked` are `todo`, and T-159 to T-168 are new. T-169 to T-171 followed from what the build showed. No task is blocked. Later on the same day the user also accepted the six rows "Gaps closed in any case", the wording of the "Decided part" (`outage-and-lifecycle-rules` §9) and the points in `openspec/changes/decisions-2026-12-29/proposal.md` §8. The last answer of the day accepted 16 more points, H to P and R to X, in `openspec/changes/open-questions-2026-12-29/proposal.md` §8. A-SP9 to A-SP12 were not asked and are still open.
 
-These tasks can start now, because everything they depend on is done: T-168, T-114, T-173. T-045, T-046, T-048, T-049, T-160, T-163 and T-172 are merged and become `done` after the next full run. T-049 gets one more change (first response of the owner). With the merged code T-051, T-052, T-071, T-153 and T-164 can start too.
+These tasks can start now, because everything they depend on is done: T-168, T-051, T-071, T-153. T-052, T-114, T-164, T-167 and T-173 are merged and become `done` after the next full run.
 
 **Needs a person or a real account:** T-136 (test GitHub App and account) and T-137 (assistive technology, devices). Every other task runs with fixtures, the fake GitHub, throwaway keys and local containers. No task deploys, costs money or uses real credentials.
 
@@ -71,9 +71,9 @@ These tasks can start now, because everything they depend on is done: T-168, T-1
 | T-035 | Theme and density preferences | R-041, R-045 | T-034, T-023 | `features/settings/ui/preferences/`, `lib/preferences.ts`, `app/layout.tsx`, `tests/e2e/theme.spec.ts`, `app/(owner)/_slots/theme-toggle.tsx`, `lib/preferences.test.ts` | S | M1.7 | done |
 | T-041 | Sealing of the App key and `pnpm github:seal-key` | NR-007 | T-010 | `platform/seal/`, `tools/github-app/seal-key.ts` | S | [P] M2.1 | done |
 | T-159 | A waiting deletion makes new writers queue behind it (DG-6) | R-046, R-039, NR-016 | T-031, T-155 | `platform/db/instance-lock.ts`, `tests/integration/instance-lock.test.ts` | S | [P] M2.1 | done |
-| T-160 | Reference proxy: foreign hosts, `TRACE`, slow and large bodies (IF-5) | NR-009, NR-011 | T-152 | `ops/caddy/Caddyfile`, `tests/system/tls.test.ts`, `tests/system/compose.test.ts`, `tests/system/support/proxy-probe.mjs` | S | [P] M2.1 | todo |
+| T-160 | Reference proxy: foreign hosts, `TRACE`, slow and large bodies (IF-5) | NR-009, NR-011 | T-152 | `ops/caddy/Caddyfile`, `tests/system/tls.test.ts`, `tests/system/compose.test.ts`, `tests/system/support/proxy-probe.mjs` | S | [P] M2.1 | done |
 | T-161 | Separate memories for IPv4 and IPv6 in the rate limiter (DG-4) | NR-009 | T-015 | `platform/http/rate-limit.ts`, `platform/http/rate-limit.test.ts` | S | [P] M2.1 | done |
-| T-163 | Each Markdown parse in a process of its own, and the code for HTML that is too large (F-23, F-25) | NR-010, R-018 | T-050 | `platform/markdown/{thread,thread.test,render.worker,render.worker.test,pipeline,pipeline.test}.ts`, `tests/system/markdown-process.test.ts` | M | [P] M2.1 | todo |
+| T-163 | Each Markdown parse in a process of its own, and the code for HTML that is too large (F-23, F-25) | NR-010, R-018 | T-050 | `platform/markdown/{thread,thread.test,render.worker,render.worker.test,pipeline,pipeline.test}.ts`, `tests/system/markdown-process.test.ts` | M | [P] M2.1 | done |
 | T-165 | Own connections for pg-boss, and 30 seconds for the stop of `worker` (F-7, F-6) | NR-016, NR-020 | T-038, T-040, T-141 | `worker/run.ts`, `platform/db/index.ts`, `platform/db/index.test.ts`, `compose.yaml`, `tests/integration/boss-pool.test.ts`, `tests/system/compose.test.ts` | S | [P] M2.1 | done |
 | T-168 | The eight handler and page stubs in the table of this file (IF-4) | NR-021 | T-139, T-040 | `specs/tasks.md`, `tools/stubs/check.test.ts` | S | [P] M2.1 | todo |
 | T-170 | Two unstable browser checks: contrast of the inbox item, and pages that lose files when the network changes | NR-001, NR-019 | T-023, T-093 | `tests/a11y/inbox-item-height.spec.ts`, `tests/a11y/support/axe.ts`, `tests/e2e/support/{navigation,theme,test}.ts`, `tests/e2e/support/harness.spec.ts` | S | [P] M2.1 | done |
@@ -83,14 +83,14 @@ These tasks can start now, because everything they depend on is done: T-168, T-1
 | T-043 | GitHub gateway: Octokit, validators, retries, answer schemas | R-031, NR-005, NR-016 | T-042, T-139 | `platform/github/{gateway,validators,schemas}.ts`, `platform/github/{breaker,budget}/index.ts`, `platform/github/probe.ts`, `platform/github/gateway.test.ts` | M | [P] M2.3 | done |
 | T-164 | Wide tables of repository files scroll in a box of their own (DG-5) | NR-019, NR-025, NR-010 | T-163, T-036 | `platform/markdown/`, `components/devboard/prose.tsx`, `components/devboard/prose.test.tsx`, `tests/a11y/prose-table.spec.ts` | S | [P] M2.2 | todo |
 | T-044 | Circuit breaker: test on 2, then 3 more healthy apps, full and partial pauses (RF-1) | R-032 | T-043, T-025 | `platform/github/breaker/` | M | [P] M2.4 | done |
-| T-045 | Budget, shares, backoff | R-037, NR-005, R-042, R-032 | T-043, T-025, T-113, T-159 | `platform/github/budget/`, `tests/integration/budget.test.ts`, `platform/github/gateway.test.ts`, `platform/github/gateway.ts` | M | [P] M2.4 | todo |
-| T-046 | Next attempt after a failure, sync error state (RF-1) | R-032, R-036 | T-044, T-139 | `features/sync/domain/{retry,error-state}.ts`, `features/sync/domain/retry.test.ts` | S | [P] M2.5 | todo |
-| T-048 | REST reads: repository, issues, releases, milestones, contents | R-010, R-018, R-021, R-024, R-027 | T-043 | `platform/github/reads/` | M | [P] M2.4 | todo |
-| T-049 | GraphQL read for owner responses and first-time contributors | R-027, R-030, NR-016 | T-048 | `platform/github/graphql/` | M | [P] M2.5 | todo |
+| T-045 | Budget, shares, backoff | R-037, NR-005, R-042, R-032 | T-043, T-025, T-113, T-159 | `platform/github/budget/`, `tests/integration/budget.test.ts`, `platform/github/gateway.test.ts`, `platform/github/gateway.ts` | M | [P] M2.4 | done |
+| T-046 | Next attempt after a failure, sync error state (RF-1) | R-032, R-036 | T-044, T-139 | `features/sync/domain/{retry,error-state}.ts`, `features/sync/domain/retry.test.ts` | S | [P] M2.5 | done |
+| T-048 | REST reads: repository, issues, releases, milestones, contents | R-010, R-018, R-021, R-024, R-027 | T-043 | `platform/github/reads/` | M | [P] M2.4 | done |
+| T-049 | GraphQL read for owner responses and first-time contributors | R-027, R-030, NR-016 | T-048 | `platform/github/graphql/` | M | [P] M2.5 | done |
 | T-050 | Markdown pipeline with sanitiser, limits and parse thread | NR-010, NR-018 | T-026, T-010 | `platform/markdown/` | M | [P] M2.1 | done |
 | T-051 | Repository documents: find, fetch by blob SHA, store source and HTML | R-018, R-019, R-020, NR-010, R-021 | T-048, T-050, T-139, T-031, T-162, T-172 | `features/repo-content/infrastructure/documents.ts`, `features/repo-content/application/ports/store-documents.ts`, `tests/integration/documents.test.ts` | S | [P] M2.7 | todo |
 | T-052 | Store transaction with generations | NR-016, R-007, R-008, R-021 | T-026, T-031, T-048, T-159, T-162 | `features/sync/infrastructure/store.ts`, `tests/integration/store.test.ts` | M | [P] M2.5 | todo |
-| T-172 | GraphQL read of the default branch: last commit, number of commits, open issues, IDs of the known files | R-010, R-011, R-018 | T-048, T-049 | `platform/github/graphql/{repository,repository.test}.ts` | S | [P] M2.6 | todo |
+| T-172 | GraphQL read of the default branch: last commit, number of commits, open issues, IDs of the known files | R-010, R-011, R-018 | T-048, T-049 | `platform/github/graphql/{repository,repository.test}.ts` | S | [P] M2.6 | done |
 | T-148 | Spike: pg-boss 12 with typed jobs, no stored error text, and the queue policies | NR-013 | T-025, T-012 | `docs/spikes/pg-boss.md` | S | [P] M2.1 | done |
 | T-037 | pg-boss and `defineJob()` | NR-013, NR-016 | T-025, T-012, T-148, T-031 | `platform/jobs/`, `tests/integration/jobs.test.ts` | M | [P] M2.2 | done |
 | T-038 | Worker process: lock, standby, shutdown, `/healthz` | R-033, NR-020, NR-016 | T-037, T-012 | `worker/main.ts`, `worker/lock.ts`, `worker/health.ts`, `worker/tick-clock.ts`, `worker/{heartbeat,register,metrics}.ts`, `tests/integration/worker-start.test.ts`, `tests/integration/worker-lock.test.ts` | M | [P] M2.3 | done |
@@ -288,6 +288,7 @@ A handler that is still a stub ends its job without work, so an earlier mileston
 | T-014 | `app/api/_route/guards/{owner,csrf}.ts`; these refuse every request until they are replaced | T-028 |
 | T-038 | `worker/heartbeat.ts`, `worker/register.ts`, `worker/metrics.ts` | T-158, T-040, T-119 |
 | T-158 | `worker/worker-stop.ts` | T-039 |
+| T-040 | `worker/handlers/{tick,installation-reconcile,app-sync,app-enrich,star-backfill,daily-snapshot,maintenance}.ts` | T-047, T-058, T-053, T-088, T-089, T-088, T-114 |
 | T-043 | `platform/github/{breaker,budget}/index.ts`, `platform/github/probe.ts` | T-044, T-045, T-153 |
 | T-047 | `features/sync/application/waiting-items.ts` | T-054 |
 | T-034 | `app/(owner)/_slots/freshness.tsx` | T-099 |
@@ -316,6 +317,7 @@ A handler that is still a stub ends its job without work, so an earlier mileston
 | T-079 | `app/(owner)/apps/[owner]/[repo]/_slots/community.tsx` | T-090 |
 | T-079 | `app/(owner)/apps/[owner]/[repo]/_slots/trends.tsx` | T-091 |
 | T-079 | `app/(owner)/apps/[owner]/[repo]/_slots/response-time.tsx` | T-096 |
+| T-104 | `app/(owner)/settings/apps/page.tsx` | T-105 |
 | T-104 | `app/(owner)/settings/account/_slots/connection.tsx` | T-154 |
 | T-104 | `app/(owner)/settings/account/_slots/sign-out.tsx` | T-154 |
 | T-104 | `app/(owner)/settings/account/_slots/delete-all.tsx` | T-111 |
@@ -1398,10 +1400,10 @@ Everything can be deleted, and nothing stays behind.
 
 ### T-114 — Nightly totals and retention (RF-2)
 - Requirement: R-042, NR-013
-- Acceptance: R-042: "Freshness rows do not hide a missing total"; "Raw events are never deleted before their totals exist"; "Several days were missed"; "A day without events"; "Retention" · NR-013: "Retention"
-- Tests first: tests/integration/maintenance.test.ts: "freshness rows do not count as totals"; "raw events stay without totals_done"; "totals and totals_done are one transaction"; "3 missed nights"; "a second run changes nothing"; "one test per retention period"; "usage_daily_stats accepts totals_done"; "totals that wait for a deletion are not written"; "a batch of the retention and a deletion at the same time do not deadlock"; worker/register.test.ts: "maintenance is queued at the start of the worker if its last run is over 24 hours ago, and not otherwise"
-- Design refs: RF-2; architecture §6; ADR-0007
-- Done when: The test with existing freshness rows fails with the old rule. The type and the check of `usage_daily_stats.metric` in `content.ts` name `totals_done`, as the migration does. T-162 changes that file first. The next free number of a migration is 0006, after `0005_release_notes` of T-162; the migration stands in `migration-names.ts`. It adds no column, so the factories stay as they are; DoD checklist complete
+- Acceptance: R-042: "Freshness rows do not hide a missing total"; "Raw events are never deleted before their totals exist"; "Several days were missed"; "A day without events"; "Retention"; "No activity for 14 days" · NR-013: "Retention"
+- Tests first: tests/integration/maintenance.test.ts: "freshness rows do not count as totals"; "raw events stay without totals_done"; "totals and totals_done are one transaction"; "3 missed nights"; "a second run changes nothing"; "one test per retention period"; "usage_daily_stats accepts totals_done"; "totals that wait for a deletion are not written"; "a batch of the retention and a deletion at the same time do not deadlock"; "without a record of the last 14 days nothing is added up and no old data is deleted, but expired sessions are"; worker/register.test.ts: "maintenance is queued at the start of the worker if its last run is over 24 hours ago, and not otherwise"
+- Design refs: RF-2; architecture §6; ADR-0007; `openspec/changes/open-questions-2026-12-29` (guard of the clean-up)
+- Done when: The test with existing freshness rows fails with the old rule. The type and the check of `usage_daily_stats.metric` in `content.ts` name `totals_done`, as the migration does. T-162 changes that file first. The next free number of a migration is 0006, after `0005_release_notes` of T-162; the migration stands in `migration-names.ts`. It adds no column, so the factories stay as they are. The comment at the guard of 14 days says what it cannot do: it helps for one night only, and after 14 days without activity old data stays until something is recorded again; DoD checklist complete
 
 ### T-115 — Freshness checks with exclusions
 - Requirement: R-043

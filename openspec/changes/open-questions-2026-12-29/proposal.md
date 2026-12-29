@@ -8,7 +8,7 @@
 | Status | **Accepted** by the user on 2026-12-29 (§8). H was asked twice (§7). The approved documents hold the texts. The code follows with the tasks of §6 |
 
 ## 1. Why
-The build of T-044 to T-048 and T-165 showed cases that no approved text settled. They were listed as questions H to X in the implementation report. There was no Q. Three points followed on the same day: H again, the parse process of T-163, and the first response of the owner (T-049).
+The build of T-044 to T-048 and T-165 showed cases that no approved text settled. They were listed as questions H to X in the implementation report. There was no Q. Three points followed on the same day: H again, the parse process of T-163, and the first response of the owner (T-049). A last point came from the build of T-114: its guard against a wrong clock.
 
 ## 2. What changes
 "As built" means that the code already does it, and only the text was missing.
@@ -33,6 +33,7 @@ The build of T-044 to T-048 and T-165 showed cases that no approved text settled
 | X | "500+" may never show, because GitHub links only 500 addresses of authors | It stays, and T-136 looks at the real GitHub |
 | Parse process | ADR-0006, architecture §10 and T13 name a process, 512 MB of heap, no environment variables and `SIGKILL` | They also name the protections that T-163 added, and what hostile code could still do. As built |
 | First response | ADR-0005 stops reading comments as soon as any response of the owner is known, so an earlier comment behind the first 20 can be missed | If a review is found and there are more comments, DevBoard reads on until the first response is certain, within the approved 5 extra pages |
+| Guard of the clean-up | Nothing said what the nightly `maintenance` does with a wrong clock. The builder of T-114 added a guard that no approved text asked for | The guard stays: without any activity in the last 14 days, `maintenance` adds up and deletes nothing, except expired sign-ins, which it still removes. §7 names its limits |
 
 ## 3. Impact
 | Area | Affected? | Details |
@@ -40,7 +41,7 @@ The build of T-044 to T-048 and T-165 showed cases that no approved text settled
 | PRD / product scope | no | — |
 | UX / design system | yes | L: design system 0.5.0 (§6), `ux-spec.md` App shell and S0, `accessibility.md` §5, `design/logo/` |
 | Architecture / ADRs | yes | ADR-0002, ADR-0004, ADR-0005, ADR-0006, architecture §6, §8 and §10, threats T13 and T19 |
-| Requirements / specs | yes | R-006, R-021, R-024, R-027, R-030, R-032, R-036; the tasks of §6 |
+| Requirements / specs | yes | R-006, R-021, R-024, R-027, R-030, R-032, R-036, R-042, NR-013; the tasks of §6 |
 | Data / migrations | no | No new column |
 | Security / privacy | yes | P: the permission check goes on during an outage. V: a stored link never leads to another host |
 | Standards | no | — |
@@ -57,6 +58,7 @@ In `specs/requirements.md`:
 - **R-021:** "A link that does not lead to github.com" (V)
 - **R-027:** "First-time contributor" (W)
 - **R-030:** "A comment before a review" (first response)
+- **R-042:** "No activity for 14 days" (guard of the clean-up)
 
 L is checked by the tests of T-173. M and X have no criterion.
 
@@ -76,6 +78,7 @@ L is checked by the tests of T-173. M and X have no criterion.
 - [ ] V in the store: T-052
 - [ ] W: T-092
 - [ ] X: T-136
+- [ ] Guard of the clean-up: T-114. The guard is built (6422f7c). Still to do there: expired sign-ins are removed all the same, and the code says what the guard cannot do
 
 ## 7. Risks & rollback
 - **H was asked twice.** The first question wrongly called "no pause" the state "as built". The code records no pause only if one of the two apps already has a failure in a row; if both were healthy, it opens the breaker (`breaker.test.ts`, "with 2 healthy apps, the failed one among them, rate_limit cannot keep it closed"). The second question named this, and the user chose "never a pause". T-153 changes the code and this test.
@@ -84,6 +87,7 @@ L is checked by the tests of T-173. M and X have no criterion.
 - **P** covers a pause that DevBoard opened itself. A pause that GitHub asked for still stops every request (ADR-0005).
 - **U:** no approved text names this case to the owner. "GitHub returned 404: repository access revoked" would be wrong. Until the user decides on a text, "GitHub returned an error" shows.
 - **N:** if GitHub refuses the token for a long time, no app is in the sync error state. The owner sees the age of the data and, after 30 minutes, the stale banner. The answer does not say whether more should show.
+- **Guard of the clean-up, limits,** as the user was told before the answer: it helps for one night only. If the clock is far ahead, the job stops on the first night but can delete old data on the second. After more than 14 days without any activity, old data stays until DevBoard records something again.
 - **L:** no trademark search has been made.
 - **Rollback:** each item can be reverted alone. None changes stored data.
 
@@ -92,4 +96,5 @@ L is checked by the tests of T-173. M and X have no criterion.
 |---|---|---|
 | User | **H to P and R to X:** accepted as recommended. Source: the question "Do you accept my recommendations for all 16?", each shown in a table with its recommendation, answer "ok", passed on by the coordinator | 2026-12-29 |
 | User | **H corrected, the texts on the parse process, and the first response of the owner:** accepted. Source: the question "Do you accept all three?", each shown with its recommendation, answer "yes", passed on by the coordinator | 2026-12-29 |
+| User | **The 14-day guard of the nightly clean-up (T-114):** kept. Source: the question "Do you want to keep this 14-day protection in the nightly clean-up?", asked after its limits (§7) were explained, answer "yes, keep it", passed on by the coordinator. The other findings of the review of T-114 are fixes, not decisions | 2026-12-29 |
 | Orchestrator | **No approval recorded.** No approval command was run | None |

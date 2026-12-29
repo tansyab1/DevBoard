@@ -147,18 +147,6 @@ describe("the command", () => {
   });
 });
 
-/** Stubs that a "Done when" of specs/tasks.md describes, but its table does not list. */
-const OUTSIDE_THE_TABLE = [
-  ["worker/handlers/tick.ts", "T-040", "T-047"],
-  ["worker/handlers/installation-reconcile.ts", "T-040", "T-058"],
-  ["worker/handlers/app-sync.ts", "T-040", "T-053"],
-  ["worker/handlers/app-enrich.ts", "T-040", "T-088"],
-  ["worker/handlers/star-backfill.ts", "T-040", "T-089"],
-  ["worker/handlers/daily-snapshot.ts", "T-040", "T-088"],
-  ["worker/handlers/maintenance.ts", "T-040", "T-114"],
-  ["app/(owner)/settings/apps/page.tsx", "T-104", "T-105"],
-];
-
 /** `a/{b,c}.ts` gives `a/b.ts` and `a/c.ts`. */
 function expand(path: string): string[] {
   const [, before, names, after] = /^(.*)\{(.*)\}(.*)$/.exec(path) ?? [];
@@ -186,7 +174,7 @@ describe("stubs.json", () => {
     expect(planned.length).toBeGreaterThan(50);
     expect(
       list.map(({ file, createdBy, replacedBy }) => [file, createdBy, replacedBy]).toSorted(),
-    ).toEqual([...planned, ...OUTSIDE_THE_TABLE].toSorted());
+    ).toEqual(planned.toSorted());
   });
 
   test("the stubs that exist now are listed and marked", () => {

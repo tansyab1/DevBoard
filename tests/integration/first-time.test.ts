@@ -103,6 +103,19 @@ describe("the check", () => {
     expect(searches()).toBe(1);
   });
 
+  test("an earlier issue or merged pull request that is stored here saves the search", async () => {
+    const closed = { state: "closed", closedAt: at(HOUR), updatedAt: at(HOUR) };
+    await given([
+      issueOf(1, "had-issue", 9, closed),
+      issueOf(2, "had-merged", 9, { ...closed, kind: "pull", state: "merged" }),
+      issueOf(3, "had-issue", 2),
+      issueOf(4, "had-merged", 1),
+    ]);
+    world.requests();
+    await enrich();
+    expect([searches(), await badges()]).toEqual([0, []]);
+  });
+
   test("an item that needs no answer sends no search", async () => {
     await given([
       issueOf(1, OWNER.login, 1),

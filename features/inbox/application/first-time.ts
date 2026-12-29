@@ -72,7 +72,6 @@ export async function refreshFirstTime(check: FirstTimeCheck): Promise<void> {
       break;
     }
   }
-  request.signal.throwIfAborted();
   if (isBadge.size > 0) {
     // The list does not say whose it is, and another repository can have got the name meanwhile.
     if (isAsked) await requireRepository(gateway, request);

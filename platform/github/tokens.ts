@@ -7,6 +7,7 @@ import type { Database } from "@/platform/db";
 import { githubConnection } from "@/platform/db/schema";
 import type { OutboundFetch } from "@/platform/http/outbound";
 import { signAppJwt } from "./app-jwt";
+import { readRateLimitHit, type RateLimitHit } from "./schemas";
 
 /** Everything that DevBoard asks for and accepts (ADR-0002). */
 export const READ_PERMISSIONS = {
@@ -46,6 +47,8 @@ export class TokenError extends Error {
   constructor(
     readonly code: TokenErrorCode,
     readonly status?: number,
+    /** GitHub refused because of a limit of the App. Its kind and time, and no text. */
+    readonly hit?: RateLimitHit,
   ) {
     super(`No access to the installation: ${code}`);
   }
@@ -148,7 +151,7 @@ export function createInstallationTokens(options: TokenOptions): InstallationTok
     const own: TokenRequest = {
       installationId,
       drops,
-      token: requestToken(options, installationId, now())
+      token: requestToken(options, installationId, now)
         .then((token) => {
           if (own.drops === drops) keep(token);
           return token;
@@ -203,8 +206,9 @@ async function readInstallation(database: TokenOptions["database"]): Promise<num
 async function requestToken(
   { config, appKey, fetch }: TokenOptions,
   installationId: number,
-  now: number,
+  clock: () => number,
 ): Promise<Token> {
+  const now = clock();
   const jwt = await signAppJwt(config.githubAppId, appKey, now);
   const response = await fetch(
     `${config.githubApiUrl}/app/installations/${installationId}/access_tokens`,
@@ -220,10 +224,13 @@ async function requestToken(
       body: JSON.stringify({ permissions: READ_PERMISSIONS }),
     },
   );
-  if (response.status !== CREATED) throw new TokenError("refused", response.status);
-
   // The errors of both parsers are dropped, because they can quote the answer.
-  const answer = answerSchema.safeParse(await response.json().catch(() => undefined)).data;
+  const body: unknown = await response.json().catch(() => undefined);
+  if (response.status !== CREATED) {
+    const hit = readRateLimitHit(response, body, clock()) ?? undefined;
+    throw new TokenError("refused", response.status, hit);
+  }
+  const answer = answerSchema.safeParse(body).data;
   if (!answer) throw new TokenError("invalid_answer");
   if (!hasOnlyReadPermissions(answer.permissions)) throw new TokenError("wrong_permissions");
   const expiresAt = Math.min(Date.parse(answer.expires_at), now + LONGEST_LIFE_MS);

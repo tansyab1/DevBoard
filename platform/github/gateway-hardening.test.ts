@@ -28,6 +28,7 @@ const NOW = Date.parse("2026-12-29T12:00:00Z");
 const DAY = 86_400_000;
 /** Stands for a text of GitHub. */
 const MARKER = "marker-private-text";
+const HIT = { kind: "secondary", retryAt: null } as const;
 const REPOSITORY = { owner: "demo-owner", name: "a-name" };
 
 let fake: FakeGithub;
@@ -303,7 +304,7 @@ describe("a token request that fails", () => {
   });
 
   test("a 429 is a rate limit, and starts no test", async () => {
-    failWith(new TokenError("refused", 429));
+    failWith(new TokenError("refused", 429, HIT));
     const failure = await failureOf(gateway().rest(read()));
     expect(failure).toMatchObject({ code: "rate_limited", status: 429, isAppFailure: false });
     expect(suspicions).toEqual([]);
@@ -317,9 +318,9 @@ describe("a token request that fails", () => {
     failWith(new TokenError("refused", 503));
     await failureOf(gateway().rest(read()));
     expect(hitLimit).not.toHaveBeenCalled();
-    failWith(new TokenError("refused", 429));
+    failWith(new TokenError("refused", 429, HIT));
     await failureOf(gateway().rest(read()));
-    expect(hitLimit.mock.calls).toEqual([[{ kind: "secondary", retryAt: null }]]);
+    expect(hitLimit.mock.calls).toEqual([[HIT]]);
   });
 
   test("none leaves during a pause, for a test request neither", async () => {

@@ -166,9 +166,10 @@ const DECISIONS = {
 } as const;
 
 /** A row or more in every table that can hold one of this app. */
-async function fill(app: AppRow, seed: number): Promise<string> {
+async function fill(app: AppRow, seed: number): Promise<string[]> {
   const make = createFactories({ now: new Date(), seed });
   const [own, shared] = [make.githubUser(), make.githubUser({ githubUserId: 77, login: "both" })];
+  const contributor = make.githubUser();
   const run = make.syncRun();
   const items = [
     make.activityItem(app, { authorId: own.githubUserId }),
@@ -179,10 +180,11 @@ async function fill(app: AppRow, seed: number): Promise<string> {
     await insertRows(tx, grantedRepositories, [make.grantedRepository(app)]);
     await insertRows(tx, schema.syncRuns, [run]);
     await insertRows(tx, schema.syncRunItems, [make.syncRunItem(run, app)]);
-    await tx.insert(githubUsers).values([own, shared]).onConflictDoNothing();
+    await tx.insert(githubUsers).values([own, shared, contributor]).onConflictDoNothing();
     await insertRows(tx, schema.appContributors, [
       make.appContributor(app, own),
       make.appContributor(app, shared, { rank: 2 }),
+      make.appContributor(app, contributor, { rank: 3 }),
     ]);
     await insertRows(tx, activityItems, items);
     await insertRows(tx, schema.inboxDismissals, [make.inboxDismissal(items[0])]);
@@ -196,7 +198,7 @@ async function fill(app: AppRow, seed: number): Promise<string> {
     await insertRows(tx, schema.httpValidators, [{ appId: app.id, resource: "issues", etag: "e" }]);
     await insertRows(tx, schema.usageEvents, [make.usageEvent(usage)]);
   });
-  return own.login;
+  return [own.login, contributor.login];
 }
 /** Both apps with rows everywhere, the first one hidden. Gives the people that only one app knows. */
 async function fillBoth() {
@@ -216,7 +218,7 @@ describe("a purge", () => {
     const isOfFirst = (row: Record<string, unknown>) =>
       JSON.stringify(row).includes("marker-first") ||
       Object.values(row).some((value) => ids.includes(value)) ||
-      row.login === people[0];
+      people[0].includes(String(row.login));
 
     await accept(await purge());
     await runLater();

@@ -277,16 +277,17 @@ GREEN at bf6fc4f: `pnpm check` 4175, with coverage 4704, critical code 65 files,
 | T-156, T-161, T-165, T-039, cc3e316, and five older commits | None of medium or higher. 2 low | Fixed in 3715a6a and 6198487 |
 | T-043 | 2 medium, 7 low | Fixed in 410c9d0 and e07e982, except L7, which is a note for T-169 |
 | T-043, second review | Two tests that clashed with the breaker, and low points | Fixed in f155cb9 |
-| T-044 | 4 medium, and low points | Three of the medium fixed in 1890572. The fourth was a question to the user. The questions of this task, H to K, were answered on 2026-12-29, H only in part (section 6) |
+| T-044 | 4 medium, and low points | Three of the medium fixed in 1890572. The fourth was a question to the user. The questions of this task, H to K, were answered on 2026-12-29 |
 | T-044, second look | 3 medium | One fixed in 08d712c, one partly there and partly a note for T-153, one a note for T-153. An instruction of the coordinator for the kind of a pause contradicted rule 5 of R-032; corrected in a7d4ddf |
 | T-171 | None of medium or higher | Merged |
 | T-160 | 1 high: a request with `Upgrade: websocket` to an address without a route is never answered. 1 low: other spellings of the webhook path get its large body limit | Fixed at the proxy in 90d84b3 and in `web` itself in bc351d0, merged in 83ceb8d and 83aa429. T-160 is `done` only after the next full run |
 | f155cb9, 08d712c, a7d4ddf, 6198487, 3715a6a | No confirmed defect. 32 of 33 planted faults were caught, four of them only by a run that hangs. Missed: nothing notices when `withoutApp` in `gateway.ts` drops `expectedAt` | T-153 gets the missing test, and one for a pause that might never end (section 6). Not checked: a public name, a real certificate authority, PostgreSQL itself |
 | T-046, T-048 | T-046: none of critical or high. T-048: 2 high. 53 of 59 planted faults were caught | Both fixed in b3ca87e and 007d0d7, merged in 2feb847. The notes for later tasks are in `specs/tasks.md` (T-047, T-052, T-053, T-058, T-136) |
 | T-045 | 2 high: a clock that runs ahead, and token requests during a pause | Fixed in ce8436b, merged in 19fadbd. A `403` for a limit to a token request followed in 3249d95, merged in 39e173f. `GET /rate_limit` costs nothing now, and giving a token back needs no reserve |
-| T-163 | Points on what the parse process can reach. Their number and level are not known here | Fixed in 34e23bc, 302d76d and 79c401a, merged in c087004. See "Approved texts that need a correction" in section 7 |
+| T-163 | None of critical or high. 2 medium, 2 low, on what the parse process can reach. 20 of 22 planted faults were caught | All fixed in 34e23bc, 302d76d and 79c401a, merged in c087004. ADR-0006, architecture §10 and T13 describe the result |
+| T-048 (second look), T-049 | None of critical or high. 49 of 54 planted faults were caught | — |
 
-**No independent review** has covered T-162 and T-170. T-049 was not reviewed yet, as far as known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
+**No independent review** has covered T-162 and T-170. No review of T-172 is known here. The five older commits of the table are 62a825c (sign-in helper), 85675cf (digest of the test database), 1beac14, 9a2346e and cfcea5d (other changes of `github:register`). The seventh review names parts, not tasks. By the files it names, it looked at T-024, T-034, T-035, T-040, T-069, T-070, T-093, T-140 and T-158. For T-069 and T-070 it only read the code.
 
 **Fixes of the test tools:**
 
@@ -567,6 +568,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - The links Inbox and Settings of the shell, and `/onboarding` after the sign-in, lead to the plain 404 page of Next.js until their tasks are done.
 - "Sign in with another account" on S0b asks GitHub for its account picker since T-171. This was never tried with the real GitHub (T-136).
 - **High, fixed in 83ceb8d, not yet part of a full run: a request with `Upgrade: websocket` to an address without a route is never answered.** `next start` does not answer it, and Caddy waits without a limit. 1,000 at once were all held, without a sign-in. The fault is older than T-160, which built the fix.
+- Low, open: `next start` started by hand, without the file that `pnpm start` and the image load before it (`platform/http/no-upgrades.ts`), still leaves such requests open.
 - Low, fixed in 83ceb8d, not yet part of a full run: other spellings of the webhook path get its large body limit at the proxy (T-160).
 - `sign-out-everywhere.spec.ts` hung once during the build of T-171. In the full run on cfe73ba it passed in all three engines; in Firefox it took 1.1 minutes under heavy load. The cause is unknown.
 - `/sign-in` has about 10 kB left of its 150 kB.
@@ -686,6 +688,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | Worker tasks | A connection held longer than 35 s, such as the lock of the worker, must not come from the shared pool. A write that waits over 5 s for a deletion fails and is repeated as a job. The runtime role cannot remove a queue or a schedule; a migration must. `joinWaiting` in `platform/jobs/send.ts` is our own SQL on `pgboss.job`, so check it at each upgrade of pg-boss |
 
 **For the user:**
+- **Pushing:** the user said on 2026-12-29 that finished work is to be pushed to git regularly. The repository on GitHub is public, so every push publishes the code, the documents and the history. `standards/git-workflow.md` allows pushes to a branch, but none directly to `main`.
 - **After the first push, set on GitHub** (only you can): let the workflow run once; require a pull request, linear history, and the checks **`quality`, `security` and `ci-passed`**, with "branches must be up to date before merging". `ci-passed` covers all other jobs. Then read-only permissions for workflows, and approval before those of outside contributors run.
 - **"One approval" (git-workflow.md) cannot be met by an owner who works alone,** because nobody can approve an own pull request. From memory, not looked up: private repositories on the free plan have no branch protection and a monthly limit of free minutes.
 - **CI needs an estimated 25 to 40 billed minutes per run.** The basis is about 14 minutes on this machine. The cheapest cut is to run `system` only on `main`; faults would then appear after the merge.
@@ -707,7 +710,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - **Corrections of approved texts** that need a change proposal are in section 7.
 - Section 7 links the gaps in the approved documents to their proposal.
 
-**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; of these, T-159, T-161, T-162, T-165, T-170 and T-171 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`. The last answer of the day accepted the recommendations for H to P and R to X (`open-questions-2026-12-29`), H only in part, see below.
+**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-171; of these, T-159, T-161, T-162, T-165, T-170 and T-171 are done). Later on the same day the user decided the rest of `outage-and-lifecycle-rules` except A-SP9 to A-SP12, and the points of `decisions-2026-12-29`. The last answer of the day accepted the recommendations for H to P and R to X (`open-questions-2026-12-29`). A second question followed, "Do you accept all three?", with the answer "yes": H corrected, because the first question had wrongly called "no pause" as built (T-153 changes the code); the added protections of the parse process in ADR-0006, architecture §10 and T13; and the first response of the owner, read until it is certain (T-049).
 
 **Undecided.** Nothing below is approved:
 
@@ -716,7 +719,6 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | A-SP9 to A-SP12 | How "10%", "failing" and the G3 value are read; the page after a lost answer | None |
 | Q-1 to Q-6 of `implementation-findings-m0` | Details of IF-1 | None. The working assumptions apply; T-136 checks Q-4 |
 | RR-1 to RR-7 | Open risks | The deployment gate |
-| H, second half | Two apps that are both healthy when one of them fails; the other does not answer, but `GET /rate_limit` does. The user accepted "no pause, as built", but the code opens the breaker there. It records no pause only if one of the two already had a failure in a row | None. The code and R-032 stay as they are until this is decided |
 | Text for another repository | What the owner reads when another repository has the name of the app now. It counts as a failed sync, but no approved text names it, and "repository access revoked" would be wrong | T-053 stores `github_error` ("GitHub returned an error") until then |
 | A token that GitHub refuses for a long time | It counts against no app, so no app shows "Sync failed". Only the age of the data and the stale banner tell the owner | None |
 | Order of the releases | GitHub's list may be in the order of creation. A draft that is older than 10 newer releases and is published today could then be missing among the first 10 that DevBoard reads, against R-021 ("the 10 newest published ones") | T-136 checks the real order |
@@ -772,7 +774,6 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 | T-107 in `specs/tasks.md` | Five files | `features/auth/ui/owner-menu.tsx` is missing in the list; the task needs it for "Keyboard shortcuts" |
 | Constitution §2, or T-129 in `specs/tasks.md` | `test:load` from M3; its CI job in M9 | No job yet. One of the two must change |
 | Constitution §2 | `test:visual` from M9 | Runs in CI since T-140 |
-| ADR-0006 "Limits", architecture §10 and threat T13 | A process of its own, 512 MB of heap, no environment variables, `SIGKILL` after 5 s | More protection within the same design (T-163: 34e23bc, 302d76d). Proposed addition: "The built process runs with Node's permission model and may read only the files that it loads (`dist/worker/*`, `node_modules/*`, `package.json`). It can use at most 20 s of processor time (`ulimit`). The worker runs with `--disable-sigusr1`. Node does not call its permission model a protection against malicious code. Hostile code in the process could still use the network and send signals to the worker. Outside a container a parse can outlive a killed worker by up to 20 s of processor time." |
 | `standards/git-workflow.md` §1 | At least one approval | An owner who works alone cannot meet it |
 | `design/tools/style-dictionary.config.mjs` | Light values only on `:root` | `:root, .light` is needed for the previews of the theme tiles |
 

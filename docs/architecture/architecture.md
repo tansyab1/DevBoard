@@ -5,7 +5,7 @@
 | Owner (architect) | Architecture stage, BMAD architect role (autopilot). The DevBoard maintainer owns it after approval |
 | Status | In review |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user with the answer "ok": M, R, S, T, U and V (`openspec/changes/open-questions-2026-12-29`) |
+| Amended | 2026-12-29, accepted by the user with the answer "ok": M, R, S, T, U and V (`openspec/changes/open-questions-2026-12-29`). Then accepted with the answer "yes": the added protections of the parse process (§10) (`openspec/changes/open-questions-2026-12-29`) |
 | Inputs | `docs/product/prd.md`, `docs/design/ux-spec.md`, `docs/design/design-system.md`, `docs/design/accessibility.md`, `design/tokens.json` |
 | ADRs | `docs/architecture/adr/` (0001 to 0008) |
 | Related | `docs/architecture/threat-model.md` |
@@ -477,7 +477,7 @@ Expected load: 1 owner, up to 10 requests at once and 20 per second, 200 apps, 5
 | The operator skips disk encryption, backups or updates | M | H | Compose defaults, README checklist, checks at the deployment gate (SR-16) |
 | Drizzle 0.x breaks on upgrade | M | L | Pinned version, repository layer, integration tests |
 | Next.js needs an urgent security update | M | H | Automated update PRs, weekly audit, authorisation outside `proxy.ts` |
-| A pathological Markdown file uses too much CPU | L | M | 1 MB limit. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 s, and the sync goes on (ADR-0006) |
+| A pathological Markdown file uses too much CPU | L | M | 1 MB limit. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 s, and the sync goes on (ADR-0006). The built process runs with Node's permission model and may read only the files that it loads (`dist/worker/*`, `node_modules/*`, `package.json`). It can use at most 20 s of processor time (`ulimit`). The worker runs with `--disable-sigusr1`. Node does not call its permission model a protection against malicious code. Hostile code in the process could still use the network and send signals to the worker. Outside a container a parse can outlive a killed worker by up to 20 s of processor time. |
 | Rate limits are in memory and reset on restart | L | L | One `web` process. Move them to PostgreSQL before adding a second |
 | `style-src` allows inline styles | L | L | Source styles are stripped and `img-src` is narrow. Listed for the maintainer in `threat-model.md` §5 |
 

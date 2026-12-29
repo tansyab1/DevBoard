@@ -103,6 +103,8 @@ export const contentSchema = z.strictObject({
   contributors: z.array(contributorSchema).optional(),
   /** Paths and texts on the default branch. */
   files: z.record(z.string().min(1), z.string()).optional(),
+  /** Symbolic links beside `files`, and where each leads to. */
+  links: z.record(z.string().min(1), z.string().min(1)).default({}),
   /** The number of commits on the default branch. With 0 the repository is empty. */
   commits: z.int().nonnegative().optional(),
 });
@@ -150,6 +152,8 @@ export interface File {
   readonly path: string;
   readonly sha: string;
   readonly size: number;
+  /** As Git has it. */
+  readonly mode: number;
 }
 export interface Content {
   readonly items: readonly Item[];
@@ -162,6 +166,8 @@ export interface Content {
   readonly commits: number;
 }
 
+const REGULAR_FILE = 0o100644;
+const LINK = 0o120000;
 const EMPTY: Content = {
   items: [],
   releases: [],
@@ -301,7 +307,7 @@ export class Contents {
     });
   }
 
-  #files(old: Content, change: Readonly<Record<string, string | null>>) {
+  #files(old: Content, change: Readonly<Record<string, string | null>>, mode = REGULAR_FILE) {
     const blobs = new Map(old.blobs);
     const files = new Map(old.files.map((file) => [file.path, file]));
     for (const [path, text] of Object.entries(change)) {
@@ -310,7 +316,7 @@ export class Contents {
       const bytes = Buffer.from(text);
       const sha = blobHash(bytes);
       blobs.set(sha, bytes);
-      files.set(path, { path, sha, size: bytes.length });
+      files.set(path, { path, sha, size: bytes.length, mode });
     }
     return { blobs, files: [...files.values()] };
   }
@@ -323,7 +329,13 @@ export class Contents {
     this.#store(repository, {
       ...old,
       ...defined({ contributors: parts.contributors, commits: parts.commits }),
-      ...(parts.files && this.#files({ ...old, files: [] }, parts.files)),
+      // Git stores a link as a file whose text is the place that it leads to.
+      ...(parts.files &&
+        this.#files(
+          { ...old, ...this.#files({ ...old, files: [] }, parts.files) },
+          parts.links,
+          LINK,
+        )),
       ...(parts.releases && {
         releases: parts.releases.map((release) => ({
           ...release,
@@ -489,8 +501,9 @@ export const contentControl = (contents: () => Contents) => ({
     contents().addReview(repository, number, review),
   ),
   push: command(pushSchema, (data) => contents().push(data)),
-  files: command(
-    z.strictObject({ repository: repositoryRef }),
-    ({ repository }) => contents().of(contents().repository(repository)).files,
+  files: command(z.strictObject({ repository: repositoryRef }), ({ repository }) =>
+    contents()
+      .of(contents().repository(repository))
+      .files.map(({ path, sha, size }) => ({ path, sha, size })),
   ),
 });

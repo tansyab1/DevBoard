@@ -15,7 +15,7 @@ const PUBLIC: Record<string, Record<string, string[]>> = {
   "app-detail": {},
   "repo-content": {
     "app-settings": ["applyAppSettings", "readAppSettings"],
-    "store-documents": ["storeDocuments"],
+    "store-documents": ["prepareDocuments", "storeDocuments"],
   },
   packages: { "refresh-versions": ["refreshPackageVersions"] },
   trends: { "queue-backfill": ["queueStarBackfill"], snapshot: ["writeSnapshot"] },
@@ -90,6 +90,8 @@ const NEUTRAL: [feature: string, port: string, name: string, args: unknown[], an
   ["portfolio", "delete-app-data", "deleteAppData", [untouchable, APP], false],
   ["repo-content", "app-settings", "applyAppSettings", [untouchable, APP], false],
   ["repo-content", "app-settings", "readAppSettings", [["app-1"]], new Map()],
+  // It is no stub any more, so nobody calls it here.
+  ["repo-content", "store-documents", "prepareDocuments", [], null],
   [
     "repo-content",
     "store-documents",

@@ -1,5 +1,6 @@
 import { eq, ne } from "drizzle-orm";
 import { inspect } from "node:util";
+import * as toml from "smol-toml";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   prepareDocuments,
@@ -26,6 +27,7 @@ vi.mock("@/platform/markdown", async (importOriginal) => {
   const original = await importOriginal<typeof markdown>();
   return { ...original, renderMarkdown: vi.fn(original.renderMarkdown) };
 });
+vi.mock("smol-toml", { spy: true });
 const { MAX_SOURCE_BYTES, RENDERER_VERSION } = markdown;
 const render = vi.mocked(markdown.renderMarkdown);
 beforeEach(() => void render.mockClear());
@@ -492,16 +494,16 @@ describe("pyproject.toml", () => {
   const PATH = "pyproject.toml";
   const more = `description = "${MARKER}"\nversion = "1"\n[tool.x]\ny = ["${MARKER}"]\n`;
   const named = { project: { name: "demo" } };
-  const LONG = MAX_SOURCE_BYTES - 100;
+  const LIMIT = 256 * 1_024;
+  const valid = 'project.name = "demo"\n#';
 
   test.each([
     ["the name, and nothing beside it", `[project]\nname = "demo"\n${more}`, named],
-    ["a dotted key", 'project.name = "demo"', named],
     ["no name", `[project]\n${more}`, { project: {} }],
     ["no project, as for a tool alone", `[tool.x]\nname = "${MARKER}"`, {}],
     ["an empty file", "", {}],
     ["a 64-bit number", '[project]\nname = "demo"\nx = 9007199254740993', named],
-    ["a very long line", `# ${"x".repeat(LONG)}\n[project]\nname = "demo"`, named],
+    ["a very long line, in a file of just 256 KB", valid.padEnd(LIMIT, "x"), named],
     ["keys of the prototype", `[__proto__.project]\nname = "${MARKER}"`, {}],
     ["keys of the constructor", `[constructor.prototype.project]\nname = "${MARKER}"`, {}],
     ["prototype keys in the project", `[project.__proto__]\nname = "${MARKER}"`, { project: {} }],
@@ -517,11 +519,22 @@ describe("pyproject.toml", () => {
     ["a name that is too long", `project.name = "${LONG_NAME}"`],
     ["a name with a control character", `project.name = "${MARKER}\\n"`],
     ["a project that is no table", `project = "${MARKER}"`],
-    ["a very long line without an end", `project = "${MARKER}${"x".repeat(LONG)}`],
+    ["a very long line without an end", `project = "${MARKER}${"x".repeat(LIMIT - 100)}`],
     ["10,000 nested lists", `x = ${nested(10_000)}\n[project]\nname = "${MARKER}"`],
     ["500 nested lists", `x = ${nested(500)}\n[project]\nname = "${MARKER}"`],
-    ["a key as deep as a file of 1 MB can have it", `${"a.".repeat(LONG / 2)}a = "${MARKER}"`],
+    ["a key as deep as 256 KB allow", `${"a.".repeat(LIMIT / 2 - 50)}a = "${MARKER}"`],
   ])("%s gives a warning code, and none of it gets out", (_, text) => expectRefusal(PATH, text));
+
+  test.each([
+    ["a valid file", valid.padEnd(LIMIT + 1, "x")],
+    ["a valid file with fewer characters than bytes", valid.padEnd(LIMIT - 100, "é")],
+    ["a key of 1 MB", `${"a.".repeat(MAX_SOURCE_BYTES / 2 - 50)}a = "${MARKER}"`],
+    ["a table header of 1 MB", `[${"a.".repeat(MAX_SOURCE_BYTES / 2 - 50)}a]`],
+  ])("over 256 KB, %s is refused before it is parsed", async (_, text) => {
+    vi.mocked(toml.parse).mockClear();
+    await expectRefusal(PATH, text);
+    expect(toml.parse).not.toHaveBeenCalled();
+  });
 
   test("a whole text of an older version is replaced without a request", async () => {
     const text = `[project]\nname = "demo"\n${more}`;
@@ -569,30 +582,18 @@ describe("a new version of the pipeline", () => {
   async function withReleases() {
     const opened = await setUp();
     const { owner, appId } = opened;
-    const base = {
-      appId,
-      publishedAt: new Date(0),
-      isPrerelease: false,
-      url: "https://github.com/",
-    };
-    await owner.insert(releases).values([
-      {
-        ...base,
-        githubReleaseId: 1,
-        tag: "v1",
-        notesSource: "[A](a.md)",
-        rendererVersion: OLD_VERSION,
-      },
-      { ...base, githubReleaseId: 2, tag: "v2", notesSource: "Slow", warningCode: "too_slow" },
-      {
-        ...base,
-        githubReleaseId: 3,
-        tag: "v3",
-        notesSource: "New",
-        rendererVersion: RENDERER_VERSION,
-      },
-      { ...base, githubReleaseId: 4, tag: "v4", warningCode: "too_large" },
-    ]);
+    const release = (id: number, more: Partial<typeof releases.$inferInsert>) => ({
+      ...{ appId, publishedAt: new Date(0), isPrerelease: false, url: "" },
+      ...{ githubReleaseId: id, tag: `v${id}`, ...more },
+    });
+    await owner
+      .insert(releases)
+      .values([
+        release(1, { notesSource: "[A](a.md)", rendererVersion: OLD_VERSION }),
+        release(2, { notesSource: "Slow", warningCode: "too_slow" }),
+        release(3, { notesSource: "New", rendererVersion: RENDERER_VERSION }),
+        release(4, { warningCode: "too_large" }),
+      ]);
     const { githubReleaseId, notesHtml, rendererVersion, warningCode } = releases;
     const stored = () =>
       owner

@@ -40,6 +40,7 @@ import {
   rows,
   setConnection,
   setUp,
+  withListCount,
   stored,
   type Act,
   without,
@@ -118,11 +119,12 @@ describe("the installation", () => {
     grant(without(present(ids[0])));
     allow({ ...READ_ONLY, contents: "write" });
     const before = await everything();
-    await reconcile();
+    const { gateway, lists } = withListCount();
+    await reconcile(gateway);
     const { connection: after, ...rest } = await everything();
     expect(after).toMatchObject({ status: "excess_permissions", installationId: INSTALLATION_ID });
     expect(rest).toEqual({ apps: before.apps, grants: before.grants });
-    expect([asked("token"), asked("repository_list")]).toEqual([0, 0]);
+    expect([asked("token"), lists.asked]).toEqual([0, 0]);
   });
 
   test.each([
@@ -194,10 +196,11 @@ describe("the installation", () => {
   test("a suspended installation is shown, keeps all data, and is connected again later", async () => {
     grant(without(present(ids[0])));
     world.control.updateInstallation({ id: INSTALLATION_ID, suspended: true });
-    await reconcile();
+    const { gateway, lists } = withListCount();
+    await reconcile(gateway);
     expect((await connection()).status).toBe("suspended");
     expect(await stored()).toEqual(ids);
-    expect(asked("repository_list")).toBe(0);
+    expect(lists.asked).toBe(0);
     allow({ ...READ_ONLY, contents: "write" });
     await reconcile();
     expect((await connection()).status).toBe("excess_permissions");
@@ -224,6 +227,7 @@ describe("the installation", () => {
     await world.setInstance({ status: "unconfigured" });
     await reconcile();
     expect(world.requests()).toEqual([]);
+    expect(world.logged).toEqual([]);
     expect(await grants()).toEqual([]);
   });
 
@@ -304,6 +308,17 @@ describe("a doubt deletes nothing", () => {
     await reconcile(gateway);
     expect(await stored()).toEqual(ids);
     expect(asked("repository_list")).toBe(wrong * 2);
+  });
+
+  test("a repository that only the first list holds stays", async () => {
+    await reconcile(
+      altered(LIST, (body: never, count) => {
+        const answer = without0(body);
+        const repositories = answer.repositories.filter(({ id }) => id !== ids[1]);
+        return count === 1 ? answer : { ...answer, repositories, total_count: 1 };
+      }),
+    );
+    expect(await stored()).toEqual(without(present(ids[0])));
   });
 
   test("a repository that only the second list holds stays", async () => {

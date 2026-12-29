@@ -36,6 +36,7 @@ import {
   rename,
   rows,
   setUp,
+  withListCount,
   stored,
   type Act,
   without,
@@ -107,6 +108,19 @@ describe("names", () => {
     await reconcile();
     expect((await rows())[0]).toEqual({ ...before, ownerLogin: OWNER.login, name: "first-app" });
   });
+
+  test("a list that changed while it was read can give one name twice: both apps keep theirs", async () => {
+    await reconcile(
+      altered(LIST, (body: { repositories: object[] }) => ({
+        ...body,
+        repositories: body.repositories.map((one, index) =>
+          index < 2 ? { ...one, name: "same" } : one,
+        ),
+      })),
+    );
+    expect(await names()).toEqual(["first-app", "second-app", "third-app"]);
+    expect(await grants()).toEqual(ids);
+  });
 });
 
 describe("at the same time", () => {
@@ -146,7 +160,9 @@ describe("at the same time", () => {
         });
         await insertApp(world.database, { githubRepoId: present(ids[0]) });
       };
-      await reconcile(at(route, { answered }));
+      const { gateway, lists } = withListCount(at(route, { answered }));
+      await reconcile(gateway);
+      expect(lists.asked).toBe(route === LIST ? 2 : 0);
       expect(await stored()).toEqual([ids[0]]);
       expect(await world.owner.select().from(githubConnection)).toEqual([]);
       expect(await grants()).toEqual([]);

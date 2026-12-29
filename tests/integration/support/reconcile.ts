@@ -86,6 +86,15 @@ export function at(
     },
   } as GithubGateway;
 }
+/** Counts how often the list is asked for, also if there is no token and so no request leaves. */
+export function withListCount(gateway = world.connection.gateway) {
+  const lists = { asked: 0 };
+  const rest = (request: RestRequest) => {
+    if (request.route === LIST) lists.asked++;
+    return gateway.rest(request);
+  };
+  return { lists, gateway: { ...gateway, rest } as GithubGateway };
+}
 /** Every request with this route fails, or only one of them. */
 export const failing = (route: string, error: Error, only?: number) =>
   at(route, {

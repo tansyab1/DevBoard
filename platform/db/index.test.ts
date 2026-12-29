@@ -37,7 +37,7 @@ describe("the pool of pg-boss", () => {
       host: "db.test",
       max: 4,
       statement_timeout: 60_000,
-      options: "-c transaction_timeout=60000",
+      options: "-c transaction_timeout=60000 -c client_connection_check_interval=5000",
     });
     expect(() => pool.emit("error", new Error("lost"))).not.toThrow();
     await pool.end();

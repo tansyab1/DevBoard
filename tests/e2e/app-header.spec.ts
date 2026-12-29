@@ -84,6 +84,8 @@ test("hidden, purged and unknown apps have the same page, which names nothing", 
   for (const name of ["app-4", "never-there", "%E2%84%AA%00", "a%2Fb"]) {
     await page.goto(`/apps/octo-labs/${name}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("404");
+    // The top bar loads it after the page.
+    await expect(page.getByText("Not synced yet", { exact: true })).toBeVisible();
     texts.push(await page.locator("body").innerText());
   }
   expect(

@@ -23,8 +23,9 @@ const LONGEST_WAIT_MS = 60_000;
  *
  * A job that is killed is not queued again: the daily full pass does that, as for one that failed.
  */
-export const starBackfill: MakeHandler = ({ database, gateway, jobs, clock, log }) =>
+export const starBackfill: MakeHandler = (worker) =>
   JOBS.starBackfill.handledBy(async ({ appId }, { signal, write }) => {
+    const { database, gateway, jobs, clock, log } = worker;
     const turn = AbortSignal.timeout(TURN_MS);
     const both = AbortSignal.any([signal, turn]);
     const context = { database, write, signal: both, gateway: patient(gateway, clock, both) };

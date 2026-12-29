@@ -11,6 +11,7 @@ import {
 } from "@/platform/db/schema";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import { logger } from "@/platform/logging";
+import { isHealthy } from "@/platform/github/breaker/choice";
 import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
 import type { WorkerContext } from "@/worker/context";
 import { tick } from "@/worker/handlers/tick";
@@ -215,6 +216,25 @@ describe("while apps are failing", () => {
     expect(await checkOf([synced(1), failing(16)])).toEqual(FAILS_STRICT);
     // A late healthy app fails both, and the check stays in the limit.
     expect(await checkOf([synced(16), failing(1)])).toEqual(NONE_BUT_THE_CHECK);
+  });
+
+  test("an app is healthy here if it is healthy for the breaker", async () => {
+    const answers: boolean[] = [];
+    for (const visibility of ["visible", "hidden"] as const) {
+      for (const lastSyncedAt of [ago(90), null]) {
+        for (const consecutiveFailures of [0, 1, 3]) {
+          const hiddenAt = visibility === "hidden" ? NOW : null;
+          const state = { visibility, lastSyncedAt, consecutiveFailures };
+          // The only app is late, so the healthy value fails exactly if the app is healthy.
+          const totals = await checkOf([{ ...state, hiddenAt }]);
+          const isHealthyHere = totals.freshness_healthy_passed === 0;
+          const app = { ...state, appId: "app", owner: "some-owner", name: "repo" };
+          expect(isHealthyHere, JSON.stringify(state)).toBe(isHealthy(app));
+          answers.push(isHealthyHere);
+        }
+      }
+    }
+    expect(answers.filter(Boolean)).toHaveLength(1);
   });
 
   test("the healthy value leaves the pauses out too", async () => {

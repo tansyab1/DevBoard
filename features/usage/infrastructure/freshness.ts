@@ -40,6 +40,9 @@ export async function storeFreshnessCheck(
  *
  * An app that was never synced has no age: it does not pass, and it is not healthy (R-032). If there is no
  * app, no app is late. The answer is always one row.
+ *
+ * Failing or recovering is `is_failing` (A-SP10). Healthy is every other app that has an age, as in
+ * `isHealthy()` of `platform/github/breaker/choice.ts`. A test compares the two.
  */
 async function checkApps(tx: LockedTransaction, now: Date): Promise<readonly Found[]> {
   const at = sql`${now.toISOString()}::timestamptz`;
@@ -49,7 +52,7 @@ async function checkApps(tx: LockedTransaction, now: Date): Promise<readonly Fou
       select range_agg(tstzrange(${syncPauses.startedAt}, ${syncPauses.endedAt})) as times
       from ${syncPauses}
     ), checked as (
-      select ${apps.consecutiveFailures} as failures, ${at} - ${apps.lastSyncedAt} as age, coalesce((
+      select ${apps.consecutiveFailures} > 0 as is_failing, ${at} - ${apps.lastSyncedAt} as age, coalesce((
         select sum(upper(part) - lower(part))
         from paused, unnest(times * tstzmultirange(
           tstzrange(${apps.lastSyncedAt}, greatest(${apps.lastSyncedAt}, ${at})))) as part
@@ -58,10 +61,10 @@ async function checkApps(tx: LockedTransaction, now: Date): Promise<readonly Fou
     )
     select
       count(*)::int as "visible",
-      (count(*) filter (where failures > 0))::int as "failing",
+      (count(*) filter (where is_failing))::int as "failing",
       coalesce(bool_and(coalesce(age - covered <= ${limit}, false)), true) as "passed",
       coalesce(bool_and(coalesce(age <= ${limit}, false)), true) as "passedRaw",
-      coalesce(bool_and(age - covered <= ${limit}) filter (where failures = 0), true) as "healthyPassed"
+      coalesce(bool_and(age - covered <= ${limit}) filter (where not is_failing), true) as "healthyPassed"
     from checked`);
   return rows;
 }

@@ -65,8 +65,9 @@ function start({ url, execArgv }: ThreadFile, memoryMb: number) {
       process.execPath,
       [`--max-old-space-size=${memoryMb}`, ...execArgv, fileURLToPath(url)],
       {
-        // The parser needs none, and those of this process hold secrets. The types of Next.js ask for
-        // NODE_ENV in each environment.
+        // The parser needs none, and those of this process hold secrets. This does not stop hostile
+        // code in the child: it has the same user, so it could read them in /proc, and files and the
+        // network too. The cast is for the types of Next.js, which ask for NODE_ENV everywhere.
         env: {} as NodeJS.ProcessEnv,
         // Its errors are not read, because they could quote the source. The last one is a pipe that
         // only closes when this process ends, which `render.worker.ts` waits for.

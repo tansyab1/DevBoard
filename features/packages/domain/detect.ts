@@ -17,12 +17,12 @@ const MAX_NAME = 214;
 
 /**
  * - npm: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#name and
- *   https://github.com/npm/validate-npm-package-name, for new packages. A name with a scope may begin with
- *   an underscore.
+ *   https://github.com/npm/validate-npm-package-name. A name with a scope may begin with an underscore.
+ *   Old packages have capitals, such as `JSONStream`. In a name with a scope they are refused.
  * - PyPI: https://packaging.python.org/en/latest/specifications/name-normalization/#name-format
  */
 const NAME_FORMS = {
-  npm: /^(?:@[a-z\d-][a-z\d._-]*\/[a-z\d_]|[a-z\d])[a-z\d._-]*$/,
+  npm: /^(?:@[a-z\d-][a-z\d._-]*\/[a-z\d_][a-z\d._-]*|[A-Za-z\d][A-Za-z\d._-]*)$/,
   pypi: /^[A-Za-z\d](?:[A-Za-z\d._-]*[A-Za-z\d])?$/,
 } as const;
 const NOT_AT_NPM = new Set(["node_modules", "favicon.ico"]);
@@ -31,7 +31,7 @@ const NOT_AT_NPM = new Set(["node_modules", "favicon.ico"]);
 export const hasValidName = ({ registry, name }: PackageName): boolean =>
   name.length <= MAX_NAME &&
   NAME_FORMS[registry].test(name) &&
-  !(registry === "npm" && NOT_AT_NPM.has(name));
+  !(registry === "npm" && NOT_AT_NPM.has(name.toLowerCase()));
 
 const npmManifest = z.object({ name: z.string(), private: z.boolean().default(false) });
 const pythonManifest = z.object({ project: z.object({ name: z.string() }) });

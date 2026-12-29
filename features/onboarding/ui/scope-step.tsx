@@ -24,6 +24,7 @@ import {
   LEFT_CONNECTED,
   useConnection,
   useKeptFocus,
+  WRAPPING_BUTTON,
 } from "./connect-step";
 
 type Choices = components["schemas"]["ImportStart"];
@@ -91,11 +92,32 @@ function useCheck() {
   return { isRunning, isLoading: isRunning || check.isPending, ...check };
 }
 
+/** Ends without an error only if an import runs. */
+async function startImport(body: Choices): Promise<void> {
+  try {
+    await callApi("post", "/api/v1/imports", { body });
+  } catch (error) {
+    // Without a clear answer the import may have started. A second press would then change nothing.
+    const isUnclear = !(error instanceof ApiError) || error.status >= 500;
+    if (!isUnclear || !(await isImportRunning())) throw error;
+  }
+}
+
+async function isImportRunning(): Promise<boolean> {
+  try {
+    const { data } = await callApi("get", "/api/v1/sync-status");
+    return data.activeRun?.kind === "import";
+  } catch {
+    // The failed start is told instead.
+    return false;
+  }
+}
+
 function useStart() {
   const client = useQueryClient();
   const router = useRouter();
-  return useMutation({
-    mutationFn: (body: Choices) => callApi("post", "/api/v1/imports", { body }),
+  const start = useMutation({
+    mutationFn: startImport,
     // Otherwise a press without a network would wait, and start the import at some later time.
     networkMode: "always",
     // "Back" of the browser then leads to Connect, and not to another start.
@@ -106,6 +128,16 @@ function useStart() {
       }
     },
   });
+
+  const { isSuccess } = start;
+  useEffect(() => {
+    if (!isSuccess) return;
+    // It can be an import that ran already, with other choices, and the answer does not tell. So the next
+    // visit begins with those that the server has stored.
+    return () => client.removeQueries({ queryKey: CHOICES });
+  }, [client, isSuccess]);
+
+  return start;
 }
 
 /** S1, Scope (R-004). Needs `common` and `onboarding`. */
@@ -137,7 +169,8 @@ export function ScopeStep() {
   const counted = choices && preview.data;
   /** Also while it is asked again, or the focus would go with the button. */
   const hasFailed = !counted && !isDisconnected && (asked.isFetched || asked.isPaused);
-  const isEmpty = counted !== undefined && counted.granted === 0 && counted.purged === 0;
+  // The preview leaves out what is hidden, and the connection counts it.
+  const isEmpty = counted !== undefined && counted.granted === 0 && !connection?.grantedCount;
   const isStarting = start.isPending || start.isSuccess;
   const change = (part: Partial<Choices>) => {
     start.reset();
@@ -195,6 +228,7 @@ export function ScopeStep() {
           {isEmpty && (
             <EmptyState
               compact
+              className="max-md:px-0"
               icon={FolderGit2Icon}
               headingLevel={3}
               title={t("scope.empty.heading")}
@@ -202,11 +236,7 @@ export function ScopeStep() {
               actions={
                 <>
                   {connection?.manageUrl && (
-                    <Button
-                      asChild
-                      size="lg"
-                      className="h-auto min-h-(--density-control-lg) py-2 whitespace-normal"
-                    >
+                    <Button asChild size="lg" className={WRAPPING_BUTTON}>
                       <GithubLink href={connection.manageUrl}>
                         {common("openGithubAppSettings")}
                       </GithubLink>
@@ -215,6 +245,7 @@ export function ScopeStep() {
                   <Button
                     size="lg"
                     variant="outline"
+                    className={WRAPPING_BUTTON}
                     loading={check.isLoading}
                     onClick={() => check.mutate()}
                   >
@@ -293,7 +324,7 @@ function Choice({ label, help, checked, disabled, onChange }: ChoiceProps) {
   const id = useId();
 
   return (
-    <div className="flex items-start gap-3">
+    <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
       <Switch
         id={id}
         checked={checked}
@@ -301,7 +332,8 @@ function Choice({ label, help, checked, disabled, onChange }: ChoiceProps) {
         onCheckedChange={onChange}
         aria-describedby={`${id}-help`}
       />
-      <div className="grid min-w-0 gap-1">
+      {/* With large text it gets a line of its own, because no word fits beside the switch. */}
+      <div className="grid min-w-0 flex-1 basis-40 gap-1">
         <Label htmlFor={id} className="leading-5">
           {label}
         </Label>

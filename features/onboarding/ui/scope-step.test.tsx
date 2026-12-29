@@ -64,6 +64,8 @@ let settings: () => Answer;
 let connection: () => Answer;
 let preview: (forks: boolean, archived: boolean) => Answer;
 let start: () => Answer;
+const IMPORT_RUN = { id: "run-1", kind: "import", total: 42, finished: 1 } as const;
+let activeRun: Schemas["SyncStatus"]["activeRun"];
 let calls: { name: string; body: unknown }[];
 const callsOf = (name: string) => calls.filter((call) => call.name.startsWith(name));
 const POST = "POST /api/v1/imports";
@@ -78,6 +80,7 @@ beforeEach(() => {
   connection = () => answer(connectionOf());
   preview = (forks, archived) => answer(previewOf(forks, archived));
   start = () => answer({ id: "run-1" }, 202);
+  activeRun = null;
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (address, init) => {
@@ -86,6 +89,7 @@ beforeEach(() => {
       calls.push({ name: `${init?.method} ${url.pathname}`, body });
       if (init?.method === "POST") return start();
       if (url.pathname.endsWith("/settings")) return settings();
+      if (url.pathname.endsWith("/sync-status")) return answer({ activeRun, apps: [] });
       if (url.pathname.endsWith("/github-connection")) return connection();
       return preview(
         url.searchParams.get("includeForks") === "true",
@@ -302,6 +306,7 @@ describe("what would be imported", () => {
 
   it("0 repositories", async () => {
     is({ willImport: 0, granted: 0, excludedForks: 0 });
+    connection = () => answer(connectionOf({ grantedCount: 0 }));
     await open();
 
     expect(
@@ -323,6 +328,7 @@ describe("what would be imported", () => {
 
   it("Check again after a change on GitHub: asks often, and ends by itself", async () => {
     is({ willImport: 0, granted: 0, excludedForks: 0 });
+    connection = () => answer(connectionOf({ grantedCount: 0 }));
     await open();
     start = () => answer(connectionOf(), 202);
 
@@ -345,6 +351,7 @@ describe("what would be imported", () => {
 
   it("Check again that cannot start says so", async () => {
     is({ willImport: 0, granted: 0, excludedForks: 0 });
+    connection = () => answer(connectionOf({ grantedCount: 0 }));
     await open();
     start = () => refusal(429, "rate_limited");
     await click(button("Check again"));
@@ -363,14 +370,24 @@ describe("what would be imported", () => {
     expect(callsOf(POST)).toHaveLength(0);
   });
 
-  it("all purged: they are not missing on GitHub", async () => {
+  it("0 repositories after an earlier purge: the same, because those may not be shared any more", async () => {
     is({ willImport: 0, granted: 0, excludedForks: 0, purged: 2 });
+    connection = () => answer(connectionOf({ grantedCount: 0 }));
     await open();
 
-    expect(result()).toHaveTextContent(
-      /^0 repositories will be imported \(2 purged repositories excluded\)$/,
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
+      "No repositories were shared with DevBoard",
     );
+    expect(button("Check again")).toBeVisible();
+  });
+
+  it("all hidden: they are shared, so it only tells that none will be imported", async () => {
+    is({ willImport: 0, granted: 0, excludedForks: 0 });
+    await open();
+
+    expect(result()).toHaveTextContent(/^0 repositories will be imported$/);
     expect(startButton()).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
   });
 
   it("one, and a thousand", async () => {
@@ -443,6 +460,62 @@ describe("Start import", () => {
     expect(replace).toHaveBeenCalledExactlyOnceWith("/onboarding?step=import");
     await click(startButton());
     expect(callsOf(POST)).toHaveLength(1);
+  });
+
+  it("the import can be another one that ran already, so the choices are read again after it", async () => {
+    const { client, unmount } = await open();
+    await click(forks());
+    await click(startButton());
+    expect(replace).toHaveBeenCalledOnce();
+    unmount();
+
+    // The server keeps the choices with which that import began.
+    let give: (response: Response) => void = () => {};
+    settings = () => new Promise((resolve) => (give = resolve));
+    await open(client);
+    expect(screen.queryByRole("switch")).toBeNull();
+    act(() => give(answer({ includeForks: false, includeArchived: false })));
+    await wait(0);
+
+    expect(forks()).not.toBeChecked();
+    expect(archived()).not.toBeChecked();
+  });
+
+  it.each([
+    ["no answer", noNetwork],
+    ["an error of the server", () => refusal()],
+    ["an answer of a proxy", () => new Response("<html>", { status: 503 })],
+  ])("%s, but the import runs: goes on to it", async (_, fail) => {
+    await open();
+    start = fail;
+    activeRun = { ...IMPORT_RUN };
+    await click(startButton());
+
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/onboarding?step=import");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await click(startButton());
+    expect(callsOf(POST)).toHaveLength(1);
+  });
+
+  it.each([
+    ["another run", () => ({ ...IMPORT_RUN, kind: "refresh_all" as const })],
+    ["nothing", () => null],
+  ])("no answer, and %s runs: says that it did not start", async (_, run) => {
+    await open();
+    start = noNetwork;
+    activeRun = run();
+    await click(startButton());
+    expect(screen.getByRole("alert")).toHaveTextContent(NOT_STARTED);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("a refusal is an answer: it does not look for an import", async () => {
+    await open();
+    start = () => refusal(429, "rate_limited");
+    activeRun = { ...IMPORT_RUN };
+    await click(startButton());
+    expect(screen.getByRole("alert")).toHaveTextContent(NOT_STARTED);
+    expect(callsOf("GET /api/v1/sync-status")).toHaveLength(0);
   });
 
   it("keeps the choices as they are while it starts", async () => {

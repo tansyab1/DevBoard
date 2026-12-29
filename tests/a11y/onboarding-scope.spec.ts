@@ -34,6 +34,15 @@ const STATES = {
 } as const;
 type State = keyof typeof STATES;
 
+/** The connection counts the grants too. */
+async function answerNoGrant(page: Page) {
+  await page.route("**/api/v1/github-connection", async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as { data: object };
+    await route.fulfill({ response, json: { ...json, data: { ...json.data, grantedCount: 0 } } });
+  });
+}
+
 async function open(page: Page, github: GithubControl, name: State) {
   const [preview, text] = STATES[name];
   await installApp(github);
@@ -44,6 +53,7 @@ async function open(page: Page, github: GithubControl, name: State) {
     return preview ? route.fulfill({ json: { data: preview, meta } }) : route.abort();
   });
   await page.route("**/api/v1/imports", (route) => route.abort());
+  if (name === "empty") await answerNoGrant(page);
   await page.goto("/onboarding?step=scope");
   if (name === "other-grant") {
     await page.getByRole("radio", { name: /^Only selected/ }).click();

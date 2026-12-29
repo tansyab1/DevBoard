@@ -1,10 +1,9 @@
-import { readInstanceState, writeWithLock } from "@/platform/db/instance-lock";
 import { createGateway, type GithubGateway } from "@/platform/github/gateway";
 import { createInstallationTokens, type InstallationTokens } from "@/platform/github/tokens";
 import { createOutboundFetch, OutboundError, type OutboundFetch } from "@/platform/http/outbound";
-import { JOBS } from "@/platform/jobs";
 import { metrics as processMetrics, type Metrics } from "@/platform/metrics";
 import type { Stop, WorkerContext } from "./context";
+import { queueTick } from "./register";
 
 type RequestMetrics = Pick<Metrics, "githubRequestEnded">;
 
@@ -58,14 +57,9 @@ export function connectGithub(options: GithubOptions): GithubConnection {
   const tokens = createInstallationTokens({ config, appKey, database, fetch, now });
 
   /** Without this one, the next tick of the schedule goes on with the sync. */
-  async function queueTick(): Promise<void> {
+  async function goOn(): Promise<void> {
     try {
-      const { dataGeneration } = await readInstanceState(database);
-      await writeWithLock(
-        database,
-        { lock: "key share", generation: dataGeneration },
-        (transaction) => jobs.send(transaction, JOBS.scheduleTick, null),
-      );
+      await queueTick({ jobs, database });
     } catch (error) {
       log.error("The tick after a pause is not queued", {}, error);
     }
@@ -83,7 +77,7 @@ export function connectGithub(options: GithubOptions): GithubConnection {
       wait: (ms, signal) =>
         clock.wait(ms, signal ? AbortSignal.any([signal, stopping.signal]) : stopping.signal),
     },
-    onResume: () => void queueTick(),
+    onResume: () => void goOn(),
   });
   return { gateway, tokens, stop: () => stopping.abort() };
 }

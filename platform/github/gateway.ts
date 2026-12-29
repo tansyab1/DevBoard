@@ -549,10 +549,9 @@ function outcomeOf(sent: Sent, resource: RateLimitResource, now: number): Outcom
 /** The checked answer, or the error that the caller gets. */
 type Result<T> = { readonly value: T } | { readonly error: unknown };
 
-function resultOf<T>(call: Call<T>, sent: Sent, outcome: Outcome): Result<T> {
+function resultOf<T>(call: Call<T>, sent: Sent, hit: RateLimitHit | null): Result<T> {
   if (!sent.response) return sent;
   const { status } = sent.response;
-  const hit = outcome.isSent ? outcome.hit : null;
   if (hit) {
     const expectedAt = hit.retryAt === null ? undefined : new Date(hit.retryAt);
     return { error: new GatewayError("rate_limited", { status, expectedAt }) };
@@ -663,7 +662,7 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
       outcome = outcomeOf(sent, call.info.resource, clock.now());
       const isRefused = sent.response?.status === UNAUTHORIZED;
       if (isRefused && call.credential === undefined) refuse(token);
-      const result = resultOf(call, sent, outcome);
+      const result = resultOf(call, sent, outcome.isSent ? outcome.hit : null);
       logEnd(log, call, sent, result, clock.now() - startedAt);
       if ("error" in result) throw result.error;
       return result.value;

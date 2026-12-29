@@ -9,10 +9,10 @@ import {
   syncPauses,
   usageDailyStats,
 } from "@/platform/db/schema";
-import { writeWithLock } from "@/platform/db/instance-lock";
+import { deleteWithLock, writeWithLock } from "@/platform/db/instance-lock";
 import { logger } from "@/platform/logging";
 import { isHealthy } from "@/platform/github/breaker/choice";
-import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
+import { deleteEverything, deletionFirst, writerFirst } from "@/tests/support/deletion-race";
 import type { WorkerContext } from "@/worker/context";
 import { tick } from "@/worker/handlers/tick";
 import { activeInstance, LOCK, start } from "./support/jobs";
@@ -152,6 +152,22 @@ describe("the time of pauses is left out", () => {
     expect(await checkOf([synced(16)], [pause("outage", 60, 16)])).toEqual(NONE_BUT_THE_CHECK);
   });
 
+  test("of a pause that began before the last sync, only the rest counts", async () => {
+    expect(await checkOf([synced(25)], [pause("outage", 60, 15)])).toEqual(ONLY_WITH_PAUSES);
+    expect(await checkOf([synced(26)], [pause("outage", 60, 16)])).toEqual(NONE_BUT_THE_CHECK);
+  });
+
+  test("a pause that only an older app had changes nothing for a newer one", async () => {
+    const pauses = [pause("outage", 60, 50), pause("outage", 48, 30), pause("outage", 17)];
+    expect(await checkOf([synced(60), synced(29)], pauses)).toEqual(ONLY_WITH_PAUSES);
+  });
+
+  test("the pauses of the oldest late app count too", async () => {
+    const pauses = [pause("outage", 95, 42), pause("rate_limit", 40, 10)];
+    expect(await checkOf([synced(1), synced(40), synced(98)], pauses)).toEqual(ONLY_WITH_PAUSES);
+    expect(await checkOf([synced(40), synced(99)], pauses)).toEqual(NONE_BUT_THE_CHECK);
+  });
+
   test("outage_partial is left out like outage", async () => {
     for (const kind of ["outage", "outage_partial", "worker_stop", "rate_limit"] as const) {
       expect(await checkOf([synced(40)], [pause(kind, 30, 5)]), kind).toEqual(ONLY_WITH_PAUSES);
@@ -216,6 +232,12 @@ describe("while apps are failing", () => {
     expect(await checkOf([synced(1), failing(16)])).toEqual(FAILS_STRICT);
     // A late healthy app fails both, and the check stays in the limit.
     expect(await checkOf([synced(16), failing(1)])).toEqual(NONE_BUT_THE_CHECK);
+  });
+
+  test("an app that was never synced is not failing, also after a failure", async () => {
+    const neverSynced = { consecutiveFailures: 1 };
+    const found = await checkOf([...portfolio(8, 0), neverSynced, neverSynced]);
+    expect(found).toEqual(FAILS_STRICT);
   });
 
   test("an app is healthy here if it is healthy for the breaker", async () => {
@@ -287,6 +309,23 @@ describe("the totals of a day", () => {
 });
 
 describe("the check of a tick", () => {
+  /** The real tick. `after` runs when its transaction has ended, and may change what it answers. */
+  async function tickOf({ database }: Awaited<ReturnType<typeof setUp>>) {
+    const { jobs } = await start(database, "web");
+    const tokens = { drop: () => Promise.resolve([]) };
+    const context = { database: database.app, jobs, ticks: { finished: vi.fn() }, tokens };
+    const { run } = tick(context as unknown as WorkerContext);
+    const { signal } = new AbortController();
+    return (after: (value: { now: Date }) => unknown = (value) => value) => {
+      const write = async (...input: Parameters<typeof writeWithLock>) => {
+        const result = await writeWithLock(...input);
+        if (result.outcome === "refused") return result;
+        return { ...result, value: await after(result.value as { now: Date }) };
+      };
+      return run(null, { jobId: "", signal, write: write as typeof writeWithLock });
+    };
+  }
+
   test("each tick writes all five totals", async () => {
     const world = await setUp([]);
     const { app } = world.database;
@@ -295,12 +334,9 @@ describe("the check of a tick", () => {
     const nextSyncAt = ago(-60);
     await app.insert(apps).values(newApp({ lastSyncedAt: ago(500), nextSyncAt }));
     await app.insert(syncPauses).values({ kind: "outage", startedAt: ago(499) });
-    const { jobs } = await start(world.database, "web");
-    const context = { database: app, jobs, ticks: { finished: vi.fn() } };
-    const { run } = tick(context as unknown as WorkerContext);
-    const { signal } = new AbortController();
-    await run(null, { jobId: "", signal, write: writeWithLock });
-    await run(null, { jobId: "", signal, write: writeWithLock });
+    const runTick = await tickOf(world);
+    await runTick();
+    await runTick();
 
     const rows = await app.select().from(usageDailyStats);
     const sum = (wanted: string) =>
@@ -313,6 +349,35 @@ describe("the check of a tick", () => {
       freshness_checks_in_limit: 2,
       freshness_healthy_passed: 2,
     });
+  });
+
+  test("a deletion after the transaction of the tick leaves no total, also after a new sign-in", async () => {
+    const world = await setUp([]);
+    const { app, owner } = world.database;
+    const runTick = await tickOf(world);
+    const deleted = vi.fn();
+    await runTick(async (value) => {
+      await deleteWithLock(app, deleteEverything);
+      await owner.update(instanceState).set({ status: "active" });
+      deleted();
+      return value;
+    });
+    expect(deleted).toHaveBeenCalledTimes(1);
+    expect(await app.$count(usageDailyStats)).toBe(0);
+    await runTick();
+    expect(await app.$count(usageDailyStats)).toBe(5);
+  });
+
+  test("the check is of the time of the tick, not of the present one", async () => {
+    const now = new Date("2026-01-05T12:00:00.000Z");
+    const lastSyncedAt = new Date(now.getTime() - 16 * MINUTE);
+    const nextSyncAt = new Date(Date.now() + 60 * MINUTE);
+    const world = await setUp([{ lastSyncedAt, nextSyncAt }]);
+    await (
+      await tickOf(world)
+    )((value) => ({ ...value, now }));
+    expect(await world.totals("2026-01-05")).toEqual(NONE_BUT_THE_CHECK);
+    expect(await world.database.app.$count(usageDailyStats)).toBe(5);
   });
 
   test("a failure of the database is logged and does not stop the tick", async () => {

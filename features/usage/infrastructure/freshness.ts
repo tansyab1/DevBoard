@@ -38,8 +38,11 @@ export async function storeFreshnessCheck(
  * cover since then: overlaps count once, and an open one counts until `now`. A delay by DevBoard's own budget
  * makes no pause, so it counts. A sync may have started after `now`, which is the time of the tick.
  *
- * An app that was never synced has no age: it does not pass, and it is not healthy (R-032). If there is no
- * app, no app is late. The answer is always one row.
+ * A pause matters only to an app that is late, and only if it ended after the last sync of one. Reading no
+ * other keeps the check short with many stored pauses.
+ *
+ * An app that was never synced has no age: it does not pass, and it is neither healthy nor failing (R-032).
+ * If there is no app, no app is late. The answer is always one row.
  *
  * Failing or recovering is `is_failing` (A-SP10). Healthy is every other app that has an age, as in
  * `isHealthy()` of `platform/github/breaker/choice.ts`. A test compares the two.
@@ -48,24 +51,32 @@ async function checkApps(tx: LockedTransaction, now: Date): Promise<readonly Fou
   const at = sql`${now.toISOString()}::timestamptz`;
   const limit = sql`make_interval(mins => ${FRESH_MINUTES})`;
   const { rows } = await tx.execute<Found>(sql`
-    with paused as (
-      select range_agg(tstzrange(${syncPauses.startedAt}, ${syncPauses.endedAt})) as times
-      from ${syncPauses}
-    ), checked as (
-      select ${apps.consecutiveFailures} > 0 as is_failing, ${at} - ${apps.lastSyncedAt} as age, coalesce((
-        select sum(upper(part) - lower(part))
-        from paused, unnest(times * tstzmultirange(
-          tstzrange(${apps.lastSyncedAt}, greatest(${apps.lastSyncedAt}, ${at})))) as part
-      ), interval '0') as covered
+    with checked as (
+      select ${at} - ${apps.lastSyncedAt} as age, ${apps.lastSyncedAt} as synced_at,
+        ${apps.consecutiveFailures} > 0 and ${apps.lastSyncedAt} is not null as is_failing
       from ${apps} where ${apps.visibility} = 'visible'
+    ), paused as materialized (
+      select lower(part) as since, upper(part) as until
+      from (
+        select unnest(range_agg(tstzrange(${syncPauses.startedAt}, least(${syncPauses.endedAt}, ${at})))) as part
+        from ${syncPauses}
+        where ${syncPauses.startedAt} < ${at} and (${syncPauses.endedAt} is null
+          or ${syncPauses.endedAt} > (select min(synced_at) from checked where age > ${limit}))
+      ) as merged
+    ), reduced as (
+      select is_failing, age, case when age > ${limit}
+        then age - (select coalesce(sum(until - greatest(since, synced_at)), interval '0')
+          from paused where until > synced_at)
+        else age end as age_without_pauses
+      from checked
     )
     select
       count(*)::int as "visible",
       (count(*) filter (where is_failing))::int as "failing",
-      coalesce(bool_and(coalesce(age - covered <= ${limit}, false)), true) as "passed",
+      coalesce(bool_and(coalesce(age_without_pauses <= ${limit}, false)), true) as "passed",
       coalesce(bool_and(coalesce(age <= ${limit}, false)), true) as "passedRaw",
-      coalesce(bool_and(age - covered <= ${limit}) filter (where not is_failing), true) as "healthyPassed"
-    from checked`);
+      coalesce(bool_and(age_without_pauses <= ${limit}) filter (where not is_failing), true) as "healthyPassed"
+    from reduced`);
   return rows;
 }
 

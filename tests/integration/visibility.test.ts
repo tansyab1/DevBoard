@@ -286,6 +286,17 @@ describe("unhiding", () => {
     expect(await world.row()).toMatchObject({ visibility: "hidden" });
   });
 
+  test("one free connection is enough, also before pg-boss knows its queues", async () => {
+    await world.setApp({ visibility: "hidden", hiddenAt: new Date() });
+    const taken = await Promise.all(Array.from({ length: 9 }, () => db.$client.connect()));
+    try {
+      await unhide();
+    } finally {
+      for (const client of taken) client.release();
+    }
+    expect(await jobsOf(SHARED)).toHaveLength(1);
+  });
+
   test("as many first requests as the pool has connections do not block each other", async () => {
     const ids: string[] = [];
     for (let n = 0; n < 10; n++) {

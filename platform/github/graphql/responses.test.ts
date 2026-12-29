@@ -318,14 +318,29 @@ describe("the fields of an item", () => {
     });
   });
 
-  test("an author without an ID of a user is unknown, and a wrong link is none", async () => {
+  test("an author without an ID of a user is unknown", async () => {
     const author = {
       __typename: "Mannequin",
       login: "imported",
       avatarUrl: "https://avatars.githubusercontent.com/u/1",
     };
-    answerTo("PullRequests", page([{ ...pullNode(), author, url: "https://example.com/" }]));
-    expect(await readAll()).toMatchObject([{ author: null, url: null }]);
+    answerTo("PullRequests", page([{ ...pullNode(), author }]));
+    expect(await readAll()).toMatchObject([{ author: null }]);
+  });
+
+  test.each([
+    ["issue", "Issue", "Issues", "issues"],
+    ["pull_request", "PullRequest", "PullRequests", "pull"],
+  ] as const)("an address on another host is replaced (%s)", async (kind, one, list, path) => {
+    const node = { ...pullNode(), number: 7, url: `https://example.com/${MARKER}` };
+    const url = `https://github.com/${FULL_NAME}/${path}/7`;
+
+    answerTo(list, page([node]));
+    expect(await readAll()).toMatchObject([{ kind, url }]);
+
+    const item = { ...node, repository: { databaseId: repositoryId } };
+    answerTo(one, { data: { repository: { databaseId: repositoryId, item } } });
+    expect(await readOne({ kind, number: 7 })).toMatchObject({ kind, url });
   });
 });
 

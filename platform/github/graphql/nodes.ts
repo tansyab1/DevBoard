@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { id, itemNumber, page, personFields, time, title, toPerson } from "../reads/fields";
-import { PAGE_INFO, pageOf } from "./repository";
+import { id, itemNumber, personFields, time, title, toPerson } from "../reads/fields";
+import { PAGE_INFO, connectionPage } from "./repository";
 
 /*
  * The parts of an issue and of a pull request that DevBoard reads, as GraphQL and as schemas. The queries are
@@ -60,7 +60,7 @@ const review = z
   .looseObject({ author: responder, submittedAt: time.nullable() })
   .transform(({ author, submittedAt }): Reply => ({ userId: author, at: submittedAt }));
 
-export const commentPage = pageOf(comment);
+export const commentPage = connectionPage(comment);
 
 const BOT = "Bot";
 const BOT_SUFFIX = "[bot]";
@@ -88,7 +88,7 @@ const author = z
 const commonSchema = z.looseObject({
   number: itemNumber,
   title,
-  url: page,
+  url: z.string(),
   createdAt: time,
   updatedAt: time,
   closedAt: time.nullable(),
@@ -103,8 +103,6 @@ const factsOf = (node: z.infer<typeof commonSchema>) => ({
   openedAt: node.createdAt,
   updatedAt: node.updatedAt,
   closedAt: node.closedAt,
-  /** `null` if it is no address of GitHub. */
-  url: node.url,
 });
 
 const ISSUE_STATES = { OPEN: "open", CLOSED: "closed" } as const;
@@ -121,6 +119,8 @@ export const issueSchema = commonSchema
       mergedAt: null,
       readyAt: null,
     },
+    /** Not checked. */
+    address: node.url,
     responses: node.comments.nodes,
     nextComments: node.comments.next,
   }));
@@ -143,6 +143,8 @@ export const pullRequestSchema = commonSchema
       /** When it last left draft. */
       readyAt: node.timelineItems.nodes[0]?.createdAt ?? null,
     },
+    /** Not checked. */
+    address: node.url,
     responses: [...node.comments.nodes, ...node.reviews.nodes],
     nextComments: node.comments.next,
   }));

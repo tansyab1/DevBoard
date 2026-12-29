@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user: IF-1, A-22 (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`) |
+| Amended | 2026-12-29, accepted by the user: IF-1, A-22 (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`). Later on the same day, also accepted by the user (question dialog, 2026-12-29): a token with wrong permissions, and the token during a pause (`openspec/changes/decisions-2026-12-29`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The user confirmed the personal-account limit on 2026-12-23. The DevBoard maintainer can revise the rest |
 
 ## Context
@@ -47,7 +47,7 @@ We will use a **private GitHub App** (`public: false`) owned by the instance own
 
 - `pnpm github:seal-key` turns the downloaded PEM into the sealed file. In production (`DEVBOARD_ENV=production`, `architecture.md` §8) the worker refuses to start with an unsealed key.
 - `web` never calls the GitHub API as the App. It queues a job and reads the result from the database.
-- Each installation token is requested with the four read permissions explicitly. If the response shows any `write` permission, the worker discards the token, stops syncing and shows a connection error. This only guards against an answer that breaks GitHub's contract, because the answer lists the permissions of the token, not of the App.
+- Each installation token is requested with the four read permissions explicitly. If the response shows any `write` permission, the worker discards the token, stops syncing and shows a connection error. This only guards against an answer that breaks GitHub's contract, because the answer lists the permissions of the token, not of the App. The sync that got such a token stores none of what it read, and does not count as a failure of its app. Only the error code `connection_error` is kept, so that S1, S5 and S6 show the connection error of the last sync. The connection gets no new status.
 - **The real check** reads `permissions` of the installation in every `installation-reconcile`, before it lists repositories. Anything but the four read permissions sets the connection to `excess_permissions`: no token is given out and no sync is queued until a later run finds the permissions correct. A failed check changes nothing. This needs no extra request, because the job reads the installation anyway. Stopping does not protect a leaked key while the access exists; only the owner can remove the access, on GitHub.
 - Tokens are treated as opaque strings. GitHub is rolling out a longer `ghs_` format, so nothing checks their length.
 - Registration uses GitHub's manifest flow through a local script, `pnpm github:register`, or the manual steps in the README. No running instance exposes a setup endpoint.
@@ -64,7 +64,7 @@ We will use a **private GitHub App** (`public: false`) owned by the instance own
 - Follow-ups:
   - Before the first release, try to sign in with a second GitHub account and note in the QA report whether GitHub or DevBoard refuses it.
   - The README documents registration, sealing and key rotation: create a new key on GitHub, seal it, restart the worker, delete the old key.
-  - "Delete all data" revokes the current installation token and tells the owner to uninstall the App (ADR-0007).
+  - "Delete all data" revokes the current installation token, or only drops it while GitHub has asked for a pause, and tells the owner to uninstall the App (ADR-0007).
 
 ## Sources
 - App visibility: https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private

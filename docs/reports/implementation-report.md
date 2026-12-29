@@ -370,7 +370,7 @@ The logs do not name their commit. For the runs from effcb73 to 015ec34, and for
 | NR-013, NR-016 | partly | Tables, deletion by foreign keys, planner samples, the order of locks, and jobs that store only IDs and codes are tested. The work of the jobs, the purge and the deletion itself are open |
 | R-039 | partly | "Nothing writes data back" is proven for the lock, a heartbeat, a sign-in and the last use of a session. Each other writer proves its own case |
 | R-036 | partly | The freshness indicator is tested as a component. The screens are open |
-| R-001, R-002 | partly | The sign-in, S0 and S0b are tested against the fake GitHub, also as a round trip in Chromium. Open: the real GitHub, the link "What is DevBoard?" |
+| R-001, R-002 | partly | The sign-in, S0 and S0b are tested against the fake GitHub, also as a round trip in Chromium. Open: the real GitHub, the account picker (T-171) |
 | R-003 | partly | `github:register` works against the stand-in. Open: the real GitHub (T-136), and the check at run time (T-042) |
 | R-011, R-013, R-015 | partly | The rules are tested as functions. The query and the screens (T-071 to T-073) are open |
 | R-028 | partly | `InboxItem` meets the 16 px with new skeleton heights, which the approved text does not have yet (section 7). The page (T-095) is open |
@@ -451,7 +451,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | T-024 | Sizes are measured with gzip level 9; the server sends level 6, about 0.3 kB more per page. Parts loaded on demand do not count | No document names either (section 7) | open |
 | T-027 | Extra file `tests/integration/factories.test.ts`. The fixture uses `signInWithLock`, which plan §4.2 keeps for the real sign-in | The proof needs PostgreSQL, and the lock refuses other writes before the first sign-in | open |
 | T-029 | Changes in the route kit, the inventory and `sessions.ts`. An unknown query parameter is ignored, and the 10 minutes rest on the cookie and on GitHub | C-2; an unchecked account must not compile; RFC 6749 | Coordinator, for the kit and the inventory |
-| T-030 | **No link "What is DevBoard?"**: no document gives the address of the README | The only known address holds a personal account name | open |
+| T-030 | **No link "What is DevBoard?"**: no document gives the address of the README | The only known address holds a personal account name | decided 2026-12-29: no link; T-171 removes the unused text |
 | T-030 | No visible focus ring on the two headings that get the focus on load, except in forced colours. accessibility.md §2 allows no removal | Nobody can operate a heading | open |
 | T-030 | S0b counts under the 300 kB of app screens, not the 150 kB of the sign-in page | A reading of NR-003 | open |
 | T-034 | **The sidebar cookie is built as F-18 proposes, before you decided:** `devboard_sidebar`, `open` or `closed`, one year, not `HttpOnly` | The shell needs a name and a lifetime. Each is one constant in `lib/sidebar-state.ts` | open |
@@ -516,7 +516,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - A foreign page can still use up the limits through opened windows and `same-site` requests (sixth review, low 4).
 - **Docker gives `worker` only 10 s to stop,** because `stop_grace_period` is missing (F-6). A longer job is killed, and the next start closes it as `worker_stopped`. Not tried.
 - The links Inbox and Settings of the shell, and `/onboarding` after the sign-in, lead to the plain 404 page of Next.js until their tasks are done.
-- "Sign in with another account" on S0b leads back to the same account, because GitHub agrees at once.
+- "Sign in with another account" on S0b leads back to the same account, because GitHub agrees at once. Decided on 2026-12-29: T-171 makes GitHub show its account picker.
 - `/sign-in` has about 10 kB left of its 150 kB.
 - After a new database authority, `web` and `worker` must be restarted. A copy of the whole volume `db-data` holds the private keys; `pg_dump` does not.
 - An old worker can go on for up to about 10 s after a pause of its machine before it notices the lost lock (read, not tried).
@@ -648,9 +648,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - The digest that an error page of Next.js shows is not in the log, although architecture §8 promises a reference that can be found (IF-7).
 - **Review the wording of 212 new texts before the release,** the newest under `shell.signOut`, and the texts of `github:register`, of which the last fixes changed two. They are not in any approved document. See section 8.
 - **`github:register` with `ssh -L` can be used** with the line as it is printed; the high finding is fixed (0cd1ef1). Keep ssh open until the end (section 6). The check with the real GitHub (T-136) is still open.
-- **Give the address of the README** for "What is DevBoard?" on S0b, or drop the link.
 - **Refresh token of GitHub:** DevBoard ends only the access token of the sign-in and never stores the refresh token. GitHub does not document that this ends it too, and it lives six months. Two documented calls would end it; both need a change of ADR-0003.
-- **"Sign in with another account"** needs `prompt=select_account` to offer another one. No document decides this.
 - **`TRUSTED_PROXY_HOPS` without Caddy** is fixed to 0. Behind a proxy of the host, all clients then share one limit. A setting would allow 1, but a wrong 1 lets clients forge their address.
 - **Load rule:** up to 5% of the requests of a load test may be left out (section 5). Confirm or tighten it.
 - **Licence of k6,** see above.
@@ -663,8 +661,6 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 
 | Item | About | Waits |
 |---|---|---|
-| "Gaps closed in any case", six rows (`outage-and-lifecycle-rules` §2) | Rules that the tasks use and the ADRs do not name | None. They were not put to the user |
-| "Decided part" of the same proposal | Exact wording in ADR-0003 and architecture §6 and §7 | None. The substance was decided on 2026-12-24 |
 | A-SP9 to A-SP12 | How "10%", "failing" and the G3 value are read; the page after a lost answer | None |
 | Q-1 to Q-6 of `implementation-findings-m0` | Details of IF-1 | None. The working assumptions apply; T-136 checks Q-4 |
 | RR-1 to RR-7 | Open risks | The deployment gate |

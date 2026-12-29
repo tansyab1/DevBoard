@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user: RF-4, DG-6, A-25, F-8, F-12, F-13 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`) |
+| Amended | 2026-12-29, accepted by the user: RF-4, DG-6, A-25, F-8, F-12, F-13 (`openspec/changes/outage-and-lifecycle-rules`, `openspec/changes/document-gaps-m0`). Later on the same day, also accepted by the user (question dialog, 2026-12-29): the locks of an import, of a change of the interval, of several app rows and of "Sign out everywhere" (`openspec/changes/outage-and-lifecycle-rules`), and the token during a pause (`openspec/changes/decisions-2026-12-29`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The DevBoard maintainer can revise it |
 
 ## Context
@@ -39,10 +39,12 @@ We will use option B.
   | Transaction | Lock on `instance_state` | Check after the lock |
   |---|---|---|
   | Purge; every insert and delete by `installation-reconcile` in `granted_repositories` and `apps` | `FOR NO KEY UPDATE`, so they run one after the other | Reconcile: `status` is onboarding or active, `data_generation` is unchanged since the listing, and the repository is not in `excluded_repositories` |
+  | An import, which also changes the row itself (next slot, status) | `FOR NO KEY UPDATE` from the start. An import and a purge then wait for each other for a moment | `status` and `data_generation` as above, and the repository is not in `excluded_repositories` |
+  | A change of the sync interval, which changes the row itself | `FOR NO KEY UPDATE` | `status` and `data_generation` as above, otherwise the change is refused. Without the check, a change that waits for "Delete all data" would write the old interval back |
   | Every other insert by `worker` or `web` | `FOR KEY SHARE`, so they do not wait for each other or for a purge | `status` and `data_generation` as above, otherwise discard. The owner's sign-in takes the lock without the check, so a session is either deleted with everything else or belongs to a new sign-in |
-  | "Delete all data" and "Sign out everywhere" | First `LOCK TABLE instance_state IN EXCLUSIVE MODE`, then `FOR UPDATE` on the row. The table lock waits for the writes above, and new ones queue behind it, also while it still waits. The row lock alone would not do that | — |
+  | "Delete all data" and "Sign out everywhere" | First `LOCK TABLE instance_state IN EXCLUSIVE MODE`, then `FOR UPDATE` on the row. The table lock waits for the writes above, and new ones queue behind it, also while it still waits. The row lock alone would not do that. A sign-in at the same moment as "Sign out everywhere" is either finished before and ended too, or starts after and stays | — |
 
-  Every transaction takes this lock before any app row, so they cannot deadlock on the two. The two deletions lock the table before its row. No other transaction locks the table by name, and none that holds the row starts a deletion. No transaction calls GitHub while it holds a lock. The exclusion list therefore always wins, also over automatic import (A-AR4).
+  Every transaction takes this lock before any app row, so they cannot deadlock on the two. Several app rows are locked in the order of their ID. The two deletions lock the table before its row. No other transaction locks the table by name, and none that holds the row starts a deletion. No transaction calls GitHub while it holds a lock. The exclusion list therefore always wins, also over automatic import (A-AR4).
 - **Revoked access is confirmed before deleting.** A webhook only starts `installation-reconcile`; it never deletes by itself. Data is deleted only when a complete, successful listing of the installation lacks the repository. For an uninstalled App, `GET /app/installations/{id}` must return `404` while `GET /app` succeeds. One failed request never deletes data. A suspended installation is shown as an error and keeps its data.
 
 **Delete all data**
@@ -53,7 +55,7 @@ We will use option B.
    - **Time limits:** `web` normally stops a statement after 5 seconds. This transaction lifts that with `SET LOCAL statement_timeout = 0` and changes `SET LOCAL transaction_timeout`: it sets it to 0 first and then to the time left until its deadline, at most 30 seconds. Without the 0, the limit that already runs would stay. That covers the wait for the lock and all statements.
    - **Deadline:** 30 seconds after the time inside `deletionId`, by the database clock, read with `clock_timestamp()` and never with `now()`, which is the start of the transaction. The server refuses an ID that is already past it, or more than 5 seconds in the future, and checks the deadline **once more right after it has both locks**.
 3. Workers need no stop signal. A write that waits for the lock sees the new generation afterwards and discards its result.
-4. The worker revokes its installation token and drops its memory cache.
+4. The worker drops its installation token from memory and revokes it at GitHub. While GitHub has asked for a pause (rate limit), it drops the token at once and does not revoke it, also not later: the token is read-only and ends by itself within an hour.
 5. The response clears the cookie. The worker does step 4 when it next finds the changed generation, at most one tick later. The browser goes to `/sign-in?deleted=1`.
 
 There is no stored "deleting" state. If the transaction fails, or `web` or the database stops halfway, PostgreSQL rolls everything back, the status stays `active` and the owner stays signed in. So there is nothing to recover at start. While the status is `unconfigured`, webhooks do nothing and the tick only does step 4. Data comes back only if the owner signs in and imports again.

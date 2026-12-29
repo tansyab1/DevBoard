@@ -1,0 +1,278 @@
+import "server-only";
+import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
+import type { Database } from "@/platform/db";
+import type { LockedTransaction } from "@/platform/db/instance-lock";
+import { apps, syncRunItems, syncRuns } from "@/platform/db/schema";
+import type { ItemResult, RunStore } from "../application/runs";
+import { ACTIVE, UNFINISHED } from "../application/waiting-items";
+
+/*
+ * The rows of `sync_runs` and `sync_run_items`. Every writer locks the apps first and then the runs, each in
+ * the order of their ID, and the items last (plan.md §4.2). So call none of these after `github_users` or
+ * after a job was queued.
+ */
+
+type RunRow = typeof syncRuns.$inferSelect;
+type Reader = Pick<Database, "select">;
+
+/**
+ * Whether something of the run is still to do. The items of a deleted app are gone, and a hidden app is not
+ * synced, so neither keeps a run open.
+ */
+const hasWork = (db: Reader, appIds?: readonly string[]) =>
+  exists(
+    db
+      .select({ one: sql`1` })
+      .from(syncRunItems)
+      .innerJoin(apps, and(eq(apps.id, syncRunItems.appId), eq(apps.visibility, "visible")))
+      .where(
+        and(
+          eq(syncRunItems.runId, syncRuns.id),
+          inArray(syncRunItems.status, UNFINISHED),
+          appIds && inArray(syncRunItems.appId, [...appIds]),
+        ),
+      ),
+  );
+const isActive = (db: Reader, appIds?: readonly string[]) =>
+  and(inArray(syncRuns.status, ACTIVE), hasWork(db, appIds));
+
+/** What the owner can start. */
+export type StartedBy = Pick<RunRow, "scope"> & { readonly trigger: "manual" | "import" };
+
+/** Two numbers, so that it cannot be the lock of the worker or of the migrations, which have one. */
+const START_LOCK = sql`select pg_advisory_xact_lock(1146307183, 1)`;
+
+/**
+ * The visible apps of the list, by ID. From here on none of them can be deleted, and nobody else starts a
+ * run, until the transaction ends. `FOR KEY SHARE` on `instance_state` alone would allow two starts at once.
+ */
+export async function prepareStart(
+  transaction: LockedTransaction,
+  appIds: readonly string[],
+): Promise<string[]> {
+  const found = await transaction
+    .select({ id: apps.id })
+    .from(apps)
+    .where(and(inArray(apps.id, [...appIds]), eq(apps.visibility, "visible")))
+    .orderBy(asc(apps.id))
+    .for("key share");
+  await transaction.execute(START_LOCK);
+  return found.map(({ id }) => id);
+}
+
+/** The active run of this kind. A refresh of one app matches only a run for this app. */
+export async function findActiveRun(
+  db: Reader,
+  { trigger, scope }: StartedBy,
+  appIds: readonly string[],
+): Promise<string | undefined> {
+  const [run] = await db
+    .select({ id: syncRuns.id })
+    .from(syncRuns)
+    .where(
+      and(
+        eq(syncRuns.trigger, trigger),
+        eq(syncRuns.scope, scope),
+        isActive(db, scope === "app" ? appIds : undefined),
+      ),
+    )
+    .limit(1);
+  return run?.id;
+}
+
+export const insertRun: RunStore["insertRun"] = async (transaction, run, appIds) => {
+  const id = crypto.randomUUID();
+  await transaction.insert(syncRuns).values({ ...run, id, total: appIds.length });
+  const status = run.status === "running" ? "running" : "waiting";
+  await transaction
+    .insert(syncRunItems)
+    .values(appIds.map((appId) => ({ runId: id, appId, status }) as const));
+  return id;
+};
+
+const holdApp: RunStore["holdApp"] = async (transaction, appId) => {
+  const [app] = await transaction
+    .select({ visibility: apps.visibility })
+    .from(apps)
+    .where(eq(apps.id, appId))
+    .for("key share");
+  return app?.visibility === "visible";
+};
+
+/**
+ * Marks what is still to do for the app, in the runs with one of these triggers. An item that is already
+ * `running` was left behind by a worker that stopped, because an app has one active job in each queue.
+ */
+const startItems: RunStore["startItems"] = async (transaction, appId, triggers) => {
+  const runs = await transaction
+    .select({ id: syncRuns.id, trigger: syncRuns.trigger })
+    .from(syncRuns)
+    .where(and(inArray(syncRuns.trigger, triggers), isActive(transaction, [appId])))
+    .orderBy(asc(syncRuns.id))
+    .for("no key update");
+  const ids = runs.map(({ id }) => id);
+  await transaction.update(syncRuns).set({ status: "running" }).where(inArray(syncRuns.id, ids));
+  await transaction
+    .update(syncRunItems)
+    .set({ status: "running", deferredReason: null, expectedAt: null })
+    .where(
+      and(
+        inArray(syncRunItems.runId, ids),
+        eq(syncRunItems.appId, appId),
+        inArray(syncRunItems.status, UNFINISHED),
+      ),
+    );
+  return runs;
+};
+
+/**
+ * Stores the result of one app in the runs, each with its own, and counts it. An item that is not `running`
+ * any more is left alone, so nothing is counted twice.
+ */
+const storeResults: RunStore["storeResults"] = async (transaction, appId, results) => {
+  const runs = await transaction
+    .select({ id: syncRuns.id, trigger: syncRuns.trigger })
+    .from(syncRuns)
+    .where(and(inArray(syncRuns.id, [...results.keys()]), inArray(syncRuns.status, ACTIVE)))
+    .orderBy(asc(syncRuns.id))
+    .for("no key update");
+  for (const { id, trigger } of runs) {
+    const result = results.get(id) as ItemResult;
+    const { rowCount } = await transaction
+      .update(syncRunItems)
+      .set(result)
+      .where(
+        and(
+          eq(syncRunItems.runId, id),
+          eq(syncRunItems.appId, appId),
+          eq(syncRunItems.status, "running"),
+        ),
+      );
+    if (!rowCount) continue;
+    const isOwners = trigger === "manual" || trigger === "import";
+    await transaction
+      .update(syncRuns)
+      .set(changeOf(result.status, isOwners))
+      .where(eq(syncRuns.id, id));
+  }
+};
+
+const NOW = sql`clock_timestamp()`;
+
+function changeOf(status: ItemResult["status"], isOwners: boolean) {
+  if (status === "succeeded") return { succeeded: sql`${syncRuns.succeeded} + 1` };
+  if (status === "failed") return { failed: sql`${syncRuns.failed} + 1` };
+  // Nobody starts an automatic sync again: the app comes at its next slot (ADR-0005).
+  return isOwners
+    ? { status: "running" as const }
+    : { status: "stopped" as const, finishedAt: NOW };
+}
+
+/**
+ * Ends every run that has nothing left to do. One transaction ends a run, so its caller alone reports it. The
+ * search is not only for the runs of one app, because no item ends after the last app of a run was deleted.
+ *
+ * What did not end is dropped, and the total is what did, so that the counts add up.
+ */
+const endFinishedRuns: RunStore["endFinishedRuns"] = async (transaction) => {
+  const runs = await transaction
+    .select({ id: syncRuns.id })
+    .from(syncRuns)
+    .where(and(inArray(syncRuns.status, ACTIVE), sql`not ${hasWork(transaction)}`))
+    .orderBy(asc(syncRuns.id))
+    // Who holds a run ends it.
+    .for("no key update", { skipLocked: true });
+  const ids = runs.map(({ id }) => id);
+  if (ids.length === 0) return [];
+  const { runId, appId } = syncRunItems;
+  // A purge that has one of these rows deletes it anyway. To wait for it could end in a deadlock.
+  const left = transaction
+    .select({ runId, appId })
+    .from(syncRunItems)
+    .where(and(inArray(runId, ids), inArray(syncRunItems.status, UNFINISHED)))
+    .for("update", { skipLocked: true });
+  await transaction.delete(syncRunItems).where(sql`(${runId}, ${appId}) in ${left}`);
+  return transaction
+    .update(syncRuns)
+    .set({
+      status: "completed",
+      total: sql`${syncRuns.succeeded} + ${syncRuns.failed}`,
+      finishedAt: NOW,
+    })
+    .where(inArray(syncRuns.id, ids))
+    .returning({
+      trigger: syncRuns.trigger,
+      total: syncRuns.total,
+      failed: syncRuns.failed,
+      durationMs:
+        sql`greatest(0, round(extract(epoch from ${syncRuns.finishedAt} - ${syncRuns.startedAt}) * 1000))`.mapWith(
+          Number,
+        ),
+    });
+};
+
+/** The run with its items, those first that need attention. */
+const findRun: RunStore["findRun"] = async (db, runId, mostItems) => {
+  const [run] = await db.select().from(syncRuns).where(eq(syncRuns.id, runId));
+  if (!run) return undefined;
+  const items = await db
+    .select({
+      appId: syncRunItems.appId,
+      name: sql<string>`${apps.ownerLogin} || '/' || ${apps.name}`,
+      status: syncRunItems.status,
+      errorCode: syncRunItems.errorCode,
+      deferredReason: syncRunItems.deferredReason,
+      expectedAt: syncRunItems.expectedAt,
+      durationMs: syncRunItems.durationMs,
+    })
+    .from(syncRunItems)
+    .innerJoin(apps, eq(apps.id, syncRunItems.appId))
+    .where(eq(syncRunItems.runId, runId))
+    .orderBy(
+      sql`array_position(array['failed', 'running', 'deferred', 'waiting'], ${syncRunItems.status})`,
+      sql`lower(${apps.ownerLogin} || '/' || ${apps.name})`,
+    )
+    .limit(mostItems);
+  return { ...run, items };
+};
+
+/** The apps whose sync failed, and in a stopped run also those that it did not reach. */
+const findRetriable: RunStore["findRetriable"] = async (db, runId) => {
+  const rows = await db
+    .select({ appId: syncRunItems.appId })
+    .from(syncRunItems)
+    .innerJoin(syncRuns, eq(syncRuns.id, syncRunItems.runId))
+    .where(
+      and(
+        eq(syncRunItems.runId, runId),
+        sql`(${syncRunItems.status} = 'failed'
+          or (${syncRuns.status} = 'stopped' and ${inArray(syncRunItems.status, UNFINISHED)}))`,
+      ),
+    );
+  return rows.map(({ appId }) => appId);
+};
+
+/**
+ * The active runs of the owner. An import goes first and then "Refresh all", so that the refresh of one app
+ * does not hide their progress.
+ */
+const findOwnersRun: RunStore["findOwnersRun"] = async (db) => {
+  const [run] = await db
+    .select()
+    .from(syncRuns)
+    .where(and(inArray(syncRuns.trigger, ["import", "manual"]), isActive(db)))
+    .orderBy(asc(syncRuns.trigger), asc(syncRuns.scope), asc(syncRuns.startedAt))
+    .limit(1);
+  return run;
+};
+
+export const runStore: RunStore = {
+  holdApp,
+  startItems,
+  insertRun,
+  storeResults,
+  endFinishedRuns,
+  findRun,
+  findRetriable,
+  findOwnersRun,
+};

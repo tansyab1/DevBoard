@@ -1,0 +1,259 @@
+import "server-only";
+import { z } from "zod";
+import { recordUsageEvent } from "@/features/usage/application";
+import type { Database } from "@/platform/db";
+import { writeWithLock, type LockedTransaction } from "@/platform/db/instance-lock";
+import type { components } from "@/platform/http/api-types.gen";
+import type { syncRunItems, syncRuns } from "@/platform/db/schema";
+import { startSyncRun } from "./ports/start-run";
+
+type Schemas = components["schemas"];
+type SyncRun = Schemas["SyncRun"];
+type ActiveRun = NonNullable<Schemas["SyncStatus"]["activeRun"]>;
+type RunRow = typeof syncRuns.$inferSelect;
+type ItemRow = typeof syncRunItems.$inferSelect;
+export type Trigger = RunRow["trigger"];
+
+export interface RunKey {
+  readonly id: string;
+  readonly trigger: Trigger;
+}
+/** The runs that one sync of an app works for. */
+export interface RunningItems {
+  readonly appId: string;
+  /** `dataGeneration` of the start of the sync. */
+  readonly generation: number;
+  /** The most important one, for the events of the sync. */
+  readonly trigger: Trigger;
+  readonly runs: readonly RunKey[];
+}
+
+/** What an item gets when its sync has ended. */
+export type ItemResult = { readonly durationMs: number | null } & (
+  | { readonly status: "succeeded" | "waiting" }
+  | { readonly status: "failed"; readonly errorCode: Schemas["SyncErrorCode"] }
+  | {
+      readonly status: "deferred";
+      readonly deferredReason: NonNullable<ItemRow["deferredReason"]>;
+      readonly expectedAt: Date;
+    }
+);
+export type EndedRun = Pick<RunRow, "trigger" | "total" | "failed"> & {
+  readonly durationMs: number;
+};
+
+/** The rows of the runs: `features/sync/infrastructure/runs.ts`. */
+export interface RunStore {
+  /** From here on a deletion of the app waits. `false` if there is nothing to sync: it is gone or hidden. */
+  readonly holdApp: (tx: LockedTransaction, appId: string) => Promise<boolean>;
+  readonly startItems: (
+    tx: LockedTransaction,
+    appId: string,
+    triggers: readonly Trigger[],
+  ) => Promise<readonly RunKey[]>;
+  readonly insertRun: (
+    tx: LockedTransaction,
+    run: Pick<RunRow, "trigger" | "scope" | "status">,
+    appIds: readonly string[],
+  ) => Promise<string>;
+  readonly storeResults: (
+    tx: LockedTransaction,
+    appId: string,
+    results: ReadonlyMap<string, ItemResult>,
+  ) => Promise<void>;
+  readonly endFinishedRuns: (tx: LockedTransaction) => Promise<readonly EndedRun[]>;
+  readonly findRun: (
+    db: Reader,
+    runId: string,
+    mostItems: number,
+  ) => Promise<
+    | (RunRow & {
+        readonly items: readonly (Omit<ItemRow, "runId"> & { readonly name: string })[];
+      })
+    | undefined
+  >;
+  readonly findRetriable: (db: Reader, runId: string) => Promise<string[]>;
+  readonly findOwnersRun: (db: Reader) => Promise<RunRow | undefined>;
+}
+type Reader = Pick<Database, "select">;
+
+/** From the most important one. */
+const TRIGGERS: readonly Trigger[] = ["manual", "import", "webhook", "scheduled"];
+
+/**
+ * Marks the items of an app as running, before its sync asks GitHub. A sync in `app-sync` works for every
+ * run of the owner that waits for the app. `automatic` is the trigger if there is none: `scheduled` in the
+ * queue `app-sync-scheduled`, otherwise `webhook`. Then the sync gets a run of its own.
+ *
+ * `null` if the app is gone or hidden, or everything was deleted since the start of the work.
+ */
+async function startItems(
+  store: RunStore,
+  db: Database,
+  {
+    appId,
+    generation,
+    automatic,
+  }: {
+    readonly appId: string;
+    readonly generation: number;
+    readonly automatic: "scheduled" | "webhook";
+  },
+): Promise<RunningItems | null> {
+  const triggers = TRIGGERS.filter((trigger) =>
+    automatic === "scheduled" ? trigger === "scheduled" : trigger !== "scheduled",
+  );
+  const started = await writeWithLock(db, { lock: "key share", generation }, async (tx) => {
+    if (!(await store.holdApp(tx, appId))) return [];
+    const runs = await store.startItems(tx, appId, triggers);
+    if (runs.length > 0) return runs;
+    const run = { trigger: automatic, scope: "app", status: "running" } as const;
+    return [{ id: await store.insertRun(tx, run, [appId]), trigger: automatic }];
+  });
+  if (started.outcome === "refused") return null;
+  const runs = started.value;
+  const trigger = TRIGGERS.find((one) => runs.some((run) => run.trigger === one));
+  return trigger ? { appId, generation, trigger, runs } : null;
+}
+
+/** How the sync of an app ended, for its items. */
+export type RunItemEnd =
+  | { readonly kind: "succeeded"; readonly durationMs: number }
+  | {
+      readonly kind: "failed";
+      readonly errorCode: Schemas["SyncErrorCode"];
+      readonly durationMs: number;
+    }
+  /** No room in the budget, or a rate-limit pause. The tick starts the item again when there is room. */
+  | {
+      readonly kind: "deferred";
+      readonly reason: "budget" | "rate_limit";
+      readonly expectedAt: Date;
+    }
+  /** The breaker is open. A manual refresh fails at once, an import waits (ADR-0005, "Pauses"). */
+  | { readonly kind: "outage"; readonly durationMs: number }
+  /** Nothing is known about the app, for example because the worker stops. The tick starts it again. */
+  | { readonly kind: "interrupted" };
+
+const WAITING = { status: "waiting", durationMs: null } as const;
+
+function resultOf(end: RunItemEnd, trigger: Trigger): ItemResult {
+  switch (end.kind) {
+    case "succeeded":
+      return { status: "succeeded", durationMs: end.durationMs };
+    case "failed":
+      return { status: "failed", errorCode: end.errorCode, durationMs: end.durationMs };
+    case "deferred":
+      return {
+        status: "deferred",
+        deferredReason: end.reason,
+        expectedAt: end.expectedAt,
+        durationMs: null,
+      };
+    case "outage":
+      return trigger === "manual"
+        ? { status: "failed", errorCode: "github_unavailable", durationMs: end.durationMs }
+        : WAITING;
+    case "interrupted":
+      return WAITING;
+  }
+}
+
+/**
+ * Stores how the sync of an app ended, and ends every run that has nothing left to do. `false` if everything
+ * was deleted since the start; then nothing is stored.
+ *
+ * It has a transaction of its own, after the one of the result: runs are locked before the people that a
+ * sync stores (plan.md §4.2). If the worker stops between the two, the tick starts the item again.
+ */
+async function endItems(
+  store: RunStore,
+  db: Database,
+  { appId, generation, runs }: RunningItems,
+  end: RunItemEnd,
+): Promise<boolean> {
+  const results = new Map(runs.map(({ id, trigger }) => [id, resultOf(end, trigger)]));
+  const written = await writeWithLock(db, { lock: "key share", generation }, async (tx) => {
+    // A purge has the app and then takes its items in any order, so this would deadlock with it.
+    await store.holdApp(tx, appId);
+    await store.storeResults(tx, appId, results);
+    return store.endFinishedRuns(tx);
+  });
+  if (written.outcome === "refused") return false;
+  // After the commit, so that an end that is undone leaves no event.
+  for (const run of written.value) await recordEnd(db, generation, run);
+  return true;
+}
+
+async function recordEnd(db: Database, generation: number, run: EndedRun): Promise<void> {
+  if (run.trigger !== "import") return;
+  const fields = { repoCount: run.total, failedCount: run.failed, durationMs: run.durationMs };
+  await recordUsageEvent(db, { generation, event: { name: "import_completed", fields } });
+}
+
+/** `null` for a sync that DevBoard started by itself. The API does not show it (architecture §6). */
+function kindOf({ trigger, scope }: { trigger: Trigger; scope: "all" | "app" }) {
+  if (trigger === "import") return "import";
+  if (trigger !== "manual") return null;
+  return scope === "all" ? "refresh_all" : "refresh_app";
+}
+
+const isRunId = (text: string): boolean => z.uuid().safeParse(text).success;
+
+/** The contract allows no more. */
+const MOST_ITEMS = 200;
+
+/** Progress and result of a run of the owner, or `null`. The ID may be any text. */
+async function read(store: RunStore, db: Reader, runId: string): Promise<SyncRun | null> {
+  const run = isRunId(runId) ? await store.findRun(db, runId, MOST_ITEMS) : undefined;
+  const kind = run && kindOf(run);
+  if (!kind) return null;
+  const { id, status, total, succeeded, failed } = run;
+  return {
+    ...{ id, kind, status, total, succeeded, failed },
+    startedAt: run.startedAt.toISOString(),
+    finishedAt: run.finishedAt?.toISOString() ?? null,
+    items: run.items.map((item) => ({
+      ...item,
+      expectedAt: item.expectedAt?.toISOString() ?? null,
+    })),
+  };
+}
+
+/** The run whose progress every page shows, or `null`. An automatic sync is never one (R-034). */
+async function readActive(store: RunStore, db: Reader): Promise<ActiveRun | null> {
+  const run = await store.findOwnersRun(db);
+  const kind = run && kindOf(run);
+  if (!kind) return null;
+  return { id: run.id, kind, total: run.total, finished: run.succeeded + run.failed };
+}
+
+/**
+ * Starts a run for the apps that failed, inside the caller's transaction, or returns the matching run that is
+ * still active. A stopped run is continued: what it did not reach counts too. `null` if the owner started no
+ * such run, or if nothing is left to retry. For the jobs, see `startSyncRun`.
+ */
+async function retry(
+  store: RunStore,
+  tx: LockedTransaction,
+  runId: string,
+): ReturnType<typeof startSyncRun> {
+  const run = isRunId(runId) ? await store.findRun(tx, runId, 0) : undefined;
+  const kind = run && kindOf(run);
+  if (!kind) return null;
+  if (run.status === "queued" || run.status === "running") {
+    return { runId, isNew: false, appIds: [] };
+  }
+  return startSyncRun(tx, { kind, appIds: await store.findRetriable(tx, runId) });
+}
+
+/** The callers in `app/` and `worker/` hand in the store. */
+export function createSyncRuns(store: RunStore) {
+  return {
+    startItems: startItems.bind(null, store),
+    endItems: endItems.bind(null, store),
+    read: read.bind(null, store),
+    readActive: readActive.bind(null, store),
+    retry: retry.bind(null, store),
+  };
+}

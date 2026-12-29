@@ -228,6 +228,35 @@ describe("AttentionScore", () => {
     expect(callApi).toHaveBeenCalledTimes(2);
   });
 
+  it("says when the breakdown has another score than the list", async () => {
+    const onOtherScore = vi.fn();
+    answerWith(breakdown(PULL));
+    const { change } = show({ onOtherScore });
+    expect(onOtherScore).not.toHaveBeenCalled();
+
+    await userEvent.setup().click(button());
+    await screen.findAllByRole("link");
+    expect(onOtherScore).toHaveBeenCalledTimes(1);
+
+    change({ score: 5, onOtherScore });
+    await waitFor(() => expect(callApi).toHaveBeenCalledTimes(2));
+    expect(await screen.findAllByRole("link")).toHaveLength(1);
+    expect(onOtherScore).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it once for a score, also to another function", async () => {
+    const [first, second] = [vi.fn(), vi.fn()];
+    answerWith(breakdown(PULL));
+    const { change } = show({ onOtherScore: first });
+    await userEvent.setup().click(button());
+    await screen.findAllByRole("link");
+
+    change({ onOtherScore: second });
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+  });
+
   it("an address that is not on GitHub is no link", async () => {
     answerWith(breakdown({ ...PULL, url: "https://example.com/pull/42" }));
     show({ score: 5 });

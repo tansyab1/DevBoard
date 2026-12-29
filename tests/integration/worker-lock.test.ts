@@ -6,7 +6,7 @@ import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { Database } from "@/platform/db";
 import { connectionOptions } from "@/platform/db/address";
 import { createLogger } from "@/platform/logging";
-import type { Clock, WorkerContext } from "@/worker/context";
+import type { WorkerContext } from "@/worker/context";
 import { connectLock, lockSession } from "@/worker/lock";
 import { registerQueues } from "@/worker/register";
 import type * as RegisterModule from "@/worker/register";
@@ -14,6 +14,7 @@ import { jobRows, start as startJobsOf } from "./support/jobs";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
 import { proxyTo, type CleanUps } from "./support/proxy";
 import {
+  lockAnswered,
   manualClock,
   PLAIN_KEY,
   runInProcess,
@@ -178,30 +179,14 @@ describe("the lock connection", () => {
   async function lockThrough(url: string) {
     const time = manualClock();
     const onLost = vi.fn();
-    let waits = 0;
-    const clock: Clock = {
-      ...time.clock,
-      wait: (ms, signal) => {
-        waits += 1;
-        return time.clock.wait(ms, signal);
-      },
-    };
     const lock = await connectLock({
       connection: connectionOptions("worker", "test", url),
-      clock,
+      clock: time.clock,
       log: createLogger(() => {}),
       onLost,
     });
     cleanUps.push(() => lock.release());
-    /**
-     * Ends when so many questions have their answer, the one for the lock among them, or when the lock is lost.
-     * Each question waits for its limit, and only after its answer for the next question. Both take 5 seconds,
-     * so the time alone does not say which of them runs.
-     */
-    const answered = (questions: number) =>
-      vi.waitUntil(() => waits >= 2 * questions || onLost.mock.calls.length > 0, {
-        timeout: 60_000,
-      });
+    const answered = (questions: number) => lockAnswered(time, questions, onLost);
     return { ...time, answered, onLost, lock };
   }
   const forever = new AbortController().signal;

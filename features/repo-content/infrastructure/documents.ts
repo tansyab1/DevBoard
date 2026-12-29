@@ -196,9 +196,10 @@ async function readTexts(
       throw error;
     }
   };
-  const ends = await Promise.allSettled(open.map(read));
+  const reads = open.map(read);
+  await Promise.allSettled(reads);
   failed.signal.throwIfAborted();
-  return ends.flatMap((end) => (end.status === "fulfilled" ? [end.value] : []));
+  return Promise.all(reads);
 }
 
 /** A download that failed is tried again whenever the files are read. One over 1 MB has nothing to try. */

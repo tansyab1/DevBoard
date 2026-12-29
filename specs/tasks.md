@@ -10,7 +10,7 @@ Sizes: **S** is up to half a day, **M** up to one day. They are estimates for on
 
 **Decisions of 2026-12-29.** The user accepted RF-1 to RF-4 (with A-SP2), IF-1 to IF-8, rows A, B, E and F, and DG-1 to DG-6. The record is in the decision tables of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §9, `implementation-findings-m0/proposal.md` §8 and `document-gaps-m0/proposal.md` §8. So the 14 tasks that were `blocked` are `todo`, and T-159 to T-168 are new. T-169 to T-171 followed from what the build showed. No task is blocked. Later on the same day the user also accepted the six rows "Gaps closed in any case", the wording of the "Decided part" (`outage-and-lifecycle-rules` §9) and the points in `openspec/changes/decisions-2026-12-29/proposal.md` §8. A-SP9 to A-SP12 were not asked and are still open.
 
-These tasks can start now, because everything they depend on is done: T-168, T-114. The fix of T-160 is being built. T-045, T-046, T-048 and T-163 are merged and become `done` after the next full run. With their code T-049, T-052, T-071, T-153 and T-164 can start too. **T-052 is blocked by question V** in section 6 of the implementation report.
+These tasks can start now, because everything they depend on is done: T-168, T-114. The fix of T-160 is being built. T-045, T-046, T-048 and T-163 are merged and become `done` after the next full run. With their code T-049, T-071, T-153 and T-164 can start too. **T-052 is blocked by question V** in section 6 of the implementation report.
 
 **Needs a person or a real account:** T-136 (test GitHub App and account) and T-137 (assistive technology, devices). Every other task runs with fixtures, the fake GitHub, throwaway keys and local containers. No task deploys, costs money or uses real credentials.
 

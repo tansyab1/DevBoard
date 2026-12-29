@@ -1,14 +1,229 @@
-import { JOBS } from "@/platform/jobs";
+import { asc, eq, inArray, sql } from "drizzle-orm";
+import { readWaitingItems, type WaitingItem } from "@/features/sync/application/waiting-items";
+import { queueFor } from "@/features/sync/domain/retry";
+import { isDue, isSlotReached, nextSlot } from "@/features/sync/domain/slots";
+import {
+  recordFreshnessCheck,
+  recordUsageEvent,
+  type UsageEvent,
+} from "@/features/usage/application";
+import type { Database } from "@/platform/db";
+import {
+  InstanceStateMissingError,
+  readInstanceState,
+  type LockedTransaction,
+} from "@/platform/db/instance-lock";
+import { apps, githubConnection, instanceState, rateLimitState } from "@/platform/db/schema";
+import { newRow, pay, refreshed, type LimitRow } from "@/platform/github/budget/shares";
+import type { Purpose } from "@/platform/github/gateway";
+import { JOBS, type JobPriority, type Jobs } from "@/platform/jobs";
 import type { MakeHandler } from "./make-handler";
 
+/** The requests of a sync that finds no change: its four probes, none of them with a `304` (ADR-0005). */
+const SYNC_COST = 4;
+
+/** All that the tick reads of an app. */
+const APP = {
+  id: apps.id,
+  syncSlot: apps.syncSlot,
+  nextSyncAt: apps.nextSyncAt,
+  lastAttemptAt: apps.lastAttemptAt,
+  consecutiveFailures: apps.consecutiveFailures,
+};
+type App = Pick<typeof apps.$inferSelect, keyof typeof APP>;
+
+/** By the clock of the database, as all times of an app are. */
+interface Schedule {
+  readonly intervalMinutes: number;
+  readonly now: Date;
+}
+
+export interface TickInput extends Schedule {
+  /** The visible ones, due or not. */
+  readonly apps: readonly App[];
+  readonly waiting: readonly WaitingItem[];
+  /** Takes the cost of one sync from the budget of this tick, if there is room. */
+  readonly takeRoom: (purpose: Purpose) => boolean;
+}
+
+export interface TickPlan {
+  /** For `app-sync-scheduled`, in the order of R-032 rule 8. */
+  readonly scheduled: readonly string[];
+  /** For `app-sync`, in the order of the app IDs (plan.md §4.2). */
+  readonly shared: readonly { readonly appId: string; readonly priority: JobPriority }[];
+  /** These wait for their slot. */
+  readonly postponed: readonly App[];
+}
+
 /**
- * Queues the apps that are due (ADR-0004). At the end of each tick that did its work it must call
- * `ticks.finished()`, also while the instance is unconfigured: without it, `/healthz` fails.
- *
- * @stub T-047
+ * The budget as this tick sees it. No request leaves here, so nothing is stored: each sync pays its own
+ * requests. Expects a refreshed row.
  */
-export const tick: MakeHandler = ({ ticks }) =>
-  JOBS.scheduleTick.handledBy(() => {
+export function createRoom(limits: LimitRow, now: number): TickInput["takeRoom"] {
+  let row = limits;
+  return (purpose) => {
+    const decision = pay(row, { purpose, cost: SYNC_COST }, now);
+    row = decision.row;
+    return decision.payment !== undefined;
+  };
+}
+
+/** Which syncs this tick starts (R-032 rules 7 and 8). */
+export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
+  const { intervalMinutes, now } = input;
+  const wayOf = (app: App): keyof TickPlan | "due" => {
+    if (queueFor(app.consecutiveFailures) === "app-sync") {
+      if (takeRoom("webhook")) return "shared";
+      if (!isSlotReached({ ...app, intervalMinutes, now })) return "postponed";
+    }
+    return takeRoom("scheduled") ? "scheduled" : "due";
+  };
+  const ways = input.apps
+    .filter(({ nextSyncAt }) => isDue({ nextSyncAt, intervalMinutes, now }))
+    .toSorted((a, b) => startOf(a) - startOf(b))
+    .map((app) => ({ app, way: wayOf(app) }));
+  const appsOf = (wanted: keyof TickPlan) =>
+    ways.filter(({ way }) => way === wanted).map(({ app }) => app);
+
+  const failed = appsOf("shared").map(({ id }) => ({ appId: id, priority: "webhook" as const }));
+  // An app that is in both has paid already. Its job gets the higher priority.
+  const isPaid = ({ appId }: WaitingItem) => failed.some((other) => other.appId === appId);
+  const started = waiting.filter((item) => isPaid(item) || takeRoom(item.priority));
+  return {
+    scheduled: appsOf("scheduled").map(({ id }) => id),
+    shared: [...failed, ...started].toSorted((a, b) => (a.appId < b.appId ? -1 : 1)),
+    postponed: appsOf("postponed"),
+  };
+}
+
+/** An app that was never tried goes first. */
+const startOf = ({ lastAttemptAt }: App): number => lastAttemptAt?.getTime() ?? 0;
+
+/**
+ * Queues the apps that are due (ADR-0004), all in one transaction. After it, `/healthz` hears that the tick
+ * has done its work, also while the instance is unconfigured. The events and the check of the freshness are
+ * stored on their own.
+ */
+export const tick: MakeHandler = ({ database, jobs, ticks }) => {
+  const storeSamples = createSampler(database);
+  return JOBS.scheduleTick.handledBy(async (_payload, { write }) => {
+    const { dataGeneration: generation } = await readInstanceState(database);
+    const result = await write(database, { lock: "key share", generation }, (transaction) =>
+      runTick(transaction, jobs),
+    );
     ticks.finished();
-    return Promise.resolve();
+    if (result.outcome === "refused") return;
+    const { now, limits } = result.value;
+    await storeSamples(limits, generation);
+    await recordFreshnessCheck({ now });
   });
+};
+
+type Limits = ReadonlyMap<StoredLimit["resource"], LimitRow>;
+
+async function runTick(
+  transaction: LockedTransaction,
+  jobs: Pick<Jobs, "send">,
+): Promise<{ readonly now: Date; readonly limits: Limits }> {
+  const schedule = await readSchedule(transaction);
+  // The budget counts by the clock of this process.
+  const processNow = Date.now();
+  const limits = await readLimits(transaction, processNow);
+  const end = { now: schedule.now, limits };
+  if (await hasTooManyPermissions(transaction)) return end;
+
+  const plan = planTick({
+    ...schedule,
+    apps: await transaction.select(APP).from(apps).where(eq(apps.visibility, "visible")),
+    waiting: await readWaitingItems(transaction),
+    // The probes are REST requests.
+    takeRoom: createRoom(limits.get("rest") ?? newRow(processNow), processNow),
+  });
+  await postpone(transaction, plan.postponed, schedule);
+  for (const appId of plan.scheduled) {
+    await jobs.send(transaction, JOBS.appSyncScheduled, { appId });
+  }
+  for (const { appId, priority } of plan.shared) {
+    await jobs.send(transaction, JOBS.appSync, { appId }, { priority });
+  }
+  return end;
+}
+
+async function readSchedule(transaction: LockedTransaction): Promise<Schedule> {
+  const [settings] = await transaction
+    .select({
+      intervalMinutes: instanceState.syncIntervalMinutes,
+      now: sql`floor(extract(epoch from clock_timestamp()) * 1000)::double precision`.mapWith(
+        (time) => new Date(Number(time)),
+      ),
+    })
+    .from(instanceState);
+  if (!settings) throw new InstanceStateMissingError();
+  return settings;
+}
+
+type StoredLimit = typeof rateLimitState.$inferSelect;
+
+const toRow = ({ resetAt, blockedUntil, refilledAt, ...row }: StoredLimit): LimitRow => ({
+  ...row,
+  // Without a time, the hour counts as over.
+  resetAt: resetAt?.getTime() ?? 0,
+  blockedUntil: blockedUntil?.getTime() ?? 0,
+  refilledAt: refilledAt.getTime(),
+});
+
+/** The stored tokens are those of the last request, so the ones released since are added. */
+async function readLimits(transaction: LockedTransaction, now: number): Promise<Limits> {
+  const rows = await transaction.select().from(rateLimitState);
+  return new Map(rows.map((row) => [row.resource, refreshed(toRow(row), now)]));
+}
+
+/** Then no token is given out (R-003). The apps stay due, so the first tick after it queues them. */
+async function hasTooManyPermissions(transaction: LockedTransaction): Promise<boolean> {
+  const [connection] = await transaction
+    .select({ status: githubConnection.status })
+    .from(githubConnection);
+  return connection?.status === "excess_permissions";
+}
+
+/**
+ * The result of a sync or a new interval can change these rows at the same time. So they are locked and read
+ * again, in the order of plan.md §4.2, and what has changed is left alone. The interval is read after the
+ * wait for the lock. If it is a new one, its change has set the due times or is about to do it.
+ */
+async function postpone(
+  transaction: LockedTransaction,
+  postponed: TickPlan["postponed"],
+  { intervalMinutes }: Schedule,
+): Promise<void> {
+  if (postponed.length === 0) return;
+  const planned = new Map(postponed.map((app) => [app.id, app.nextSyncAt.getTime()]));
+  const rows = await transaction
+    .select(APP)
+    .from(apps)
+    .where(inArray(apps.id, [...planned.keys()]))
+    .orderBy(asc(apps.id))
+    .for("no key update");
+  const current = await readSchedule(transaction);
+  if (current.intervalMinutes !== intervalMinutes) return;
+  const [startedAt, endedAt] = [current.now, current.now];
+  for (const { id, syncSlot, nextSyncAt } of rows) {
+    if (nextSyncAt.getTime() !== planned.get(id)) continue;
+    const slot = nextSlot({ syncSlot, intervalMinutes, startedAt, endedAt });
+    await transaction.update(apps).set({ nextSyncAt: slot }).where(eq(apps.id, id));
+  }
+}
+
+/** Stores the numbers of each limit that are not the ones it has stored last (R-042). */
+function createSampler(database: Database): (limits: Limits, generation: number) => Promise<void> {
+  const stored = new Map<StoredLimit["resource"], string>();
+  return async (limits, generation) => {
+    for (const [resource, { limit, used }] of limits) {
+      const fields = { resource, remaining: Math.max(0, limit - used), limit };
+      const event: UsageEvent = { name: "rate_limit_sampled", fields };
+      const numbers = [generation, fields.remaining, limit].join();
+      if (stored.get(resource) === numbers) continue;
+      if (await recordUsageEvent(database, { generation, event })) stored.set(resource, numbers);
+    }
+  };
+}

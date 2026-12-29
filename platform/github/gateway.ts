@@ -305,7 +305,9 @@ function logEnd(log: Logger, call: Call<unknown>, sent: Sent, result: Result<unk
     durationMs: ms,
     githubRequestId: sent.response && readRequestId(sent.response.headers),
   };
-  if ("error" in result) log.warn("Request to GitHub failed", fields);
+  // To a token that is given back, GitHub says that it is gone already.
+  const isDone = info.purpose === "revoke" && fields.code === "unauthorized";
+  if ("error" in result && !isDone) log.warn("Request to GitHub failed", fields);
   else log.info("GitHub answered", fields);
 }
 
@@ -325,8 +327,9 @@ function createTokenRefusal(tokens: InstallationTokens): (token: string) => void
     const hash = createHash("sha256").update(token).digest("base64");
     if (refused.includes(hash)) return;
     refused = [...refused, hash].slice(-REMEMBERED_TOKENS);
-    // The memory is empty at once. The promise never rejects, and what it gives is no longer needed.
-    void tokens.drop();
+    // No token of the memory is used any more. The promise never rejects, and `tokens` keeps the others
+    // until "Delete all data", so what it gives is not needed here.
+    void tokens.drop(token);
   };
 }
 

@@ -255,7 +255,8 @@ describe("hiding", () => {
 
 describe("unhiding", () => {
   test("unhide makes the app due at once", async () => {
-    await world.setApp({ nextSyncAt: ago(-HOUR) });
+    // An app that was never synced would wait for the job of the unhide only.
+    await world.setApp({ nextSyncAt: ago(-HOUR), lastSyncedAt: ago(HOUR) });
     await hide();
     const { syncGeneration } = await world.row();
 

@@ -5,7 +5,7 @@
 | Author | architect subagent |
 | Date | 2026-12-24 |
 | Type | tech change (approved documents catch up with the build) and four choices |
-| Status | **Proposed.** Everything awaits the user's decision. No approved document has been edited |
+| Status | **Accepted** by the user on 2026-12-29, all items, with corrections to F-22, F-20, E-6 and DG-5 (§8). The approved documents are not edited yet |
 
 Checked against `build/devboard` at `5cc8864`. Line numbers refer to that commit.
 
@@ -256,16 +256,16 @@ After the decision, for the accepted items only:
 ## 8. Decision
 | Approver | Item | Recommendation | Decision | Date |
 |---|---|---|---|---|
-| User | **Group A:** A-1 to A-25, describe what is built | Accept all | Pending | Pending |
-| User | **DG-1:** dates always in the form "23 Dec 2026" | Accept | Pending | Pending |
-| User | **DG-2:** "GitHub returned an error", without a number | Accept | Pending | Pending |
-| User | **DG-3:** progress only for syncs that the owner starts | Accept | Pending | Pending |
-| User | **DG-4:** separate counters for IPv4 and IPv6 | Accept | Pending | Pending |
-| User | **Rows B:** B-1 to B-7, describe what is built [Added 2026-12-24, second addition] | Accept all | Pending | Pending |
-| User | **Rows E:** E-1 to E-6, technical rules for later tasks, with C-1 [Added 2026-12-24, second addition] | Accept all | Pending | Pending |
-| User | **DG-5:** wide tables scroll inside their own box [Added 2026-12-24, second addition] | Accept | Pending | Pending |
-| User | **Rows F:** F-1 to F-26, technical corrections found by trying it out [Added 2026-12-24, third addition] | Accept all | Pending | Pending |
-| User | **DG-6:** new writes queue behind a waiting deletion [Added 2026-12-25, fourth addition] | Accept, with way 1 | Pending | Pending |
+| User | **Group A:** A-1 to A-25, describe what is built | Accept all | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **DG-1:** dates always in the form "23 Dec 2026" | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **DG-2:** "GitHub returned an error", without a number | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **DG-3:** progress only for syncs that the owner starts | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **DG-4:** separate counters for IPv4 and IPv6 | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **Rows B:** B-1 to B-7, describe what is built [Added 2026-12-24, second addition] | Accept all | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **Rows E:** E-1 to E-6, technical rules for later tasks, with C-1 [Added 2026-12-24, second addition] | Accept all | **Accepted all, with the correction to E-6: it is already in the code. Rows E need a small task of their own, because T-026 is merged.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **DG-5:** wide tables scroll inside their own box [Added 2026-12-24, second addition] | Accept | **Accepted, with the correction: the box needs a small task of its own, because T-050 is merged.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **Rows F:** F-1 to F-26, technical corrections found by trying it out [Added 2026-12-24, third addition] | Accept all | **Accepted all, with two corrections. F-22: page views have their own limit of 300 per minute, not one shared with the API; above it, a visitor sees a general error page. F-20: already in the code.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **DG-6:** new writes queue behind a waiting deletion [Added 2026-12-25, fourth addition] | Accept, with way 1 | **Accepted, with way 1.** Source: question dialog, answer "Accept all" | 2026-12-29 |
 | None | **C-1 to C-4:** nothing to decide now. C-1 comes back with a solution | None | None | None |
 | Orchestrator | **No approval recorded.** No approval command was run | None | None | None |
 

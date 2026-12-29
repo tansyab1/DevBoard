@@ -5,7 +5,7 @@
 | Author | spec-author subagent |
 | Date | 2026-12-23, rewritten 2026-12-24 |
 | Type | tech change (rules of approved ADRs). The part "Decided" follows the PRD change in `openspec/changes/v1-scope-decisions/` |
-| Status | **Proposed.** RF-1 to RF-4 and A-SP2 await the user's decision. No approved document has been edited. The specification is written against the proposed rules (see §5) |
+| Status | **RF-1 to RF-4 and A-SP2 accepted** by the user on 2026-12-29 (§9). The six gaps "closed in any case" still await review. The approved documents are not edited yet |
 
 ## Summary for the user
 **What you are asked to decide:** four technical changes, RF-1 to RF-4. Each can be accepted or rejected alone.
@@ -339,10 +339,10 @@ Scenario: The deadline is checked with the wall clock
 ## 9. Decision
 | Approver | Decision | Date |
 |---|---|---|
-| User | **RF-1:** pending | Pending |
-| User | **RF-2:** pending | Pending |
-| User | **RF-3:** pending (includes A-SP2) | Pending |
-| User | **RF-4:** pending | Pending |
+| User | **RF-1:** accepted. Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **RF-2:** accepted. Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **RF-3:** accepted (includes A-SP2). Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **RF-4:** accepted. Source: question dialog, answer "Accept all" | 2026-12-29 |
 | User | **Gaps closed in any case** (§2, six rows): not put to the user, awaits review with the architecture change | Pending |
 | User | **A-SP1:** a partial GitHub outage is left out like a full one, the true age is always shown, and the time is stored separately. Decided in substance; wording to be reviewed. Source: question dialog, passed on by the coordinator | 2026-12-24 |
 | Orchestrator | **No approval recorded.** No approval command was run | None |

@@ -5,7 +5,7 @@
 | Author | architect subagent |
 | Date | 2026-12-24 |
 | Type | tech change (corrections of approved ADRs, threat model, requirements and tasks) |
-| Status | **Proposed.** All eight items await the user's decision. No approved document has been edited |
+| Status | **Accepted** by the user on 2026-12-29, all items (§8). The approved documents are not edited yet |
 | Amended | **2026-12-24, second version.** Only IF-5 and IF-8 changed. The new parts are marked **[Added 2026-12-24]** |
 
 Checked against `build/devboard` at `d061025`. Line numbers refer to that commit. The added parts were checked at `5cc8864`.
@@ -549,13 +549,13 @@ Read on 2026-12-24.
 ## 8. Decision
 | Approver | Item | Recommendation | Decision | Date |
 |---|---|---|---|---|
-| User | **IF-1:** check the permissions of the installation | Accept | Pending | Pending |
-| User | **IF-2:** T-053 applies the settings of `.devboard.yml` | Accept | Pending | Pending |
-| User | **IF-3:** T-054 records `import_completed` | Accept | Pending | Pending |
-| User | **IF-4:** eight stubs in the table | Accept | Pending | Pending |
-| User | **IF-5a:** wording of the `Host` check, and two rules in Caddy | Accept both parts | Pending | Pending |
-| User | **IF-5b [Added 2026-12-24]:** webhook past `proxy.ts`, and 128 KB for all other bodies | Accept | Pending | Pending |
-| User | **IF-6:** theme script named in ADR-0006 | Accept | Pending | Pending |
-| User | **IF-7:** log the digest (option A) | Accept option A | Pending | Pending |
-| User | **IF-8:** `next.config.ts` for T-011, after T-016; **[Added 2026-12-24]** with IF-5b also `define-route.ts` and its test | Accept | Pending | Pending |
+| User | **IF-1:** check the permissions of the installation | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-2:** T-053 applies the settings of `.devboard.yml` | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-3:** T-054 records `import_completed` | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-4:** eight stubs in the table | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-5a:** wording of the `Host` check, and two rules in Caddy | Accept both parts | **Accepted, both parts.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-5b [Added 2026-12-24]:** webhook past `proxy.ts`, and 128 KB for all other bodies | Accept | **Accepted, with the correction: the proxy currently allows 60 s for uploads, so its setting changes to the 10 s of this text.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-6:** theme script named in ADR-0006 | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-7:** log the digest (option A) | Accept option A | **Accepted, option A.** Source: question dialog, answer "Accept all" | 2026-12-29 |
+| User | **IF-8:** `next.config.ts` for T-011, after T-016; **[Added 2026-12-24]** with IF-5b also `define-route.ts` and its test | Accept | **Accepted.** Source: question dialog, answer "Accept all" | 2026-12-29 |
 | Orchestrator | **No approval recorded.** No approval command was run | None | None | None |

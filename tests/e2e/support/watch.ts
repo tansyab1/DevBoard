@@ -1,10 +1,13 @@
 import { once } from "node:events";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { rmSync } from "node:fs";
+import { createServer, request as ask, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect, type AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import type { BrowserContext } from "@playwright/test";
+import { PROXY_IN_CONTAINER } from "./browsers";
 
-/** What the page itself may reach: the ports of this machine. */
-const LOCAL = "localhost,127.0.0.1";
+/** The names under which the tests know the servers on this machine. No other name is let through. */
+const LOCAL = ["localhost", "127.0.0.1"];
 const BINDING = "__devboardPolicyViolation";
 
 /** The query of an address can hold the `state` or the code of a sign-in. */
@@ -51,30 +54,93 @@ export async function watchPolicy(context: BrowserContext) {
   };
 }
 
-/**
- * A proxy for everything that is not on this machine. It refuses each request, so none leaves, and keeps
- * the name of the host. Unlike a listener for requests it also sees sockets, workers and `preconnect`.
- */
-export async function startOutsideProxy() {
-  const hosts = new Set<string>();
-  const server = createServer((request, response) => {
-    const { hostname, port } = new URL(request.url ?? "", "http://unknown.invalid");
-    hosts.add(`${hostname}:${port || "80"}`);
+interface Target {
+  readonly host: string;
+  readonly port: string;
+  readonly path: string;
+}
+
+/** The host as a browser reads it, so that no part of another name can pass for this machine. */
+function targetOf(address: string): Target {
+  const url = URL.parse(address, "http://unknown.invalid");
+  // Not the address itself, whose query can hold a secret.
+  if (!url) return { host: "an unreadable address", port: "0", path: "/" };
+  return { host: url.hostname, port: url.port || "80", path: url.pathname + url.search };
+}
+
+/** Passes a request without TLS on, and its answer back, unchanged. */
+function forward(request: IncomingMessage, response: ServerResponse, { host, port, path }: Target) {
+  const { method, rawHeaders: headers } = request;
+  const onward = ask({ host, port, path, method, headers, agent: false }, (answer) => {
+    response.writeHead(answer.statusCode ?? 0, answer.statusMessage, answer.rawHeaders);
+    answer.on("error", () => response.destroy()).pipe(response);
+  });
+  // The browser then sees what it would see without the proxy: a connection that ends without an answer.
+  onward.on("error", () => response.destroy());
+  // DevBoard refuses upgrades, so no test needs one. Without this, a socket in WebKit would wait for ever.
+  onward.on("upgrade", (_answer, server) => {
+    server.destroy();
     response.destroy();
   });
-  server.on("connect", ({ url = "" }, socket) => {
-    hosts.add(url);
-    // Not a status: WebKit gives that to the page as an answer.
-    socket.destroy();
+  response.on("close", () => onward.destroy());
+  request.pipe(onward);
+}
+
+/** Connects a browser with a server, for TLS and for sockets, and does not look at what they say. */
+function connectBoth(browser: Duplex, { host, port }: Target, first: Buffer): void {
+  const server = connect({ host, port: Number(port) }, () => {
+    browser.write("HTTP/1.1 200 Connection established\r\n\r\n");
+    server.write(first);
+    browser.pipe(server).pipe(browser);
   });
-  server.listen(0, "127.0.0.1");
+  server.on("error", () => browser.destroy()).on("close", () => browser.destroy());
+  browser.on("error", () => server.destroy()).on("close", () => server.destroy());
+}
+
+/**
+ * The proxy of the browsers. It connects them to this machine and to nothing else: it refuses every other
+ * host, so no request leaves, and keeps its name. Unlike a listener for requests it also sees sockets,
+ * workers and `preconnect`.
+ *
+ * With `socketPath` it serves the browsers of the container (browsers.ts). Browsers on this machine reach
+ * local servers without it.
+ */
+export async function startOutsideProxy(socketPath?: string) {
+  const hosts = new Set<string>();
+  const connected = new Set<Duplex>();
+  const isRefused = ({ host, port }: Target): boolean => {
+    if (LOCAL.includes(host)) return false;
+    hosts.add(`${host}:${port}`);
+    return true;
+  };
+  const server = createServer((request, response) => {
+    const target = targetOf(request.url ?? "");
+    if (isRefused(target)) response.destroy();
+    else forward(request, response, target);
+  });
+  server.on("connect", ({ url = "" }, browser: Duplex, first: Buffer) => {
+    // `closeAllConnections()` leaves these out.
+    connected.add(browser);
+    browser.on("close", () => connected.delete(browser));
+    const target = targetOf(`http://${url}`);
+    // Not a status: WebKit gives that to the page as an answer.
+    if (isRefused(target)) browser.destroy();
+    else connectBoth(browser, target, first);
+  });
+  if (socketPath) {
+    // Left behind by a process that was killed. Only one at a time uses the path.
+    rmSync(socketPath, { force: true });
+    server.listen({ path: socketPath, writableAll: true });
+  } else server.listen(0, "127.0.0.1");
   await once(server, "listening");
 
   return {
-    settings: {
-      server: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-      bypass: LOCAL,
-    },
+    settings: socketPath
+      ? { server: PROXY_IN_CONTAINER }
+      : {
+          server: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+          bypass: LOCAL.join(","),
+        },
     /** Fails when the browser asked for an outside host since the last call. */
     check(): void {
       const asked = [...hosts];
@@ -89,6 +155,7 @@ export async function startOutsideProxy() {
       const closed = once(server, "close");
       server.close();
       server.closeAllConnections();
+      for (const browser of connected) browser.destroy();
       await closed;
     },
   };

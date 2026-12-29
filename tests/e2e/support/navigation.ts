@@ -18,7 +18,7 @@ const FILE_TYPES = ["stylesheet", "script", "font"];
 const MOST_RELOADS = 5;
 
 export interface Patience {
-  /** The addresses of this machine. The browsers have the same ones, also those in the container. */
+  /** The addresses of this machine, which are also those of a browser on it. */
   readonly addresses: () => string;
   /** How long they must stay the same before a navigation is repeated. */
   readonly quietMs: number;
@@ -141,6 +141,10 @@ function watchFiles(page: Page) {
 }
 
 /**
+ * Only matters for a browser on this machine (`DEVBOARD_TEST_BROWSERS=host`): those of the container have a
+ * network of their own, which does not change (browsers.ts). It protects only `page.goto()`, not
+ * `page.reload()`, Back or Forward of a test.
+ *
  * Repeats a navigation of this page that ended because the network changed, as soon as the network is quiet.
  * A page that opened but lost a CSS file, a script or a font for that reason is loaded again, a few times at
  * most. Nothing is repeated for another error, and a page that also misses a file for another reason fails.

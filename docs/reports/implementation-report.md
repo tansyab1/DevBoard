@@ -721,6 +721,13 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | N | A `401` to the request for an installation token counts against no app | None named |
 | O | When all 50% are used, no test of an outage can leave until the hour of GitHub's limit resets. Built so in T-045 | None named |
 | P | How a pause ends if the App gets too many permissions during it. No token is given out then, so no test can be made, and the open breaker also stops `installation-reconcile`, the only job that can clear the status. Read in the code, not reproduced. The approved texts do not settle it | A test of T-153 |
+| R | Which answers of GitHub are an "access error" (architecture §6, R-036). T-046 counts only the code `access_revoked`; no text says which answers give it, for example 404 and also 403 | T-053 |
+| S | Whether an app that was never synced stays in the sync error state after a partial outage of 30 minutes has ended. T-046 shows the error only while the pause lasts | None |
+| T | Whether a sync that found no room in DevBoard's own budget changes `last_attempt_at`, and with it the place of the app in the order | T-157 |
+| U | Whether a sync that finds another repository under the name of the app counts as a failure of the app. ADR-0005 settles the rest: the answer is discarded, and `installation-reconcile` runs. The code gives `not_found`, as for a 404, which counts | T-053 |
+| V | What is stored for a release, a milestone, an issue or a pull request whose link is not on `github.com`. The read gives `null`, but `url` is required in the tables and mostly in the API | T-052 |
+| W | Whether an author is shown as a first-time contributor if GitHub refuses the search for the author's earlier items with a 422 | T-092 |
+| X | Whether "500+" contributors stays. GitHub links only the first 500 addresses of authors, so the list may never be longer (R-024, ADR-0005) | None. T-136 looks at it |
 
 ## 7. Gaps in the approved documents
 The gaps, what the code does and the new texts are in [`document-gaps-m0`](../../openspec/changes/document-gaps-m0/proposal.md). The user accepted all its rows on 2026-12-29, and the approved documents hold them now. The rows below are closed, except C-1 to C-5, which needed no decision.
@@ -780,6 +787,7 @@ The gaps, what the code does and the new texts are in [`document-gaps-m0`](../..
 
 | Found by | Gap | Built |
 |---|---|---|
+| T-048 | **No task owns the GraphQL read of the default branch:** the last commit, the number of commits, and `oid` and `byteSize` of the ten known files (ADR-0005). T-051 needs the file IDs, T-052 and T-053 the rest | Not built. A new task before T-051 is proposed |
 | T-026 | Architecture §6 names no key for `releases`, `milestones` and `usage_events`, and no values for the state of a package or an item, or for the names of daily numbers | Own choices; `usage_events` has no key |
 | T-025 | Nothing says how two active sync runs are prevented | Nothing in the database (T-054) |
 | T-050 | Threat T28 lists an external icon for links in repository content. `Prose` adds none | A hidden text such as "(opens GitHub)" |

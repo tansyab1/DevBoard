@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { use, useEffect } from "react";
 import { useServerClock } from "@/lib/datetime/server-clock-provider";
 import { APP_LIST, withRunningChanges } from "../visibility-changes";
@@ -15,12 +15,23 @@ export function useAppList(initial: Promise<AppList | null>) {
   const first = use(initial);
   return useQuery({
     queryKey: APP_LIST,
-    queryFn: async ({ signal }) => {
-      const runId = client.getQueryData<AppList>(APP_LIST)?.refresh?.runId;
-      return withRunningChanges(client, await loadAppList(runId, signal));
-    },
+    queryFn: ({ signal }) => readList(client, signal),
     initialData: () => (first ? withRunningChanges(client, first) : undefined),
     staleTime: FRESH_MS,
+  });
+}
+
+async function readList(client: QueryClient, signal: AbortSignal): Promise<AppList> {
+  const runId = client.getQueryData<AppList>(APP_LIST)?.refresh?.runId;
+  return withRunningChanges(client, await loadAppList(runId, signal));
+}
+
+/** Loads the list again if no overview is open that does it. If that fails, the list stays out of date. */
+export async function loadUnseenList(client: QueryClient): Promise<void> {
+  if (client.getQueryCache().find({ queryKey: APP_LIST })?.isActive()) return;
+  await client.prefetchQuery({
+    queryKey: APP_LIST,
+    queryFn: ({ signal }) => readList(client, signal),
   });
 }
 

@@ -14,6 +14,7 @@ import { Overview } from "./overview-table/overview";
 import type { OverviewApp } from "./overview-table/view";
 import { RowActions } from "./slots/row-actions";
 import { Toolbar, type ToolbarProps } from "./slots/toolbar";
+import { useHideApp } from "./use-hide-app";
 import { APP_LIST } from "./visibility-changes";
 
 vi.mock("@/platform/http/client", { spy: true });
@@ -615,5 +616,100 @@ describe("Undo", () => {
     expect(await screen.findByText(HIDDEN)).toBeVisible();
     expect(screen.getByRole("heading", { name: "app-1" })).toHaveFocus();
     expect(server.requests).toEqual(["hidden id-1"]);
+  });
+});
+
+describe("a request that fails says only what the server has", () => {
+  let hideApp: ReturnType<typeof useHideApp>;
+  function Hider() {
+    hideApp = useHideApp();
+    return null;
+  }
+  /** The messages once nothing changes any more, without those that fade. */
+  const messages = async () => {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    const shown = document.querySelectorAll("[data-sonner-toast]:not([data-removed=true])");
+    return [...shown].map(({ textContent }) => textContent.replace(/(Undo|Retry)$/, ""));
+  };
+  const noAnswer = new NoAnswerError("no answer");
+
+  /** Shows the page that the owner hides `app-1` from. */
+  async function open(place: string): Promise<QueryClient> {
+    if (place !== "an app page that was opened directly") {
+      const { client, setOpen } = await show();
+      if (place === "an app page after the overview") setOpen(false);
+      renderInTheme("light", hiderIn(client));
+      return client;
+    }
+    server.apps = appsOf(4);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderInTheme(
+      "light",
+      <>
+        {hiderIn(client)}
+        <Toaster label="Notifications" closeLabel="Close" />
+      </>,
+    );
+    return client;
+  }
+  const hiderIn = (client: QueryClient) => (
+    <QueryClientProvider client={client}>
+      <IntlProvider messages={MESSAGES}>
+        <Hider />
+      </IntlProvider>
+    </QueryClientProvider>
+  );
+
+  const PLACES = [
+    "an app page that was opened directly",
+    "an app page after the overview",
+    "the overview",
+  ];
+  const cases = PLACES.flatMap((place) => [
+    { place, what: "an aborted request", error: noAnswer, isStored: false },
+    { place, what: "a refusal", error: refusal("internal"), isStored: false },
+    { place, what: "a lost answer", error: noAnswer, isStored: true },
+  ]);
+
+  it.each(cases)("Hide app on $place, $what", async ({ place, error, isStored }) => {
+    const client = await open(place);
+    const { fail } = gate();
+    act(() => hideApp(appOf(1)));
+    if (isStored) server.hidden.add("id-1");
+    await fail(error);
+
+    expect(await messages()).toEqual([isStored ? HIDDEN : "Couldn't hide octo/app-1."]);
+    const list = client.getQueryData<AppList>(APP_LIST);
+    if (list) expect(list.apps.some(({ id }) => id === "id-1")).toBe(!isStored);
+  });
+
+  it.each(cases)("Undo on $place, $what", async ({ place, error, isStored }) => {
+    const client = await open(place);
+    act(() => hideApp(appOf(1)));
+    await waitFor(() => expect(server.hidden.size).toBe(1));
+    await screen.findByText(HIDDEN);
+    const { fail } = gate();
+    await press("Undo");
+    if (isStored) server.hidden.clear();
+    await fail(error);
+
+    expect(await messages()).toEqual([
+      isStored ? "octo/app-1 restored." : "Couldn't unhide octo/app-1.",
+    ]);
+    const list = client.getQueryData<AppList>(APP_LIST);
+    if (list) expect(list.apps.some(({ id }) => id === "id-1")).toBe(isStored);
+  });
+
+  it("claims nothing if a list was asked for and never came", async () => {
+    const client = await open("an app page that was opened directly");
+    const never = () => Promise.reject(noAnswer);
+    await client.prefetchQuery({ queryKey: APP_LIST, queryFn: never, retry: false });
+    const { fail } = gate();
+    const list = Promise.withResolvers<undefined>();
+    server.listGates.push(list.promise);
+    act(() => hideApp(appOf(1)));
+    await fail(noAnswer);
+    await act(() => Promise.resolve(list.reject(noAnswer)));
+    expect(await messages()).toEqual(["Couldn't hide octo/app-1."]);
   });
 });

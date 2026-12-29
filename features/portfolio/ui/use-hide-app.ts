@@ -6,6 +6,7 @@ import { useCallback } from "react";
 import { toast } from "@/components/ui/sonner";
 import { ApiError, callApi, NoAnswerError } from "@/platform/http/client";
 import type { AppList } from "./overview-table/app-list";
+import { loadUnseenList } from "./overview-table/use-app-list";
 import type { OverviewApp } from "./overview-table/view";
 import { focusRestoredApp } from "./restored-app";
 import {
@@ -71,10 +72,10 @@ export function useHideApp(): (app: OverviewApp) => void {
         );
 
         const newest = newestChanges(client).get(app.id);
-        await client.invalidateQueries();
-        if (newest !== newestChanges(client).get(app.id)) return;
         // Without an answer, the server can have done it all the same.
         const canBeDone = isThereAlready || error instanceof NoAnswerError;
+        await Promise.all([client.invalidateQueries(), canBeDone && loadUnseenList(client)]);
+        if (newest !== newestChanges(client).get(app.id)) return;
         const isListNew = client.getQueryState(APP_LIST)?.isInvalidated === false;
         if (!canBeDone || !isListNew) return;
         if (visibilityNow(client, app.id) !== change.visibility) return;
@@ -129,8 +130,11 @@ const patch = ({ app, visibility }: VisibilityChange, keepalive = false) =>
 const isSignedOut = (error: Error | undefined) =>
   error instanceof ApiError && error.code === "unauthenticated";
 
-const visibilityNow = (client: QueryClient, id: string): OverviewApp["visibility"] =>
-  client.getQueryData<AppList>(APP_LIST)?.apps.some((app) => app.id === id) ? "visible" : "hidden";
+/** Without a list, nobody knows. */
+function visibilityNow(client: QueryClient, id: string): OverviewApp["visibility"] | undefined {
+  const list = client.getQueryData<AppList>(APP_LIST);
+  return list && (list.apps.some((app) => app.id === id) ? "visible" : "hidden");
+}
 
 /** The message of each app that shows now. An older one would say the opposite. */
 const messages = new Map<string, string | number>();

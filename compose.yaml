@@ -93,6 +93,8 @@ services:
   worker:
     <<: *app
     command: [node, --conditions=react-server, --enable-source-maps, dist/worker/main.js]
+    # It ends after 28 seconds at the latest. Docker would kill it after 10 (ADR-0004).
+    stop_grace_period: 30s
     environment:
       <<: *settings
       GITHUB_APP_KEY_SEALED_FILE: ${GITHUB_APP_KEY_SEALED_FILE:+/run/secrets/github_app_key}

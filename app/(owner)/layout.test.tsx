@@ -34,6 +34,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("@/lib/leave-owner-pages");
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/",
   useRouter: () => ({ push: () => undefined }),
 }));

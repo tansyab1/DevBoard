@@ -31,14 +31,18 @@ let passed: number;
 /** The bodies and credentials of all requests that left. */
 let sent: { readonly body: unknown; readonly authorization: string | null }[];
 let tokens: InstallationTokens;
+/** Runs before each read of the stored connection. */
+let onRead: () => void;
 
 /** Stands for the one row of `github_connection`. The integration test reads the real one. */
 const database = {
   select: () => ({
-    from: () =>
-      Promise.resolve(
+    from: () => {
+      onRead();
+      return Promise.resolve(
         connection ? [{ id: connection.installationId, status: connection.status }] : [],
-      ),
+      );
+    },
   }),
 } as unknown as Pick<Database, "select">;
 
@@ -68,6 +72,7 @@ beforeEach(async () => {
   connection = CONNECTED;
   passed = 0;
   sent = [];
+  onRead = () => {};
   tokens = createTokens();
 });
 afterEach(() => fake.close());
@@ -79,6 +84,13 @@ function pass(ms: number): void {
 
 const tokenRequests = () => fake.control.requests({ kind: "token" }).length;
 
+/** The JWT of the first request. */
+function sentJwt(): string {
+  const jwt = sent[0]?.authorization?.replace("Bearer ", "") ?? "";
+  expect(jwt).toMatch(/^eyJ/);
+  return jwt;
+}
+
 /** What GitHub says to a reader with this token. */
 const readWith = async (token: string) =>
   (
@@ -86,6 +98,31 @@ const readWith = async (token: string) =>
       headers: { authorization: `Bearer ${token}`, "user-agent": "DevBoard" },
     })
   ).status;
+
+const OTHER_ID = INSTALLATION_ID + 1;
+const withInstallation = (installationId: number): Connection => ({ ...CONNECTED, installationId });
+const loadBothInstallations = () =>
+  fake.control.load({
+    installations: [INSTALLATION_ID, OTHER_ID].map((id) => ({ id, account: "demo-owner" })),
+  });
+
+/** Tokens whose first answer from GitHub waits for `release`. `asked` ends when that request left. */
+function createHeldBack() {
+  const asked = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let isFirst = true;
+  const heldBack = createTokens((send) => async (url, init) => {
+    const isHeld = isFirst;
+    isFirst = false;
+    const answer = await send(url, init);
+    if (isHeld) {
+      asked.resolve();
+      await gate.promise;
+    }
+    return answer;
+  });
+  return { heldBack, asked: asked.promise, release: gate.resolve };
+}
 
 const answerOnce = (body: unknown, status = CREATED) =>
   fake.control.addFault({
@@ -178,6 +215,190 @@ describe("a token", () => {
   });
 });
 
+describe("an installation that changes", () => {
+  test("while a request is pending: the caller gets a token of the new one", async () => {
+    loadBothInstallations();
+    const { heldBack, asked, release } = createHeldBack();
+    const waiting = heldBack.get();
+    await asked;
+    connection = withInstallation(OTHER_ID);
+    release();
+    const token = await waiting;
+
+    const paths = fake.control.requests({ kind: "token" }).map(({ path }) => path);
+    expect(paths).toEqual([
+      expect.stringContaining(`/${INSTALLATION_ID}/`),
+      expect.stringContaining(`/${OTHER_ID}/`),
+    ]);
+    // Only the token of the new installation still works after the old one is gone.
+    fake.control.removeInstallation({ id: INSTALLATION_ID });
+    expect(await heldBack.get()).toBe(token);
+    expect(await readWith(token)).toBe(200);
+  });
+
+  test("a caller never gets the refusal of another installation", async () => {
+    loadBothInstallations();
+    fake.control.updateInstallation({ id: INSTALLATION_ID, suspended: true });
+    const { heldBack, asked, release } = createHeldBack();
+    const first = refusal(heldBack.get());
+    await asked;
+    connection = withInstallation(OTHER_ID);
+
+    // Asked twice, so the second caller shares the request for its own installation.
+    const others = Promise.allSettled([heldBack.get(), heldBack.get()]);
+    await expect.poll(tokenRequests).toBe(2);
+    release();
+
+    expect(await first).toMatchObject({ code: "refused", status: 403 });
+    const [one, two] = await others;
+    expect(one).toMatchObject({ status: "fulfilled" });
+    expect(two).toEqual(one);
+    expect(tokenRequests()).toBe(2);
+  });
+
+  test("a late answer for the old one pushes no token out of the memory", async () => {
+    loadBothInstallations();
+    const { heldBack, asked, release } = createHeldBack();
+    const first = heldBack.get();
+    await asked;
+    connection = withInstallation(OTHER_ID);
+    const token = await heldBack.get();
+    release();
+
+    expect(await first).toBe(token);
+    expect(tokenRequests()).toBe(2);
+    // Both still live, so both are handed back to be revoked.
+    const dropped = await heldBack.drop();
+    expect(dropped).toHaveLength(2);
+    expect(dropped).toContain(token);
+  });
+
+  test("again and again: the caller stops after 3 requests", async () => {
+    loadBothInstallations();
+    let reads = 0;
+    onRead = () => {
+      if (++reads > 20) throw new Error("asks without end");
+      connection = withInstallation(reads % 2 === 0 ? OTHER_ID : INSTALLATION_ID);
+    };
+    // Every token is too old at once, so memory cannot answer.
+    const old = createTokens((send) => async (url, init) => {
+      const answer = await send(url, init);
+      pass(61 * MINUTE);
+      return answer;
+    });
+    fake.control.addFault({
+      match: { kind: "token" },
+      effect: {
+        type: "answer",
+        status: CREATED,
+        body: goodAnswer({ expires_at: new Date(Date.now() + 600 * MINUTE).toISOString() }),
+      },
+    });
+
+    expect(await refusal(old.get())).toMatchObject({ code: "connection_changed" });
+    expect(tokenRequests()).toBe(3);
+  });
+});
+
+test("a new token is given out after one more read, also when the time jumps", async () => {
+  let reads = 0;
+  onRead = () => {
+    if (++reads > 10) throw new Error("asks without end");
+    if (tokenRequests() > 0) pass(56 * MINUTE);
+  };
+
+  expect(await tokens.get()).toContain(TOKEN_MARKER);
+  expect(tokenRequests()).toBe(1);
+  expect(reads).toBe(2);
+});
+
+test("a token with a far end is used for an hour only", async () => {
+  answerOnce(goodAnswer({ expires_at: "2999-01-01T00:00:00Z" }));
+  expect(await tokens.get()).toBe(REFUSED_TOKEN);
+  pass(59 * MINUTE);
+  expect(await tokens.get()).toBe(REFUSED_TOKEN);
+
+  pass(2 * MINUTE);
+
+  expect(await tokens.get()).toContain(TOKEN_MARKER);
+});
+
+describe("drop()", () => {
+  test("empties the memory at once and hands back the token", async () => {
+    const first = await tokens.get();
+
+    const dropped = tokens.drop();
+    const second = await tokens.get();
+
+    expect(second).not.toBe(first);
+    expect(await dropped).toEqual([first]);
+    // Revoking is left to the caller.
+    expect(fake.control.requests({ kind: "token_revocation" })).toEqual([]);
+    expect(await tokens.drop()).toEqual([second]);
+    expect(await tokens.drop()).toEqual([]);
+  });
+
+  test("a request in flight does not refill the memory, and its token is handed back", async () => {
+    const { heldBack, asked, release } = createHeldBack();
+    const waiting = heldBack.get();
+    await asked;
+
+    const dropped = heldBack.drop();
+    release();
+    const [token = "", ...others] = await dropped;
+
+    expect(others).toEqual([]);
+    expect(await readWith(token)).toBe(200);
+    // Who waited for it gets another one, because this one is about to be revoked.
+    const given = await waiting;
+    expect(given).not.toBe(token);
+    expect(await heldBack.get()).toBe(given);
+    expect(tokenRequests()).toBe(2);
+  });
+
+  test("after a deletion nobody gets a token, and none stays in memory", async () => {
+    const { heldBack, asked, release } = createHeldBack();
+    const waiting = refusal(heldBack.get());
+    await asked;
+    connection = undefined;
+
+    const dropped = heldBack.drop();
+    release();
+
+    expect(await dropped).toHaveLength(1);
+    expect(await waiting).toMatchObject({ code: "not_connected" });
+    expect(await heldBack.drop()).toEqual([]);
+    expect(tokenRequests()).toBe(1);
+  });
+
+  test("a caller that read the connection before the deletion asks for nothing", async () => {
+    let dropped: Promise<readonly string[]> | undefined;
+    onRead = () => {
+      onRead = () => {
+        connection = undefined;
+      };
+      dropped = tokens.drop();
+    };
+
+    expect(await refusal(tokens.get())).toMatchObject({ code: "not_connected" });
+    expect(await dropped).toEqual([]);
+    expect(tokenRequests()).toBe(0);
+  });
+
+  test("a request in flight that fails hands back nothing, and does not fail drop()", async () => {
+    fake.control.updateInstallation({ id: INSTALLATION_ID, suspended: true });
+    const { heldBack, asked, release } = createHeldBack();
+    const waiting = refusal(heldBack.get());
+    await asked;
+
+    const dropped = heldBack.drop();
+    release();
+
+    expect(await dropped).toEqual([]);
+    expect(await waiting).toMatchObject({ code: "refused" });
+  });
+});
+
 describe("too many permissions", () => {
   test.each([
     ["write", { ...APP_PERMISSIONS, contents: "write" }],
@@ -248,6 +469,7 @@ describe("no token", () => {
 
     expect(error).toMatchObject({ code: "refused", status: 403 });
     expect(traces(error)).not.toContain("suspended");
+    expect(traces(error)).not.toContain(sentJwt());
   });
 
   test.each([
@@ -276,8 +498,6 @@ describe("no token", () => {
 
     expect(error).toBeInstanceOf(OutboundError);
     expect(await tokens.get()).toContain(TOKEN_MARKER);
-    const jwt = sent[0]?.authorization?.replace("Bearer ", "") ?? "";
-    expect(jwt).toMatch(/^eyJ/);
-    expect(traces(error)).not.toContain(jwt);
+    expect(traces(error)).not.toContain(sentJwt());
   });
 });

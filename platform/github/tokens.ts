@@ -35,7 +35,9 @@ export type TokenErrorCode =
   | "wrong_permissions"
   /** GitHub gave no token. `status` says more. */
   | "refused"
-  | "invalid_answer";
+  | "invalid_answer"
+  /** The connection changed during every attempt of this call. The next call may have more luck. */
+  | "connection_changed";
 
 /** Why there is no token. Holds no word of GitHub's answer, because that can hold a token. */
 export class TokenError extends Error {
@@ -65,17 +67,40 @@ export interface InstallationTokens {
    * reads the stored status of the connection. Fails with `TokenError`, or with the error of `fetch`.
    */
   readonly get: () => Promise<string>;
+  /**
+   * Forgets every token at once, before this returns its promise. For "Delete all data" (ADR-0007) and for
+   * a token that GitHub answers with 401. `get()` asks GitHub for a new one, if the connection still allows.
+   *
+   * The promise gives the forgotten tokens, so that the caller can revoke them: those in memory and those
+   * of requests that were still in flight. No caller of `get()` receives one of the latter. The promise
+   * waits for these requests, so up to the time limit of `fetch`, and never rejects: a request that fails
+   * gives no token. This function sends nothing to GitHub.
+   */
+  readonly drop: () => Promise<readonly string[]>;
+}
+
+/** One request for a token. All callers for the same installation share it. */
+interface TokenRequest {
+  readonly installationId: number;
+  readonly token: Promise<Token>;
 }
 
 interface Token {
-  readonly installationId: number;
   readonly text: string;
   readonly expiresAt: number;
 }
 
+const MINUTE = 60_000;
 const CREATED = 201;
 /** Far above the 15 seconds of a request with its repetitions, so no token ends on its way. */
-const RENEW_BEFORE_END_MS = 5 * 60_000;
+const RENEW_BEFORE_END_MS = 5 * MINUTE;
+/**
+ * GitHub's tokens live one hour. The rest is room for clocks that do not agree. A later end is shortened and
+ * not refused: a clock that is some minutes slow must not stop the sync, and to renew early is always safe.
+ */
+const LONGEST_LIFE_MS = 65 * MINUTE;
+/** Of one call. One is normal, and two if the App was installed anew or `drop()` was called meanwhile. */
+const MAX_ATTEMPTS = 3;
 
 /** GitHub sends more fields. Nothing checks the form of the token, because GitHub changes it. */
 const answerSchema = z.looseObject({
@@ -87,31 +112,62 @@ const answerSchema = z.looseObject({
 /** The tokens of the one installation. They exist only in the memory of `worker` (ADR-0002). */
 export function createInstallationTokens(options: TokenOptions): InstallationTokens {
   const { database, now = Date.now } = options;
-  let held: Token | undefined;
-  let pending: Promise<Token> | undefined;
+  /** By installation, so that a late answer for an old one does not push out a token that lives. */
+  const held = new Map<number, Token>();
+  /** Requests in flight. `drop()` takes them out, and then their tokens do not reach the memory. */
+  const requests = new Set<TokenRequest>();
+  let drops = 0;
 
-  const isUsable = ({ expiresAt }: Token) => expiresAt - RENEW_BEFORE_END_MS > now();
-
-  async function renew(installationId: number): Promise<Token> {
-    const token = await requestToken(options, installationId, now());
-    if (!isUsable(token)) throw new TokenError("invalid_answer");
-    return token;
+  function request(installationId: number): Promise<Token> {
+    const shared = [...requests].find((other) => other.installationId === installationId);
+    if (shared) return shared.token;
+    const own: TokenRequest = {
+      installationId,
+      token: requestToken(options, installationId, now())
+        .then((token) => {
+          if (requests.has(own)) held.set(installationId, token);
+          return token;
+        })
+        .finally(() => requests.delete(own)),
+    };
+    requests.add(own);
+    return own.token;
   }
 
   return {
     async get() {
-      // The status is read last, so a check that finds too much during a request stops its token too.
-      for (;;) {
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        const dropsBefore = drops;
         const installationId = await readInstallation(database);
-        if (held?.installationId === installationId && isUsable(held)) return held.text;
-        pending ??= renew(installationId).finally(() => {
-          pending = undefined;
-        });
-        held = await pending;
+        // What was read may be older than the deletion that called `drop()`.
+        if (drops !== dropsBefore) continue;
+        const known = held.get(installationId);
+        if (known && isUsable(known, now())) return known.text;
+
+        const { text } = await request(installationId);
+        // Read last, so a check that finds too much during the request stops its token too.
+        const idNow = await readInstallation(database);
+        if (idNow === installationId && drops === dropsBefore) return text;
       }
+      throw new TokenError("connection_changed");
+    },
+    async drop() {
+      const inMemory = [...held.values()].map(({ text }) => text);
+      const inFlight = [...requests];
+      held.clear();
+      requests.clear();
+      drops++;
+      const ended = await Promise.allSettled(inFlight.map(({ token }) => token));
+      return [
+        ...inMemory,
+        ...ended.flatMap((end) => (end.status === "fulfilled" ? [end.value.text] : [])),
+      ];
     },
   };
 }
+
+const isUsable = ({ expiresAt }: Token, now: number): boolean =>
+  expiresAt - RENEW_BEFORE_END_MS > now;
 
 /** The stored installation, unless its status forbids every token. */
 async function readInstallation(database: TokenOptions["database"]): Promise<number> {
@@ -149,5 +205,8 @@ async function requestToken(
   const answer = answerSchema.safeParse(await response.json().catch(() => undefined)).data;
   if (!answer) throw new TokenError("invalid_answer");
   if (!hasOnlyReadPermissions(answer.permissions)) throw new TokenError("wrong_permissions");
-  return { installationId, text: answer.token, expiresAt: Date.parse(answer.expires_at) };
+  const expiresAt = Math.min(Date.parse(answer.expires_at), now + LONGEST_LIFE_MS);
+  const token = { text: answer.token, expiresAt };
+  if (!isUsable(token, now)) throw new TokenError("invalid_answer");
+  return token;
 }

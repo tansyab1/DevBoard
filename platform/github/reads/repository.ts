@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GatewayError, type GithubGateway, type Purpose, type RestRequest } from "../gateway";
+import { GatewayError, type GithubGateway, type RestRequest, SYNC_PURPOSES } from "../gateway";
 import { count, id, ownerLogin, repositoryName, text, time, webAddress } from "./fields";
 import { readPages, requestOptions, type Probed, type ProbeOptions } from "./pages";
 
@@ -44,19 +44,6 @@ const repositorySchema = z
   }));
 export type RepositoryFacts = Readonly<z.infer<typeof repositorySchema>>;
 
-/** R-032 rule 11: only a sync request can fail for its app. The gateway does not see this failure. */
-const IS_SYNC: Readonly<Record<Purpose, boolean>> = {
-  scheduled: true,
-  webhook: true,
-  manual: true,
-  import: true,
-  reconcile: true,
-  enrich: false,
-  star_history: false,
-  probe: false,
-  revoke: false,
-};
-
 /**
  * The facts about a repository. GitHub leads an old name to the new one, so the names can differ from those
  * that were asked for.
@@ -81,7 +68,8 @@ export async function readRepository(
   if (!answer.isChanged) return answer;
   const { data, validator } = answer;
   if (data.id !== options.repositoryId) {
-    throw new GatewayError("not_found", { isAppFailure: IS_SYNC[options.purpose] });
+    // Only a sync request can fail for its app (R-032 rule 11). The gateway does not see this failure.
+    throw new GatewayError("not_found", { isAppFailure: SYNC_PURPOSES.has(options.purpose) });
   }
   return { isChanged: true, data, validator };
 }

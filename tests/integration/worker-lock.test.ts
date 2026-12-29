@@ -284,11 +284,13 @@ describe("the lock connection", () => {
     await client.connect();
     // 10 seconds without a word, then 3 questions at intervals of 5 seconds.
     const { rows } = await drizzle(client).execute(sql`
-      select name, setting from pg_settings where name like 'tcp_keepalives%' order by name`);
+      select name, setting from pg_settings where name like 'tcp\\_%' order by name`);
     expect(rows).toEqual([
       { name: "tcp_keepalives_count", setting: "3" },
       { name: "tcp_keepalives_idle", setting: "10" },
       { name: "tcp_keepalives_interval", setting: "5" },
+      // An answer that nobody confirms would else be sent again for about 15 minutes, without any question.
+      { name: "tcp_user_timeout", setting: "25000" },
     ]);
   });
 

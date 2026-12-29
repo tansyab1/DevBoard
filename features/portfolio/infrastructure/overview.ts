@@ -80,12 +80,20 @@ const workflowStage = sql<string | null>`(
   from ${repoDocuments}
   where ${repoDocuments.appId} = ${apps.id} and ${repoDocuments.path} = 'workflow/state.json')`;
 
-/** An item that a stopped run left behind does not count. */
-export const isSyncing = sql<boolean>`exists (
-  select 1 from ${syncRuns}
-  join ${syncRunItems} on ${syncRunItems.runId} = ${syncRuns.id}
-  where ${syncRuns.status} = 'running' and ${syncRunItems.appId} = ${apps.id}
-    and ${syncRunItems.status} = 'running')`;
+/**
+ * An item that a stopped run left behind does not count.
+ *
+ * The query inside runs once for all apps, and `offset 0` makes it go from the few running runs to their
+ * items. The database keeps no statistics of texts, so without that it would read the items of 14 days.
+ */
+export const isSyncing = sql<boolean>`${apps.id} in (
+  select item.app_id
+  from ${syncRuns}
+  cross join lateral (
+    select ${syncRunItems.appId} from ${syncRunItems}
+    where ${syncRunItems.runId} = ${syncRuns.id} and ${syncRunItems.status} = 'running'
+    offset 0) as item
+  where ${syncRuns.status} = 'running')`;
 
 const APP = {
   id: apps.id,

@@ -1,7 +1,9 @@
+import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, type AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test";
@@ -124,6 +126,40 @@ test("a context without the settings of a test, as for the shared sign-in, has t
     expect(() => outside.check()).toThrow(/outside\.test:443$/m);
   });
   await context.close();
+});
+
+test("traffic that asks no proxy cannot leave the container", async ({ page, browsersFrom }) => {
+  test.skip(browsersFrom !== "container", "A browser on this machine has its network.");
+  const packets: string[] = [];
+  const addresses = Object.values(networkInterfaces()).flatMap((all = []) =>
+    all.filter(({ family, internal }) => family === "IPv4" && !internal).map((one) => one.address),
+  );
+  expect(addresses).not.toEqual([]);
+  const server = createSocket("udp4", (_data, { address }) => packets.push(address));
+  server.bind(0);
+  await once(server, "listening");
+  const { port } = server.address();
+  await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
+    await page.goto(url);
+    // WebRTC finds its way with UDP packets. It ends with "complete" when it has given up.
+    await page.evaluate(
+      async (urls) => {
+        const connection = new RTCPeerConnection({ iceServers: [{ urls }] });
+        connection.createDataChannel("data");
+        const isOver = new Promise<void>((resolve) => {
+          connection.onicegatheringstatechange = () => {
+            if (connection.iceGatheringState === "complete") resolve();
+          };
+        });
+        await connection.setLocalDescription(await connection.createOffer());
+        await Promise.race([isOver, new Promise((resolve) => setTimeout(resolve, 3_000))]);
+        connection.close();
+      },
+      addresses.map((address) => `stun:${address}:${port}`),
+    );
+  });
+  server.close();
+  expect(packets).toEqual([]);
 });
 
 test("the proxy ends with a connection that is still open", async () => {

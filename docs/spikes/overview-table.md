@@ -14,7 +14,7 @@ Requirement: R-010, "Long lists". Design: ux-spec.md S2, plan §7, architecture 
 ## 1. The way for T-073
 
 1. **Borders that do not collapse.** `border-separate border-spacing-0` on the table, and the line of a row on its cells. `components/ui/table.tsx` now draws it on the `tr`, where `separate` shows none. With collapsed borders a row is 0.5 px (Chromium) or 1 px (WebKit) lower beside a spacer row, so its size changes each time the range moves.
-2. **`overflow-anchor: none` on the list.** Otherwise browser and library both correct the same growth, and the rows move twice.
+2. **`overflow-anchor: none` on `main`, not on the list.** Otherwise browser and library both correct the same growth, and the rows move twice. On the list alone it is not enough: the browser then holds on to another element of `main`, and the rows jump when something above the list grows. T-073 found this, after the measurements of §2.
 3. **Exact sizes.** The library rounds to whole pixels, but rows are 48.5 px high. `measureElement` returns `entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height`.
 4. **Count the bars.** By default the library corrects only for rows above the window, not for those behind the top bar and the header row:
 
@@ -103,6 +103,8 @@ Chromium with the processor slowed down 4 times, median of 5, 1440 px. The time 
 - `@tanstack/react-virtual` 3.15.4 (MIT) is installed already and adds 13.3 KB gzipped. The overview loads 259.85 KB of its 300 KB now.
 
 **Recommendation:** use the virtual table for every number of apps, and not only above 100. At 50 and 100 it is about as fast or faster, and one way has one set of tests. The price is that find in page then misses rows in short lists too. The design says "above 100 rows", so this needs a decision. Without it, T-073 builds and tests both ways.
+
+**Changed on 2026-12-29, also only a recommendation:** keep the approved "above 100 rows". T-073 has built both ways, and the code for long lists, about 14 kB, now loads only for them. So the page is smaller with fewer apps, and find in page finds every app there. No approved text needs a change.
 
 ## 6. How it was tried
 

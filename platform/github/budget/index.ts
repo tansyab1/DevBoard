@@ -9,8 +9,8 @@ import { createStore } from "./store";
  * sync can use, and silence for as long as GitHub asks for it. The counts are in `rate_limit_state`, so two
  * processes share them, and a restart forgets neither them nor a pause.
  *
- * `settle()` never fails. `reserve()` fails if the database is out, because nobody may then say that there
- * is room.
+ * `settle()` and `hitLimit()` never fail. `reserve()` and `admitToken()` fail if the database is out, because
+ * nobody may then say that there is room or that there is no pause.
  */
 export const createBudget: CreateBudget = (options) =>
   createBudgetOn({

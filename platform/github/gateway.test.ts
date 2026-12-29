@@ -485,6 +485,7 @@ describe("limits of GitHub", () => {
     "x-ratelimit-used": "5000",
     "x-ratelimit-remaining": "0",
     "x-ratelimit-reset": String((NOW + HOUR) / 1_000),
+    date: new Date(NOW).toUTCString(),
   };
   const words = { message: "You have exceeded a secondary rate limit." };
 

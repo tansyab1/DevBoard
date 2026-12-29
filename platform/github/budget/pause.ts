@@ -1,6 +1,8 @@
 import { createWrites } from "../breaker/writes";
 import type { Outcome, PartOptions, PauseRecorder } from "../gateway";
 import type { RateLimitHit } from "../schemas";
+import { pauseEnd } from "./shares";
+import type { StoredPause } from "./store";
 
 /** If GitHub names no time (ADR-0005). It doubles each time. */
 const FIRST_PAUSE_MS = 60_000;
@@ -13,8 +15,8 @@ export interface Pause {
   readonly activeUntil: () => number | undefined;
   /** How many limits have been hit. A request notes it when it leaves. */
   readonly hits: () => number;
-  /** A pause from before a restart was found in the database. */
-  readonly found: (until: number) => void;
+  /** What the database says. It can be a pause from before a restart. */
+  readonly found: (stored: readonly StoredPause[]) => void;
   /** GitHub refused a request that left after `hitsBefore` hits. */
   readonly hit: (
     hit: RateLimitHit,
@@ -34,29 +36,55 @@ export function createPause(
   const { clock, log, onResume, pauses } = options;
   const store = createWrites(options);
   let until = 0;
+  /** What was left when the end was last set. */
+  let length = 0;
+  let changes = 0;
+  /** The stored ends that this pause has. Read again, they must not make it longer. */
+  const known = new Set<number>();
   let hits = 0;
   /** Hits in turn without a time. */
   let untimed = 0;
   let isWatched = false;
-  let hasRow = false;
+  /** Of the open row in `sync_pauses`. */
+  let rowStartedAt: number | undefined;
 
-  /** Runs beside the requests and never fails. */
+  /** After the clock was set back, never more than the whole pause. */
+  function timeLeft(): number {
+    const now = clock.now();
+    until = Math.min(until, now + length);
+    return until - now;
+  }
+
+  function extendTo(end: number): void {
+    const left = end - clock.now();
+    if (left <= Math.max(0, timeLeft())) return;
+    until = end;
+    length = left;
+    changes++;
+    void watch();
+  }
+
+  /** Runs beside the requests and never fails. A wait that is over ends the pause, whatever the clock says. */
   async function watch(): Promise<void> {
     if (isWatched) return;
     isWatched = true;
     try {
-      for (let left = until - clock.now(); left > 0; left = until - clock.now()) {
-        await clock.wait(left);
-      }
+      let changesBefore: number;
+      do {
+        changesBefore = changes;
+        await clock.wait(timeLeft());
+      } while (changesBefore !== changes);
     } catch {
       // The worker stops. The next one ends the row (`worker/heartbeat.ts`).
       return;
     } finally {
       isWatched = false;
     }
-    if (hasRow) {
-      hasRow = false;
-      const endedAt = new Date(until);
+    until = Math.min(until, clock.now());
+    if (rowStartedAt !== undefined) {
+      // The database refuses a row that ends before it starts.
+      const endedAt = new Date(Math.max(until, rowStartedAt));
+      rowStartedAt = undefined;
       store(() => pauses.ended("rate_limit", endedAt));
     }
     log.info("The pause for the limit of GitHub is over");
@@ -74,11 +102,16 @@ export function createPause(
   }
 
   return {
-    activeUntil: () => (until > clock.now() ? until : undefined),
+    activeUntil: () => (timeLeft() > 0 ? until : undefined),
     hits: () => hits,
     found(stored) {
-      until = Math.max(until, stored);
-      void watch();
+      const now = clock.now();
+      for (const row of stored) {
+        const end = pauseEnd(row, now);
+        if (end <= now || known.has(row.blockedUntil)) continue;
+        known.add(row.blockedUntil);
+        extendTo(end);
+      }
     },
     hit({ kind, retryAt }, hitsBefore) {
       const now = clock.now();
@@ -86,14 +119,14 @@ export function createPause(
       if (isAfterLast) hits++;
       // A time that is over is none: the clock of DevBoard is fast, or GitHub sent 0 seconds.
       const isTimed = retryAt !== null && retryAt > now;
-      until = Math.max(until, isTimed ? retryAt : now + lengthWithoutTime(isAfterLast));
-      const isNew = !hasRow;
+      extendTo(isTimed ? retryAt : now + lengthWithoutTime(isAfterLast));
+      known.add(until);
+      const isNew = rowStartedAt === undefined;
       if (isNew) {
-        hasRow = true;
+        rowStartedAt = now;
         store(() => pauses.started("rate_limit", new Date(now)));
         log.warn("GitHub asks for a pause", { kind, pauseMs: until - now });
       }
-      void watch();
       return { until, isNew };
     },
     answered(outcome, hitsBefore) {

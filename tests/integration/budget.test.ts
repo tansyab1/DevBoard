@@ -256,6 +256,44 @@ describe("what GitHub says", () => {
   });
 });
 
+describe("a request for a token", () => {
+  test("does not leave during a pause from before a restart, also one of the other limit", async () => {
+    const retryAt = now() + 120 * SECOND;
+    await granted(await newBudget().reserve(request("manual", "graphql"))).settle(
+      secondary(retryAt),
+    );
+    const refusal = { isGranted: false, reason: "rate_limit", expectedAt: new Date(retryAt) };
+    const restarted = newBudget();
+    expect(await restarted.admitToken?.()).toEqual(refusal);
+    pass(120 * SECOND);
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalled());
+    expect(await restarted.admitToken?.()).toMatchObject({ isGranted: true });
+  });
+
+  test("that meets a limit stores a pause and one event, and counts nothing", async () => {
+    const admission = await newBudget().admitToken?.();
+    if (!admission?.isGranted) throw new Error("refused");
+    await admission.hitLimit({ kind: "secondary", retryAt: null });
+    const row = await rowOf();
+    expect(row.used).toBe(0);
+    expect(present(row.blockedUntil).getTime()).toBeGreaterThan(now() + 50 * SECOND);
+    expect(await database.app.select().from(usageEvents)).toMatchObject([
+      { event: "rate_limit_hit", fields: { resource: "rest", kind: "secondary" } },
+    ]);
+    expect(await newBudget().reserve(request("probe"))).toMatchObject({ reason: "rate_limit" });
+  });
+});
+
+test("a stored pause is not longer after the clock was set back", async () => {
+  frozenAt = Date.now();
+  await granted(await newBudget().reserve(request())).settle(secondary(now() + MINUTE));
+  passed -= 3 * HOUR;
+  const until = new Date(now() + MINUTE);
+  expect(await newBudget().reserve(request())).toMatchObject({ expectedAt: until });
+  // The row has the time of the new clock now.
+  expect((await rowOf()).blockedUntil).toEqual(until);
+});
+
 test("a reservation that waits ends when its signal is aborted, and gives back what it took", async () => {
   frozenAt = Date.now();
   await storeRow({});
@@ -266,8 +304,8 @@ test("a reservation that waits ends when its signal is aborted, and gives back w
   const waiting = Array.from({ length: 3 }, () =>
     budget.reserve(request("scheduled"), controller.signal),
   );
-  await vi.waitFor(() => expect(waits).toHaveLength(3));
-  expect(await rowOf()).toMatchObject({ used: 4, scheduledTokens: FULL_BUCKET - 4 });
+  const taken = { used: 4, scheduledTokens: FULL_BUCKET - 4 };
+  await vi.waitFor(async () => expect(await rowOf()).toMatchObject(taken));
 
   controller.abort(reason);
 
@@ -438,10 +476,14 @@ describe("with the real breaker, during an outage", () => {
       expect((await rowOf()).used).toBe(CAP);
 
       pass(10 * MINUTE);
-      await vi.waitFor(() => {
-        pass(BREAKER_PAUSE);
-        expect(onResume).toHaveBeenCalledTimes(1);
-      });
+      // A test has 45 seconds, so it must be over before the time moves again.
+      await vi.waitFor(
+        () => {
+          pass(BREAKER_PAUSE);
+          expect(onResume).toHaveBeenCalledTimes(1);
+        },
+        { interval: SECOND, timeout: 20 * SECOND },
+      );
       expect(await sync()).toBe("done");
     });
   });

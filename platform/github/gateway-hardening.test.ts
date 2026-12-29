@@ -13,6 +13,7 @@ import {
   GatewayError,
   isOutageFailure,
   type Breaker,
+  type Budget,
   type GithubRequest,
   type GraphqlRequest,
   type Outcome,
@@ -40,6 +41,8 @@ let outcomes: Outcome[];
 let suspicions: Suspicion[];
 let settle: (outcome: Outcome) => Promise<void>;
 let reserve: (signal: AbortSignal | undefined) => void;
+/** `undefined`: a budget that knows nothing of tokens. */
+let admitToken: Budget["admitToken"];
 let breaker: Breaker;
 let sendProbe: Parameters<typeof createProbe>[0]["send"];
 let passed: number;
@@ -77,6 +80,7 @@ function gateway() {
         reserve(signal);
         return Promise.resolve({ isGranted: true, settle });
       },
+      ...(admitToken && { admitToken }),
     }),
     createBreaker: () => breaker,
   });
@@ -102,6 +106,7 @@ beforeEach(async () => {
     return Promise.resolve();
   };
   reserve = () => {};
+  admitToken = undefined;
   breaker = {
     admit: () => true,
     test: (suspicion) => {
@@ -230,6 +235,37 @@ describe("what may stand in a request", () => {
   });
 });
 
+describe("what the budget hears", () => {
+  const HOURLY = {
+    "x-ratelimit-resource": "core",
+    "x-ratelimit-limit": "60",
+    "x-ratelimit-used": "1",
+    "x-ratelimit-remaining": "59",
+    "x-ratelimit-reset": String(NOW / 1_000 + 3_600),
+  };
+
+  test("a question for the limits costs nothing, every other read costs one", async () => {
+    await gateway().rest(read({ route: "GET /rate_limit", repository: undefined }));
+    answerWith(200, { body: {} });
+    await gateway().rest(read());
+    expect(attempts.map(({ cost }) => cost)).toEqual([0, 1]);
+  });
+
+  test("the numbers of a 401 or of another credential are not those of the installation", async () => {
+    answerWith(401, { headers: HOURLY });
+    await failureOf(gateway().rest(read()));
+    fake.control.clearFaults();
+    answerWith(200, { body: {}, headers: HOURLY });
+    await gateway().rest(read({ credential: fake.installationToken() }));
+    await gateway().rest(read());
+    expect(outcomes).toMatchObject([
+      { numbers: null },
+      { numbers: null },
+      { numbers: { limit: 60 } },
+    ]);
+  });
+});
+
 describe("a token request that fails", () => {
   const failWith = (error: Error) => {
     tokens = { ...tokens, get: vi.fn(() => Promise.reject(error)) };
@@ -271,6 +307,36 @@ describe("a token request that fails", () => {
     const failure = await failureOf(gateway().rest(read()));
     expect(failure).toMatchObject({ code: "rate_limited", status: 429, isAppFailure: false });
     expect(suspicions).toEqual([]);
+  });
+
+  test("the budget hears of a 429, and of no other failure", async () => {
+    const hitLimit = vi.fn(() => Promise.resolve());
+    admitToken = () => Promise.resolve({ isGranted: true, hitLimit });
+    failWith(new TokenError("refused", 403));
+    await failureOf(gateway().rest(read())).catch(() => {});
+    failWith(new TokenError("refused", 503));
+    await failureOf(gateway().rest(read()));
+    expect(hitLimit).not.toHaveBeenCalled();
+    failWith(new TokenError("refused", 429));
+    await failureOf(gateway().rest(read()));
+    expect(hitLimit.mock.calls).toEqual([[{ kind: "secondary", retryAt: null }]]);
+  });
+
+  test("none leaves during a pause, for a test request neither", async () => {
+    const expectedAt = new Date(NOW + 120_000);
+    admitToken = () => Promise.resolve({ isGranted: false, reason: "rate_limit", expectedAt });
+    const get = vi.fn(tokens.get);
+    tokens = { ...tokens, get };
+    for (const purpose of ["scheduled", "probe"] as const) {
+      const failure = await failureOf(gateway().rest(read({ purpose })));
+      expect(failure).toMatchObject({ code: "rate_limited", expectedAt, isAppFailure: false });
+    }
+    expect(get).not.toHaveBeenCalled();
+    expect(steps).toEqual([]);
+    // A request with a credential of its own asks for no token.
+    answerWith(200, { body: {} });
+    await gateway().rest(read({ credential: fake.installationToken() }));
+    expect(steps).toEqual(["reserve", "send"]);
   });
 
   test("an answer that the outbound module refuses is no outage", async () => {

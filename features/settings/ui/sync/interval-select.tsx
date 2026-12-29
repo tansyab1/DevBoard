@@ -7,25 +7,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { toast } from "@/components/ui/sonner";
 import { type Minutes, useSaveInterval } from "./queries";
+import { saveMessage } from "./save-message";
 
 const INTERVALS: readonly Minutes[] = [5, 10, 15];
 
 /** Saves each choice at once. `id` is that of the control, for its label. */
 export function IntervalSelect({ id, minutes }: { id: string; minutes: Minutes }) {
   const t = useTranslations();
-  const { mutate, variables, isPending, isError } = useSaveInterval();
+  const { mutate, variables, isPending, isError } = useSaveInterval({
+    onSaved: () => saveMessage.saved(t("settings.sync.intervalSaved")),
+    onFailed: (choice) =>
+      saveMessage.failed(t("settings.sync.intervalFailed"), {
+        label: t("common.retry"),
+        onClick: () => save(choice),
+      }),
+  });
   const [helpId, errorId] = [`${id}-help`, `${id}-error`];
 
-  const save = (choice: Minutes) =>
-    mutate(choice, {
-      // Only for the last choice: an earlier one does not matter any more.
-      onError: () =>
-        toast.error(t("settings.sync.intervalFailed"), {
-          action: { label: t("common.retry"), onClick: () => save(choice) },
-        }),
-    });
+  function save(choice: Minutes): void {
+    // Its "Retry" would bring an older choice back.
+    saveMessage.close();
+    mutate(choice);
+  }
 
   return (
     <>

@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { setTheme, THEMES } from "@/tests/e2e/support/theme";
 import { expect, test } from "@/tests/e2e/support/test";
 import { expectNoOverflow } from "@/tests/e2e/support/widths";
@@ -59,56 +59,105 @@ test("the navigation marks the open page, and the keyboard moves between pages",
   await expect(page).toHaveTitle("Appearance · Settings · DevBoard");
 });
 
-test("the interval: keyboard alone, saved at once, also after a reload", async ({ page }) => {
+/** The tests share one instance, so each one sets the interval that it starts from. */
+async function openWithInterval(page: Page, minutes: 5 | 10 | 15) {
+  await page.goto("/settings/appearance");
+  const status = await page.evaluate(async (syncIntervalMinutes) => {
+    const init = {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ syncIntervalMinutes }),
+    };
+    return (await fetch("/api/v1/settings", init)).status;
+  }, minutes);
+  expect(status).toBe(200);
   await page.goto("/settings/sync");
   const interval = page.getByRole("combobox", { name: "Sync interval" });
-  await expect(interval).toHaveText("15 minutes");
+  await expect(interval).toHaveText(`${minutes} minutes`);
+  return interval;
+}
+const toastOf = (page: Page) => page.locator("[data-removed=false] [data-slot=toast]");
+
+test("the interval: keyboard alone, saved at once, also after a reload", async ({ page }) => {
+  const interval = await openWithInterval(page, 15);
 
   await interval.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("option", { name: "15 minutes" })).toBeFocused();
   await expectNoAxeViolations(page, { include: '[role="listbox"]' });
   await page.keyboard.press("ArrowUp");
-  const saved = page.waitForResponse((answer) => answer.request().method() === "PATCH");
   await page.keyboard.press("Enter");
-  expect((await saved).status()).toBe(200);
+
+  await expect(toastOf(page)).toContainText("Sync interval saved.");
   await expect(interval).toBeFocused();
   await expect(interval).toHaveText("10 minutes");
-
   await page.reload();
   await expect(interval).toHaveText("10 minutes");
-  // The other tests share this instance.
-  const undone = page.waitForResponse((answer) => answer.request().method() === "PATCH");
-  await interval.focus();
-  await page.keyboard.press("Enter");
-  await page.getByRole("option", { name: "15 minutes" }).click();
-  expect((await undone).status()).toBe(200);
 });
 
 test("a save that fails: the old value, the message and Retry, in both themes", async ({
   page,
 }) => {
+  const interval = await openWithInterval(page, 15);
+  const isPatch = (request: Request) => request.method() === "PATCH";
   await page.route("**/api/v1/settings", (route) =>
-    route.request().method() === "PATCH" ? route.abort() : route.fallback(),
+    isPatch(route.request()) ? route.abort() : route.fallback(),
   );
-  await page.goto("/settings/sync");
-  const interval = page.getByRole("combobox", { name: "Sync interval" });
-  await expect(interval).toHaveText("15 minutes");
-  await interval.focus();
-  await page.keyboard.press("Enter");
+  await interval.click();
   await page.getByRole("option", { name: "5 minutes", exact: true }).click();
 
-  const toast = page.locator("[data-slot=toast]");
-  await expect(toast).toContainText("Couldn't save the sync interval.");
-  await expect(toast.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(toastOf(page)).toContainText("Couldn't save the sync interval.");
+  await expect(toastOf(page).getByRole("button", { name: "Retry" })).toBeVisible();
   await expect(interval).toHaveText("15 minutes");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await expectNoAxeViolations(page);
   }
+
+  // The answer comes long before the first message has left.
+  await page.unroute("**/api/v1/settings");
+  await interval.click();
+  await page.getByRole("option", { name: "10 minutes" }).click();
+  await expect(page.getByText("Sync interval saved.")).toBeVisible();
+  await expect(page.locator("[data-slot=toast]")).toHaveCount(1);
+  await expect(toastOf(page)).toContainText("Sync interval saved.");
+  await expect(interval).toHaveText("10 minutes");
+});
+
+test("a session that has ended leads to the sign-in page, without a notice", async ({ page }) => {
+  const interval = await openWithInterval(page, 15);
+  await page.context().clearCookies();
+
+  await interval.click();
+  await page.getByRole("option", { name: "5 minutes", exact: true }).click();
+
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Your whole portfolio" })).toBeVisible();
+  await expect(page.getByText("signed out")).toHaveCount(0);
+});
+
+test("forced colours: the mark at 50% can be seen beside the bar and inside it", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "light" });
+  for (const share of [0.2, 0.5]) {
+    const tighter = { ...PAUSED, share, used: share * PAUSED.limit };
+    await answerWith(page, { state: "normal", tighter, limits: [tighter], resumesAt: null });
+    await page.goto("/settings/sync");
+    const mark = page.locator("[data-slot=progress-cap]");
+    await expect(mark).toBeVisible();
+
+    const colours = await mark.evaluate((element) => {
+      const { backgroundColor, borderLeftColor } = getComputedStyle(element);
+      return { line: backgroundColor, edge: borderLeftColor };
+    });
+
+    expect(colours).toEqual({ line: "rgb(0, 0, 0)", edge: "rgb(255, 255, 255)" });
+  }
 });
 
 test("the theme and the density stay after a reload", async ({ page }) => {
+  await page.context().clearCookies({ name: /theme|density/ });
   await page.goto("/settings/appearance");
   const root = page.locator("html");
 

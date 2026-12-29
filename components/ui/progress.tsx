@@ -69,7 +69,7 @@ export function Progress({ className, size, variant, value, max = 100, ...props 
           data-slot="progress-cap"
           aria-hidden="true"
           // The edges in the page colour separate the line from the bar.
-          className="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 border-x border-background bg-foreground"
+          className="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 border-x border-background bg-foreground forced-colors:border-[Canvas] forced-colors:bg-[CanvasText]"
         />
       )}
     </ProgressPrimitive.Root>

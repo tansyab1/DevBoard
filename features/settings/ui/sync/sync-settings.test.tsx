@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Toaster, toast } from "@/components/ui/sonner";
 import { CATALOGUE } from "@/i18n/catalogue";
@@ -48,7 +49,16 @@ beforeEach(() => {
   // Sonner removes a dismissed toast in a timer that nothing can clear. A fake `Intl` would hide the zone.
   vi.useFakeTimers({
     shouldAdvanceTime: true,
-    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"],
+    toFake: [
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+      "performance",
+    ],
   });
   calls = [];
   handlers = {
@@ -85,24 +95,31 @@ beforeEach(() => {
 afterEach(() => {
   act(() => toast.dismiss());
   cleanup();
+  onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const page = (content: ReactNode) => (
     <IntlProvider messages={CATALOGUE}>
       <QueryClientProvider client={client}>
         {/* An hour behind: the answers bring the time. */}
         <ServerClockProvider serverTime="2026-12-23T05:05:00Z">
-          <SyncSettings />
+          {content}
           <Toaster label="Notifications" closeLabel="Close" />
         </ServerClockProvider>
       </QueryClientProvider>
-    </IntlProvider>,
+    </IntlProvider>
   );
+  const view = render(page(<SyncSettings />));
+  /** Another page of the owner, which has the same toasts. */
+  return { ...view, leave: () => view.rerender(page(null)) };
 }
+/** The owner comes back to this tab, so the page reads again what it shows. */
+const returnToTab = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
+const callsOf = (wanted: string) => calls.filter(({ name }) => name === wanted);
 const interval = () => screen.findByRole("combobox", { name: "Sync interval", hidden: true });
 async function choose(name: string) {
   (await interval()).focus();
@@ -110,7 +127,14 @@ async function choose(name: string) {
   await userEvent.click(await screen.findByRole("option", { name }));
 }
 const FAILED = "Couldn't save the sync interval.";
-const failureToast = () => document.querySelector("[data-slot=toast][data-kind=error]");
+/** Not those that are just leaving. */
+const toastOf = (kind: "error" | "success") =>
+  document.querySelector(`[data-removed=false] [data-slot=toast][data-kind=${kind}]`);
+/** Each step of the way out starts in the render after the one before. */
+async function untilToastsHaveLeft() {
+  for (let step = 0; step < 5; step++) await act(() => vi.advanceTimersByTimeAsync(200));
+}
+const failureToast = () => toastOf("error");
 const retrySaving = async () => {
   const button = failureToast()?.querySelector("button");
   if (!button) throw new Error("No toast with a button.");
@@ -180,6 +204,22 @@ describe("the interval", () => {
     expect(failureToast()).toBeNull();
   });
 
+  it("a choice that is saved while another one waits is not announced", async () => {
+    const [first, second] = [later(), later()];
+    handlers["PATCH settings"] = [() => first.promise, () => second.promise];
+    open();
+    await choose("5 minutes");
+    await choose("10 minutes");
+
+    first.give(answer(settingsWith(5)));
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    await untilToastsHaveLeft();
+    expect(toastOf("success")).toBeNull();
+    second.give(answer(settingsWith(10)));
+
+    await waitFor(() => expect(toastOf("success")).toBeInTheDocument());
+  });
+
   it("when the second choice fails, the first one stays", async () => {
     handlers["PATCH settings"].push(() => refusal());
     open();
@@ -195,8 +235,7 @@ describe("the interval", () => {
     handlers["GET settings"].push(() => old.promise);
     open();
     await interval();
-    // The tab is shown again, so the page reads the settings again.
-    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    returnToTab();
     await waitFor(() =>
       expect(calls.filter(({ name }) => name === "GET settings")).toHaveLength(2),
     );
@@ -230,6 +269,71 @@ describe("the interval", () => {
     await waitFor(() => expect(failureToast()).toBeInTheDocument());
     expect(await interval()).toHaveTextContent(/^15 minutes$/);
   });
+
+  it("a saved choice is announced", async () => {
+    open();
+    await choose("5 minutes");
+
+    await waitFor(() => expect(toastOf("success")).toHaveTextContent("Sync interval saved."));
+  });
+
+  it("a new choice takes the old failure away, and its Retry with it", async () => {
+    const save = later();
+    handlers["PATCH settings"] = [() => refusal(), () => save.promise];
+    open();
+    await choose("5 minutes");
+    await waitFor(() => expect(failureToast()).toBeInTheDocument());
+
+    await choose("10 minutes");
+    await waitFor(() => expect(failureToast()).toBeNull());
+    save.give(answer(settingsWith(10)));
+
+    await waitFor(() => expect(toastOf("success")).toBeInTheDocument());
+    await untilToastsHaveLeft();
+    expect(toastOf("success")).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-slot=toast]")).toHaveLength(1);
+  });
+
+  it("a second failure right after the first one stays", async () => {
+    handlers["PATCH settings"] = [() => refusal()];
+    open();
+    await choose("5 minutes");
+    await waitFor(() => expect(failureToast()).toBeInTheDocument());
+
+    await retrySaving();
+    await untilToastsHaveLeft();
+
+    expect(patches()).toHaveLength(2);
+    expect(failureToast()).toHaveTextContent(FAILED);
+    expect(document.querySelectorAll("[data-slot=toast]")).toHaveLength(1);
+  });
+
+  it("a failure after the page was left is still told, and its Retry works", async () => {
+    const save = later();
+    handlers["PATCH settings"].unshift(() => save.promise);
+    const { leave } = open();
+    await choose("5 minutes");
+    leave();
+
+    save.give(refusal());
+    await waitFor(() => expect(failureToast()).toHaveTextContent(FAILED));
+    await retrySaving();
+
+    await waitFor(() => expect(toastOf("success")).toBeInTheDocument());
+    expect(patches()).toEqual([{ syncIntervalMinutes: 5 }, { syncIntervalMinutes: 5 }]);
+  });
+
+  it("a choice made offline fails at once and does not look saved", async () => {
+    open();
+    await interval();
+    onlineManager.setOnline(false);
+    handlers["PATCH settings"] = [() => Promise.reject(new TypeError("offline"))];
+    handlers["GET settings"] = [() => Promise.reject(new TypeError("offline"))];
+    await choose("5 minutes");
+
+    await waitFor(() => expect(failureToast()).toBeInTheDocument());
+    expect(await interval()).toHaveTextContent(/^15 minutes$/);
+  });
 });
 
 describe("the webhooks", () => {
@@ -247,6 +351,16 @@ describe("the webhooks", () => {
       "Receiving webhooks — last delivery 2 min ago · 23 Dec 2026, 13:03 GMT+7",
     );
     expect(screen.getByText(/23 Dec 2026, 13:03 GMT\+7/)).toBeVisible();
+  });
+
+  it("a delivery that arrives while the page is open shows within a minute", async () => {
+    const region = await show({ isConfigured: true, lastDeliveryAt: "2026-12-23T06:03:00Z" });
+    const webhooks = { isConfigured: true, lastDeliveryAt: "2026-12-23T06:06:00Z" };
+    handlers["GET settings"] = [() => answer(settingsWith(15, webhooks))];
+
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+
+    expect(region).toHaveTextContent("13:06 GMT+7");
   });
 
   it("webhooks not configured", async () => {
@@ -310,6 +424,48 @@ describe("loading and failures", () => {
 
     expect(await screen.findByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
     expect(screen.queryByText(/Budget unavailable/)).toBeNull();
+  });
+
+  it("while the budget keeps failing, the button and its focus stay", async () => {
+    const poll = later();
+    handlers["GET rate-limits"] = [() => refusal(), () => poll.promise];
+    open();
+    const button = await screen.findByRole("button", { name: "Try again" });
+    act(() => button.focus());
+
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(callsOf("GET rate-limits")).toHaveLength(2);
+    expect(button).toHaveFocus();
+    poll.give(refusal());
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    expect(button).toHaveFocus();
+    expect(screen.getByText(/Budget unavailable/)).toBeVisible();
+  });
+
+  it("while the settings keep failing, the buttons and the focus stay", async () => {
+    const again = later();
+    handlers["GET settings"] = [() => refusal(), () => again.promise];
+    open();
+    const [, button] = await screen.findAllByRole("button", { name: "Retry" });
+    act(() => button?.focus());
+
+    returnToTab();
+    await waitFor(() => expect(callsOf("GET settings")).toHaveLength(2));
+    expect(button).toHaveFocus();
+    again.give(refusal());
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    expect(button).toHaveFocus();
+    expect(screen.getByText("Couldn't load your settings.")).toBeVisible();
+  });
+
+  it("offline from the start: the parts say so instead of loading for ever", async () => {
+    onlineManager.setOnline(false);
+    open();
+
+    expect(await screen.findByText("Couldn't load your settings.")).toBeVisible();
+    expect(screen.getByText(/Budget unavailable/)).toBeVisible();
   });
 
   it("a reading that fails later leaves the last one on the page", async () => {

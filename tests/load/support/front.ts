@@ -45,14 +45,27 @@ function refusalOf(headers: IncomingHttpHeaders, own: URL): 421 | 403 | undefine
   return headers.origin === undefined || headers.origin === own.origin ? undefined : 403;
 }
 
+/**
+ * If the page fails once with a 5xx, it fails with the same one from then on. Lighthouse CI makes up to three
+ * attempts for each run and says nothing of those that failed, so one good answer would hide the others. Now
+ * every attempt fails, and Lighthouse names the status. An attempt that fails because of Chromium does not
+ * come here, and is still repeated.
+ */
 export function signedInFront({ appUrl, frontUrl, session, ca }: FrontOptions): RequestListener {
   const { protocol, origin, host } = new URL(appUrl);
   const own = new URL(frontUrl);
   const request = protocol === "https:" ? requestHttps : requestHttp;
+  let failure: number | undefined;
 
   return (question, answer) => {
     const refusal = refusalOf(question.headers, own);
     if (refusal !== undefined) return void answer.writeHead(refusal).end();
+    if (question.url === "/") {
+      if (failure !== undefined) return void answer.writeHead(failure).end();
+      answer.once("close", () => {
+        if (answer.statusCode >= 500) failure = answer.statusCode;
+      });
+    }
     const headers = passedOn(question.headers);
     const passed = request(
       origin,

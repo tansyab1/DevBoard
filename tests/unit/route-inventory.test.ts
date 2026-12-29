@@ -82,7 +82,7 @@ describe("this app", () => {
     );
   });
 
-  test("every handler has the access that its file declares, and an owner's one answers 401", async () => {
+  test("every handler has the access that its file declares, and an owner's one answers 401, or 303 for the one page", async () => {
     stubSettings();
     const handlers = entries.flatMap(({ file, methods }) =>
       Object.entries(methods).map(([method, access]) => ({ file, method, access })),
@@ -91,7 +91,13 @@ describe("this app", () => {
     for (const { file, method, access } of handlers) {
       const routes = (await import(join(ROOT, file))) as Record<string, Route>;
       expect(routes[method]?.access).toBe(access);
-      if (access === "owner") expect((await call(routes[method], method)).status).toBe(401);
+      if (access !== "owner") continue;
+      const { status, headers } = await call(routes[method], method);
+      // The browser opens this one as a page (R-003). Nothing else may answer without a refusal.
+      const isPage = file === "app/github/setup/route.ts" && method === "GET";
+      expect([status, headers.get("location")], file).toEqual(
+        isPage ? [303, "/sign-in"] : [401, null],
+      );
     }
   });
 });

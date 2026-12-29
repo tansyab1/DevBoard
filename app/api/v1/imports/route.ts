@@ -30,11 +30,7 @@ export const POST = defineRoute({
     await requireOwner(headers.get("cookie"), webOwnerCheck());
     const startImport = createStartImport({
       ...{ database, write: writeWithLock, jobs: await webJobs(database), nextSlot, slotOfApp },
-      readRun: async (tx, runId) => {
-        const found = await syncRuns.read(tx, runId);
-        if (!found) throw new Error("The run of an import is gone.");
-        return found;
-      },
+      readRun: (tx, runId) => syncRuns.read(tx, runId),
     });
     const outcome = await startImport(generation, body);
     if (!("run" in outcome)) throw new ProblemError(PROBLEMS[outcome.kind]);

@@ -17,9 +17,9 @@ import {
   storeDocuments,
 } from "@/features/repo-content/application";
 import { queueAppSync, startSyncRun } from "@/features/sync/application";
-import { queueStarBackfill } from "@/features/trends/application";
+import { queueStarBackfill, startTrends, writeSnapshot } from "@/features/trends/application";
 import { recordUsageEvent } from "@/features/usage/application";
-import { writeWithLock } from "@/platform/db/instance-lock";
+import { readInstanceState, writeWithLock } from "@/platform/db/instance-lock";
 import {
   activityItems,
   apps,
@@ -553,6 +553,23 @@ describe("the start of the trends", () => {
     await world.run();
     await expectOnce(5);
   });
+});
+
+test("the trends wait for a star total, and a day has one snapshot", async () => {
+  const appId = world.appIdOf();
+  const gone = "00000000-0000-7000-8000-000000000000";
+  const day = "2026-01-02";
+  const jobs = { send: vi.fn() };
+  const { dataGeneration: generation } = await readInstanceState(world.app);
+  const answers = await writeWithLock(world.app, { lock: "key share", generation }, async (tx) => [
+    await startTrends(tx, { appId, jobs }),
+    await startTrends(tx, { appId: gone, jobs }),
+    await writeSnapshot(tx, { appId: gone, day }),
+    await writeSnapshot(tx, { appId, day }),
+    await writeSnapshot(tx, { appId, day }),
+  ]);
+  expect(answers).toMatchObject({ value: [false, false, false, true, false] });
+  expect(jobs.send).not.toHaveBeenCalled();
 });
 
 describe("other features", () => {

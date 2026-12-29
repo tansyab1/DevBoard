@@ -86,12 +86,17 @@ export async function readImportPreview(
     })
     .from(grantedRepositories)
     .where(isNotPurged(db));
-  if (!found) throw new Error("A count without a row.");
-  const { serverTime, ...data } = found;
+  const { serverTime, ...data } = existing(found);
   return { data, serverTime };
 }
 
 // --- New apps ------------------------------------------------------------------------------------
+
+/** For a row that is always there, such as the one of `instance_state` under its lock. */
+function existing<T>(row: T | null | undefined): T {
+  if (row === null || row === undefined) throw new Error("A row that is always there is missing.");
+  return row;
+}
 
 /** One statement can have 65,535 parameters. */
 const BATCH = 1_000;
@@ -137,9 +142,8 @@ async function storeNewApps(
       intervalMinutes: instanceState.syncIntervalMinutes,
       now: NOW,
     });
-  if (!instance) throw new Error("The locked row of instance_state is gone.");
-  const { intervalMinutes, now } = instance;
-  const first = instance.next - missing.length;
+  const { next, intervalMinutes, now } = existing(instance);
+  const first = next - missing.length;
   const values = missing.map(({ githubRepoId, fullName, isPrivate, isArchived }, index) => {
     const syncSlot = slotOf(first + index);
     const nextSyncAt = dueAt({ syncSlot, intervalMinutes, now });
@@ -167,7 +171,7 @@ interface ImportDependencies<Run> extends SlotRules {
   readonly write: typeof writeWithLock;
   readonly jobs: Pick<Jobs, "send">;
   /** The run as the API shows it. */
-  readonly readRun: (tx: Transaction, runId: string) => Promise<Run>;
+  readonly readRun: (tx: Transaction, runId: string) => Promise<Run | null>;
 }
 
 type ImportOutcome<Run> =
@@ -192,7 +196,7 @@ export function createStartImport<Run>(dependencies: ImportDependencies<Run>) {
     if (!(await isConnected(tx))) return { kind: "not_connected" };
     // Before any app is stored, because an app that is stored now would be in no run.
     const running = await startSyncRun(tx, { kind: "import", appIds: [] });
-    if (running) return { kind: "running", run: await readRun(tx, running.runId) };
+    if (running) return { kind: "running", run: existing(await readRun(tx, running.runId)) };
 
     // The import syncs these now, so they only wait for the slot after that.
     const dueAt = ({ now, ...slot }: DueInput) => next({ ...slot, startedAt: now, endedAt: now });
@@ -209,7 +213,7 @@ export function createStartImport<Run>(dependencies: ImportDependencies<Run>) {
     }
     // The stored list can be one interval old (ADR-0004).
     await jobs.send(tx, JOBS.installationReconcile, null);
-    return { kind: "started", run: await readRun(tx, started.runId) };
+    return { kind: "started", run: existing(await readRun(tx, started.runId)) };
   }
 
   return async (generation: number, choices: Choices): Promise<ImportOutcome<Run>> => {
@@ -261,6 +265,6 @@ export async function importLaterGrants({
         includeArchived: instanceState.includeArchived,
       })
       .from(instanceState);
-    if (choices) await storeNewApps(tx, choices, { slotOfApp: slotOf, dueAt: ({ now }) => now });
+    await storeNewApps(tx, existing(choices), { slotOfApp: slotOf, dueAt: ({ now }) => now });
   });
 }

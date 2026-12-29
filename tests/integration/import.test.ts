@@ -571,6 +571,14 @@ describe("later grants", () => {
     await world.setInstance({ status: "active" });
     const { id } = world.control.putRepository({ name: "later" });
     let writes = 0;
+    const broken: typeof writeWithLock = (_db, lock, write) =>
+      writeWithLock(world.owner, lock, async (tx, ...rest) => {
+        await tx.delete(instanceState);
+        return write(tx, ...rest);
+      });
+    await expect(
+      importLaterGrants({ database: world.app, write: broken, slotOfApp }),
+    ).rejects.toThrow("always there");
     const dies: typeof writeWithLock = async (db, lock, write) => {
       const result = await writeWithLock(db, lock, write);
       // The third one is that of the grants: status, grants.

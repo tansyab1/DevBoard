@@ -81,7 +81,7 @@ export function SearchInput({
           onChange?.(event);
           onValueChange(event.target.value);
         }}
-        className="ps-9 pe-9 [&::-webkit-search-cancel-button]:appearance-none"
+        className="ps-9 pe-9 [&::-webkit-search-cancel-button]:hidden"
       />
       {canClear && (
         <Button

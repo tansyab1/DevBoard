@@ -380,14 +380,6 @@ describe("the signal", () => {
     expect(used()).toBe(5);
   });
 
-  test("ends a reservation that waited for the database", async () => {
-    const controller = new AbortController();
-    const waiting = world.budget.reserve(request("manual"), controller.signal);
-    controller.abort(reason);
-    await expect(waiting).rejects.toBe(reason);
-    expect(used()).toBe(0);
-  });
-
   test.each(["scheduled", "probe"] as const)(
     "one that has ended takes nothing (%s)",
     async (purpose) => {

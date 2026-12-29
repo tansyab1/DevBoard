@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { GatewayError, type GithubGateway, type Purpose, type RestRequest } from "../gateway";
+import {
+  GatewayError,
+  type GithubGateway,
+  type Purpose,
+  type RestRequest,
+  SYNC_PURPOSES,
+} from "../gateway";
 import { count, id, ownerLogin, repositoryName, text, time, webAddress } from "./fields";
 import { readPages, requestOptions, type Probed, type ProbeOptions } from "./pages";
 
@@ -45,21 +51,8 @@ const repositorySchema = z
 export type RepositoryFacts = Readonly<z.infer<typeof repositorySchema>>;
 
 /** R-032 rule 11: only a sync request can fail for its app. The gateway does not see this failure. */
-const IS_SYNC: Readonly<Record<Purpose, boolean>> = {
-  scheduled: true,
-  webhook: true,
-  manual: true,
-  import: true,
-  reconcile: true,
-  enrich: false,
-  star_history: false,
-  probe: false,
-  revoke: false,
-};
-
-/** Another repository has the name now. */
 export const anotherRepository = (purpose: Purpose): GatewayError =>
-  new GatewayError("not_found", { isAppFailure: IS_SYNC[purpose] });
+  new GatewayError("not_found", { isAppFailure: SYNC_PURPOSES.has(purpose) });
 
 /**
  * The facts about a repository. GitHub leads an old name to the new one, so the names can differ from those

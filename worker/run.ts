@@ -3,6 +3,7 @@ import { openJobsPool } from "@/platform/db";
 import { startJobs } from "@/platform/jobs";
 import { logger } from "@/platform/logging";
 import { systemClock, type Clock, type Stop, type WorkerContext } from "./context";
+import { connectGithub } from "./github";
 import { startHealthServer } from "./health";
 import { startHeartbeat } from "./heartbeat";
 import { connectLock, TAKEOVER_WAIT_MS } from "./lock";
@@ -131,9 +132,13 @@ async function start(options: StartOptions, stops: Stop[]): Promise<void> {
   log.info("the jobs of the last worker are closed", { closed });
   signal.throwIfAborted();
 
-  const context: WorkerContext = { config, appKey, database, jobs, ticks, clock, log };
-  // Below pg-boss, so that the heartbeat goes on until the last job has ended.
-  stops.splice(stops.indexOf(stopJobs), 0, await startHeartbeat(context));
+  const parts = { config, appKey, database, jobs, ticks, clock, log };
+  const { stop: stopGithub, ...github } = connectGithub(parts);
+  // Below pg-boss, so that the last jobs can still ask GitHub, and before the pool ends.
+  stops.splice(stops.indexOf(stopJobs), 0, stopGithub);
+  const context: WorkerContext = { ...parts, ...github };
+  // Below both, so that the heartbeat goes on until the last job and the last pause have ended.
+  stops.splice(stops.indexOf(stopGithub), 0, await startHeartbeat(context));
   signal.throwIfAborted();
   stops.push(await registerQueues(context));
   signal.throwIfAborted();

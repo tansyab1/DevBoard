@@ -228,5 +228,45 @@
     "path": "worker/heartbeat.ts",
     "task": "T-158",
     "reason": "Writes nothing after a deletion, and ends the pauses of a killed worker"
+  },
+  {
+    "path": "platform/github/gateway.ts",
+    "task": "T-043",
+    "reason": "The only way to the API of GitHub"
+  },
+  {
+    "path": "platform/github/contract.ts",
+    "task": "T-153",
+    "reason": "What the gateway, its parts and its callers know of each other"
+  },
+  {
+    "path": "platform/github/failures.ts",
+    "task": "T-153",
+    "reason": "Which failures can be an outage"
+  },
+  {
+    "path": "platform/github/breaker/",
+    "task": "T-044",
+    "reason": "Pauses the sync while GitHub is out"
+  },
+  {
+    "path": "platform/github/budget/",
+    "task": "T-045",
+    "reason": "DevBoard's share of the limits of GitHub"
+  },
+  {
+    "path": "platform/github/probe.ts",
+    "task": "T-153",
+    "reason": "Test requests, and the rows of the pauses"
+  },
+  {
+    "path": "worker/github.ts",
+    "task": "T-153",
+    "reason": "The one gateway and the one token memory of the worker"
+  },
+  {
+    "path": "worker/worker-stop.ts",
+    "task": "T-039",
+    "reason": "Pauses of a stopped worker"
   }
 ]

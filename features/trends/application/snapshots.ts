@@ -1,8 +1,44 @@
 import "server-only";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
+import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { apps, metricSnapshots, starBackfills } from "@/platform/db/schema";
 import { JOBS, type Jobs } from "@/platform/jobs";
+
+/** Visible, and synced once: the first row of an app comes from its import (ADR-0004). */
+const hasNumbers = and(eq(apps.visibility, "visible"), isNotNull(apps.stars));
+
+/** The apps that still need a row of this UTC day. In the order of their ID, as all jobs take them. */
+export async function readAppsWithoutSnapshot(db: Database): Promise<readonly string[]> {
+  const rows = await db
+    .select({ id: apps.id })
+    .from(apps)
+    .where(
+      and(
+        hasNumbers,
+        sql`not exists (
+          select 1 from ${metricSnapshots}
+          where ${metricSnapshots.appId} = ${apps.id}
+            and ${metricSnapshots.day} = (now() at time zone 'utc')::date
+        )`,
+      ),
+    )
+    .orderBy(apps.id);
+  return rows.map(({ id }) => id);
+}
+
+/** Today in UTC, or `null` if the app needs no row any more, because it was hidden or purged. */
+export async function lockForSnapshot(
+  tx: LockedTransaction,
+  appId: string,
+): Promise<string | null> {
+  const [app] = await tx
+    .select({ day: sql<string>`(now() at time zone 'utc')::date::text` })
+    .from(apps)
+    .where(and(eq(apps.id, appId), hasNumbers))
+    .for("no key update");
+  return app?.day ?? null;
+}
 
 /** Writes the current numbers of the app for this day, if the day has none yet. */
 export async function insertSnapshot(

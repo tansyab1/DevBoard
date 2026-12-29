@@ -650,10 +650,10 @@ describe("queues and the worker", () => {
     const database = await activeInstance();
     await start(database);
     const day = { deletion: 86_400, retention: 86_400 };
-    for (const { queue: name, policy, expireInSeconds } of Object.values(JOBS)) {
+    for (const { queue: name, policy, retryLimit, expireInSeconds } of Object.values(JOBS)) {
       expect(await queueRow(database.app, name)).toEqual({
         policy,
-        retries: 0,
+        retries: retryLimit,
         expiry: expireInSeconds,
         ...day,
       });

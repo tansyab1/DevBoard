@@ -16,6 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import type { components } from "@/platform/http/api-types.gen";
 import { ApiError, callApi } from "@/platform/http/client";
 import {
+  CONNECT,
   type Connection,
   GithubLink,
   hasNoSession,
@@ -29,7 +30,6 @@ type Choices = components["schemas"]["ImportStart"];
 type Preview = components["schemas"]["ImportPreview"];
 type Grant = NonNullable<Connection["repositorySelection"]>;
 
-const CONNECT = "/onboarding";
 const IMPORT = "/onboarding?step=import";
 /** Not approved yet (question 23): the text for choices that leave everything out. */
 const NOTHING_CHOSEN = "scope.nothingToImport";
@@ -176,7 +176,9 @@ export function ScopeStep() {
           {hasFailed && (
             <Alert variant="destructive" announce={false}>
               <CircleAlertIcon aria-hidden="true" />
-              <AlertDescription>{t("scope.previewFailed")}</AlertDescription>
+              <AlertDescription className="min-w-0 wrap-anywhere">
+                {t("scope.previewFailed")}
+              </AlertDescription>
               <AlertActions>
                 <Button
                   variant="link"
@@ -253,7 +255,7 @@ function Failure({ text }: { text: string }) {
   return (
     <Alert variant="destructive" announce>
       <CircleAlertIcon aria-hidden="true" />
-      <AlertDescription>{text}</AlertDescription>
+      <AlertDescription className="min-w-0 wrap-anywhere">{text}</AlertDescription>
     </Alert>
   );
 }

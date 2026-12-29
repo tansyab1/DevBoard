@@ -28,7 +28,9 @@ groups:
           severity: critical
         annotations:
           summary: No DevBoard worker has answered for 5 minutes.
-          description: Nothing is synced. Look at `docker compose ps` and at the logs of `worker`.
+          description: >-
+            Probably nothing is synced. The worker may still run, if only its values cannot be read, for example
+            because the database is slow. Look at `docker compose ps` and at the logs of `worker`.
 
       # The age leaves out the time of pauses: rate limits, outages of GitHub and stops of the worker. What DevBoard's
       # own budget delays counts. For long pauses there is DevBoardNoSync.

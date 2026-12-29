@@ -35,18 +35,20 @@ export type Connection = components["schemas"]["GithubConnection"];
 type Status = Connection["status"];
 
 const CONNECTION = ["github-connection"];
+/** Holds the status "connected" when Scope has led back here because the connection has ended. */
+export const LEFT_CONNECTED = ["left-connected"];
 const NEXT_STEP = "/onboarding?step=scope";
 const PERMISSIONS = ["metadata", "contents", "issues", "pull_requests"] as const;
 
 const CHECK_POLL_MS = 2_000;
 /** Without a check, for what changes on GitHub or in another tab. */
-const IDLE_POLL_MS = 10_000;
+export const IDLE_POLL_MS = 10_000;
 /** A check that fails leaves the status `checking` until the next run, minutes later. */
 const LONGEST_CHECK_MS = 30_000;
 /** Every other status stays the same during a check, and nothing tells its end (openapi.yaml). */
 const LONGEST_RECHECK_MS = 15_000;
 
-const hasNoSession = (error: Error | null) =>
+export const hasNoSession = (error: Error | null) =>
   error instanceof ApiError && error.code === "unauthenticated";
 
 /** What the owner has asked for: nothing, a check that may still run, or one without a result. */
@@ -54,7 +56,7 @@ type Ask = "none" | "waiting" | "failed";
 const isWaiting = (ask: Ask, status: Status | undefined) =>
   ask === "waiting" || (ask === "none" && status === "checking");
 
-function useConnection(initial: Connection | null, ask: Ask) {
+export function useConnection(initial: Connection | null, ask: Ask) {
   return useQuery({
     queryKey: CONNECTION,
     queryFn: async ({ signal }) =>
@@ -77,7 +79,7 @@ function useChecks(initial: Connection | null) {
   const [unchanged, setUnchanged] = useState(0);
   /** Not `initial`, because a later visit begins with what is already known here. */
   const [seen, setSeen] = useState<{ status?: Status | undefined; before?: Status | undefined }>(
-    {},
+    () => ({ status: client.getQueryData<Status>(LEFT_CONNECTED) }),
   );
 
   const check = useMutation({
@@ -122,7 +124,7 @@ function useChecks(initial: Connection | null) {
 }
 
 /** When a change takes away the control that has the focus, the heading of the step gets it. */
-function useKeptFocus() {
+export function useKeptFocus() {
   const last = useRef<Element | null>(null);
 
   useLayoutEffect(() => {
@@ -298,7 +300,7 @@ function Line({
   );
 }
 
-function GithubLink({ children, ...props }: ComponentProps<"a">) {
+export function GithubLink({ children, ...props }: ComponentProps<"a">) {
   const t = useTranslations("common");
 
   return (

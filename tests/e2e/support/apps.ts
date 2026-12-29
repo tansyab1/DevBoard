@@ -65,6 +65,17 @@ export async function removeApps(stack: RunningStack): Promise<void> {
   await runSql(stack, `delete from apps where github_repo_id > ${FIRST_ID}`);
 }
 
+/** Takes back an import that has ended: its apps, runs and events, and what it stored about the instance. */
+export async function undoImport(stack: RunningStack): Promise<void> {
+  await runSql(
+    stack,
+    `delete from sync_runs;
+     delete from usage_events;
+     delete from apps;
+     update instance_state set status = 'onboarding', include_forks = false, include_archived = true;`,
+  );
+}
+
 async function runSql({ containers }: RunningStack, sql: string): Promise<void> {
   const psql = ["psql", "--username=postgres", "--dbname=devboard", "--set=ON_ERROR_STOP=1"];
   await docker(

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { IntlProvider } from "@/i18n/intl-provider";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
-import { type Connection, ConnectStep } from "./connect-step";
+import { type Connection, ConnectStep, LEFT_CONNECTED } from "./connect-step";
 import { StepCard, Stepper } from "./stepper";
 
 const { push, reloadWhenRestored } = vi.hoisted(() => ({
@@ -394,6 +394,30 @@ describe("connected", () => {
     expect(status()).toHaveTextContent(UNINSTALLED);
     expect(status()).not.toHaveTextContent(NOT_FINISHED);
     expect(link(INSTALL_LINK)).toBeVisible();
+  });
+});
+
+describe("after Scope found that the connection has ended", () => {
+  const fromScope = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(LEFT_CONNECTED, "connected");
+    return client;
+  };
+
+  it("says that the App is gone, and goes on when it is back", async () => {
+    await open(connection("not_installed"), { client: fromScope() });
+    expect(status()).toHaveTextContent(UNINSTALLED);
+
+    is("connected");
+    await wait(10_000);
+    expect(push).toHaveBeenCalledExactlyOnceWith("/onboarding?step=scope");
+  });
+
+  it("waits for Continue if it was a mistake", async () => {
+    await open(connection("connected"), { client: fromScope() });
+    await wait(20_000);
+    expect(push).not.toHaveBeenCalled();
+    expect(button("Continue")).toBeVisible();
   });
 });
 

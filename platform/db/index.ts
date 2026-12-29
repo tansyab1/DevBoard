@@ -10,13 +10,35 @@ import { MIGRATION_NAMES } from "./migration-names";
 /** Typed access with the runtime role. `$client` is the pool; end it when the process stops. */
 export type Database = NodePgDatabase & { readonly $client: Pool };
 
-/** ADR-0007: `web` has 10 connections, and a purge or deletion counts on these limits. */
-const MAX_CONNECTIONS = 10;
-const STATEMENT_TIMEOUT_MS = 5_000;
-const TRANSACTION_TIMEOUT_MS = 10_000;
 const CONNECT_TIMEOUT_MS = 5_000;
-/** Above the longest approved transaction: "Delete all data" may take 30 seconds (ADR-0007). */
-const CHECKOUT_TIMEOUT_MS = 35_000;
+
+interface Limits {
+  readonly connections: number;
+  readonly statementMs: number;
+  readonly transactionMs: number;
+  /** Above the longest transaction, because it is for a silent PostgreSQL only. */
+  readonly checkoutMs: number;
+}
+
+/**
+ * ADR-0007: `web` has 10 connections, and a purge or deletion counts on these limits. "Delete all data" may
+ * take 30 seconds, so a checkout takes longer than that.
+ */
+const OWN_WORK: Limits = {
+  connections: 10,
+  statementMs: 5_000,
+  transactionMs: 10_000,
+  checkoutMs: 35_000,
+};
+/** Architecture section 8. A clean-up of pg-boss may wait 30 seconds for a lock, and then has to work. */
+const PG_BOSS: Limits = {
+  connections: 4,
+  statementMs: 60_000,
+  transactionMs: 60_000,
+  checkoutMs: 65_000,
+};
+
+type Address = Pick<Config<"web">, "environment" | "databaseUrl">;
 
 /**
  * Opens a pool. The first query connects, so this fails only for a wrong address: in production that is
@@ -24,22 +46,38 @@ const CHECKOUT_TIMEOUT_MS = 35_000;
  */
 export function openDatabase(
   processName: Exclude<DatabaseProcess, "migrate">,
-  { environment, databaseUrl }: Pick<Config<"web">, "environment" | "databaseUrl">,
+  address: Address,
 ): Database {
+  return drizzle(openPool(processName, address, OWN_WORK));
+}
+
+/**
+ * The pool that only pg-boss in `worker` uses, for its own rows. Its longer limits are safe because it takes
+ * no lock on `instance_state`. Our writes, also those that queue a job, belong to `openDatabase()`.
+ */
+export function openJobsPool(address: Address): Pool {
+  return openPool("worker", address, PG_BOSS);
+}
+
+function openPool(
+  processName: Exclude<DatabaseProcess, "migrate">,
+  { environment, databaseUrl }: Address,
+  { connections, statementMs, transactionMs, checkoutMs }: Limits,
+): Pool {
   const pool = new Pool({
     ...connectionOptions(processName, environment, databaseUrl),
-    max: MAX_CONNECTIONS,
+    max: connections,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
-    statement_timeout: STATEMENT_TIMEOUT_MS,
-    options: `-c transaction_timeout=${TRANSACTION_TIMEOUT_MS}`,
+    statement_timeout: statementMs,
+    options: `-c transaction_timeout=${transactionMs}`,
   });
   // An idle connection was lost, for example because the database restarted. The pool has already
   // dropped it. Without a listener the process would end; the next query reports a real outage.
   pool.on("error", () => {});
   // The same for a connection in use. Its query or transaction fails, and that reports the outage.
   pool.on("connect", (client) => client.on("error", () => {}));
-  limitCheckouts(pool);
-  return drizzle(pool);
+  limitCheckouts(pool, checkoutMs);
+  return pool;
 }
 
 /**
@@ -47,10 +85,10 @@ export function openDatabase(
  * network failure. This one ends a connection that a query or transaction has held for too long. Then
  * the work fails, also a waiting `ROLLBACK`, and the pool can open a new connection.
  */
-function limitCheckouts(pool: Pool): void {
+function limitCheckouts(pool: Pool, limitMs: number): void {
   const timers = new WeakMap<PoolClient, NodeJS.Timeout>();
   pool.on("acquire", (client) => {
-    timers.set(client, setTimeout(() => void client.end(), CHECKOUT_TIMEOUT_MS).unref());
+    timers.set(client, setTimeout(() => void client.end(), limitMs).unref());
   });
   pool.on("release", (_error, client) => clearTimeout(timers.get(client)));
 }

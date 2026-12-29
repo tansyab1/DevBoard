@@ -1,4 +1,5 @@
 import type { ClientConfig } from "pg";
+import { openJobsPool } from "@/platform/db";
 import { startJobs } from "@/platform/jobs";
 import { logger } from "@/platform/logging";
 import { systemClock, type Clock, type Stop, type WorkerContext } from "./context";
@@ -11,7 +12,7 @@ import { createTickClock } from "./tick-clock";
 
 /** ADR-0004: active jobs get 25 seconds. */
 const JOBS_STOP_MS = 25_000;
-/** pg-boss and the pool can wait for a silent database for ever, so the process has its own limit. */
+/** pg-boss and the pools can wait for a silent database for ever, so the process has its own limit. */
 const STOP_LIMIT_MS = 28_000;
 
 export interface WorkerOptions extends Pick<WorkerContext, "config" | "appKey" | "database"> {
@@ -114,11 +115,13 @@ async function start(options: StartOptions, stops: Stop[]): Promise<void> {
   log.info("the worker holds the lock");
   // The lock is free only after the last write has ended.
   stops.push(() => database.$client.end());
+  const jobsPool = openJobsPool(config);
+  stops.push(() => jobsPool.end());
 
   // Always, not only after a standby: the last holder may have lost its lock a moment ago (ADR-0004).
   await clock.wait(TAKEOVER_WAIT_MS, signal);
 
-  const jobs = await startJobs({ pool: database.$client, process: "worker", log });
+  const jobs = await startJobs({ pool: jobsPool, process: "worker", log });
   const stopJobs = () => jobs.stop({ timeoutMs: JOBS_STOP_MS });
   stops.push(stopJobs);
   signal.throwIfAborted();

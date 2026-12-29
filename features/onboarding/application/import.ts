@@ -186,8 +186,9 @@ type ImportOutcome<Run> =
  * "Start import" (R-005): apps with their slots, a run with an item for each, their jobs, the saved choices and
  * the status `active`, all or nothing. An import that is still running is returned, and nothing changes.
  *
- * The run holds every visible app that fits the choices, also one that was imported before, so its total is
- * that of the preview.
+ * The run holds every visible app that fits the choices, also one that was imported before. Before the first
+ * import nothing is hidden, so its total is that of the preview. Later the preview still counts hidden apps,
+ * and the run does not. A preview that is shown then would need a count of its own for them.
  */
 export function createStartImport<Run>(dependencies: ImportDependencies<Run>) {
   const { database, write, jobs, readRun, slotOfApp: slotOf, nextSlot: next } = dependencies;

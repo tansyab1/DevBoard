@@ -340,6 +340,16 @@ describe("start", () => {
     expect((await instance()).nextSlotNumber).toBe(4);
   });
 
+  test("after the first import the preview still counts a hidden app, and the run does not", async () => {
+    await grant(1, 3);
+    await world.setInstance({ status: "active" });
+    await later();
+    const hidden = { visibility: "hidden", hiddenAt: new Date() } as const;
+    await world.owner.update(apps).set(hidden).where(eq(apps.githubRepoId, 1));
+    expect(await preview()).toMatchObject({ willImport: 3, granted: 3 });
+    expect((await startImport()).total).toBe(2);
+  });
+
   test("with nothing to import nothing is stored", async () => {
     await grant(8, 1, { isFork: true });
     await grant(9, 1);

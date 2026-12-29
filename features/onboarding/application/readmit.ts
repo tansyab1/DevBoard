@@ -97,6 +97,9 @@ export function createReadmit<Run>(dependencies: ReadmitDependencies<Run>) {
  * The run that the contract wants in the answer. The app comes only with the reconcile, and an item needs an
  * app, so this run is over from the start. It is never active, so it holds up no import, no page shows its
  * progress, and it is no `import_completed`.
+ *
+ * The answer is thus `completed` with a total of 0. A page must not show that as "0 imported": the app arrives
+ * with the next reconcile.
  */
 async function storeEmptyRun(tx: LockedTransaction): Promise<string> {
   const [run] = await tx

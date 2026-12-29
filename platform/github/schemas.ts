@@ -2,6 +2,11 @@ import { z } from "zod";
 import type { RateLimitResource } from "@/platform/metrics/labels";
 
 const SECOND = 1_000;
+/**
+ * A wrong number must not stop the sync for good. No document gives a longest pause. The hourly limit
+ * resets within one hour, and a day leaves room for a secondary limit and for a clock that is wrong.
+ */
+const LONGEST_PAUSE_MS = 24 * 60 * 60 * SECOND;
 const FORBIDDEN = 403;
 const TOO_MANY_REQUESTS = 429;
 
@@ -23,19 +28,21 @@ export const rateLimitSchema = z.looseObject({
 /** The names of GraphQL errors, such as `NOT_FOUND`. Everything else could be a text of GitHub. */
 const ERROR_TYPE = /^[A-Z][A-Z_]{0,59}$/;
 
-/** An answer that lists errors. The messages are only searched, never kept. */
-const errorsSchema = z.looseObject({
-  message: z.string().catch(""),
-  errors: z
-    .array(z.looseObject({ type: z.string().catch(""), message: z.string().catch("") }))
-    .catch([]),
-});
-const readErrors = (body: unknown) =>
-  errorsSchema.safeParse(body).data ?? { message: "", errors: [] };
+const NO_ERROR = { type: "", message: "" };
+const errorSchema = z
+  .object({ type: z.string().catch(""), message: z.string().catch("") })
+  .catch(NO_ERROR);
 
-/** The types of the errors in a GraphQL answer, or `null` if it has no list of errors. */
+/** The errors that an answer lists, in any form. The messages are only searched, never kept. */
+function readErrors(body: unknown): readonly z.infer<typeof errorSchema>[] {
+  const listed = z.object({ errors: z.unknown() }).safeParse(body).data?.errors;
+  if (listed === undefined) return [];
+  return [listed].flat().map((error) => errorSchema.parse(error));
+}
+
+/** The types of the errors in a GraphQL answer, or `null` if it has none. */
 export function graphqlErrorTypes(body: unknown): readonly string[] | null {
-  const { errors } = readErrors(body);
+  const errors = readErrors(body);
   if (errors.length === 0) return null;
   return errors.map(({ type }) => type).filter((type) => ERROR_TYPE.test(type));
 }
@@ -66,10 +73,13 @@ function readNumber(headers: Headers, name: string): number | null {
   return /^\d{1,12}$/.test(text) ? Number(text) : null;
 }
 
+const notTooLate = (time: number, now: number): number => Math.min(time, now + LONGEST_PAUSE_MS);
+
 /** `null` if a number is missing, or if they are those of another limit. */
 export function readLimitNumbers(
   headers: Headers,
   resource: RateLimitResource,
+  now: number,
 ): LimitNumbers | null {
   if (headers.get("x-ratelimit-resource") !== RESOURCE_NAMES[resource]) return null;
   const limit = readNumber(headers, "x-ratelimit-limit");
@@ -77,7 +87,7 @@ export function readLimitNumbers(
   const remaining = readNumber(headers, "x-ratelimit-remaining");
   const reset = readNumber(headers, "x-ratelimit-reset");
   if (limit === null || used === null || remaining === null || reset === null) return null;
-  return { limit, used, remaining, resetAt: reset * SECOND };
+  return { limit, used, remaining, resetAt: notTooLate(reset * SECOND, now) };
 }
 
 /**
@@ -92,7 +102,8 @@ export function readRateLimitHit(
   body: unknown,
   now: number,
 ): RateLimitHit | null {
-  const { message, errors } = readErrors(body);
+  const errors = readErrors(body);
+  const { message } = errorSchema.parse(body);
   const texts = [message, ...errors.map((error) => error.message)];
   const isNamed =
     texts.some((text) => /rate limit/i.test(text)) ||
@@ -105,12 +116,13 @@ export function readRateLimitHit(
     : status === 200 && errors.length > 0 && isNamed;
   if (!isHit) return null;
 
-  if (retryAfter !== null) return { kind: "secondary", retryAt: now + retryAfter * SECOND };
+  if (retryAfter !== null)
+    return { kind: "secondary", retryAt: notTooLate(now + retryAfter * SECOND, now) };
   if (!isUsedUp) return { kind: "secondary", retryAt: null };
   const reset = readNumber(headers, "x-ratelimit-reset");
   return {
     kind: texts.some((text) => /secondary/i.test(text)) ? "secondary" : "primary",
-    retryAt: reset === null ? null : reset * SECOND,
+    retryAt: reset === null ? null : notTooLate(reset * SECOND, now),
   };
 }
 
@@ -121,11 +133,21 @@ export function readRequestId(headers: Headers): string | undefined {
 }
 
 /**
- * The query parameters of the next page, from the `link` header. They are to be added to those of the
- * request, because some lists count pages and others name the last item. `null` on the last page.
+ * The parameters that say where a page starts. Nothing else of a link is taken over:
+ * https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api#using-link-headers
  */
-export function readNextPage(headers: Headers): Readonly<Record<string, string>> | null {
-  const address = /<([^<>]+)>; rel="next"/.exec(headers.get("link") ?? "")?.[1] ?? "";
-  const url = URL.parse(address);
-  return url && Object.fromEntries(url.searchParams);
+const PAGING_KEYS: ReadonlySet<string> = new Set(["page", "before", "after", "since"]);
+
+/**
+ * Where the next page starts, from the `link` header, to be added to the parameters of the request.
+ * `null` on the last page. `undefined`: there is a next page, but the header does not say where.
+ */
+export function readNextPage(
+  headers: Headers,
+): Readonly<Record<string, string>> | null | undefined {
+  const address = /<([^<>]*)>; rel="next"/.exec(headers.get("link") ?? "")?.[1];
+  if (address === undefined) return null;
+  const parameters = [...(URL.parse(address)?.searchParams ?? [])];
+  const place = parameters.filter(([name]) => PAGING_KEYS.has(name));
+  return place.length === 0 ? undefined : Object.fromEntries(place);
 }

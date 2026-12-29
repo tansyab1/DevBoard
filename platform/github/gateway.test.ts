@@ -326,7 +326,7 @@ describe("retries", () => {
     const change = { purpose: "revoke", schema: noContentSchema, credential: token } as const;
     await failureOf(gateway().rest({ ...change, route: "DELETE /installation/token" }));
     await failureOf(
-      gateway().rest({ ...change, route: "POST /app/installations/{id}/access_tokens" }),
+      gateway().rest({ ...change, route: "POST /app/installations/1/access_tokens" }),
     );
     expect(sent()).toBe(2);
   });

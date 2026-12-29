@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { readLimitNumbers, readNextPage, readRequestId } from "./schemas";
 
+const NOW = 1_798_545_600_000;
 const NUMBERS = {
   "x-ratelimit-resource": "core",
   "x-ratelimit-limit": "5000",
@@ -12,10 +13,10 @@ const NUMBERS = {
 describe("the numbers of the limit", () => {
   test("they are read for the limit that was asked about", () => {
     const expected = { limit: 5_000, used: 12, remaining: 4_988, resetAt: 1_798_549_200_000 };
-    expect(readLimitNumbers(new Headers(NUMBERS), "rest")).toEqual(expected);
-    expect(readLimitNumbers(new Headers(NUMBERS), "graphql")).toBeNull();
+    expect(readLimitNumbers(new Headers(NUMBERS), "rest", NOW)).toEqual(expected);
+    expect(readLimitNumbers(new Headers(NUMBERS), "graphql", NOW)).toBeNull();
     const other = new Headers({ ...NUMBERS, "x-ratelimit-resource": "graphql" });
-    expect(readLimitNumbers(other, "graphql")).toEqual(expected);
+    expect(readLimitNumbers(other, "graphql", NOW)).toEqual(expected);
   });
 
   test.each([
@@ -25,8 +26,13 @@ describe("the numbers of the limit", () => {
     { "x-ratelimit-remaining": "" },
     { "x-ratelimit-reset": "1e9" },
   ])("numbers of another limit, or that are none, are left out (%o)", (wrong) => {
-    expect(readLimitNumbers(new Headers({ ...NUMBERS, ...wrong }), "rest")).toBeNull();
+    expect(readLimitNumbers(new Headers({ ...NUMBERS, ...wrong }), "rest", NOW)).toBeNull();
   });
+});
+
+test("a reset is never later than a day from now", () => {
+  const headers = new Headers({ ...NUMBERS, "x-ratelimit-reset": "999999999999" });
+  expect(readLimitNumbers(headers, "rest", 0)?.resetAt).toBe(86_400_000);
 });
 
 describe("the next page", () => {
@@ -34,15 +40,12 @@ describe("the next page", () => {
 
   test("its parameters come from the link header", () => {
     const link = `<https://api.github.com/x?page=1>; rel="prev", <${next}>; rel="next", <https://api.github.com/x?page=9>; rel="last"`;
-    expect(readNextPage(new Headers({ link }))).toEqual({ per_page: "1", page: "2", after: "x" });
+    expect(readNextPage(new Headers({ link }))).toEqual({ page: "2", after: "x" });
   });
 
-  test.each(["", `<${next}>; rel="last"`, '<no address>; rel="next"'])(
-    "the last page has none (%s)",
-    (link) => {
-      expect(readNextPage(new Headers({ link }))).toBeNull();
-    },
-  );
+  test.each(["", `<${next}>; rel="last"`])("the last page has none (%s)", (link) => {
+    expect(readNextPage(new Headers({ link }))).toBeNull();
+  });
 });
 
 test("the ID of a request has a fixed form", () => {

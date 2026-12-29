@@ -453,10 +453,25 @@ describe("after Scope found that the connection has ended", () => {
 describe("the connection error of the last sync, with the link to the App settings", () => {
   const failed = { lastSyncError: "connection_error" } as const;
 
-  it("while connected: the error, the link and the way on, but no step by itself", async () => {
+  it("does not stop the way to Scope when the installation is found", async () => {
     await open(connection("checking"));
     is("connected", { ...failed, manageUrl: REGISTRATION });
     await wait(2_000);
+
+    expect(push).toHaveBeenCalledExactlyOnceWith("/onboarding?step=scope");
+  });
+
+  it.each(["suspended", "excess_permissions", "not_installed"] as const)(
+    "%s with the error does not go on",
+    async (name) => {
+      await open(connection(name, failed), { isReturn: true });
+      await wait(20_000);
+      expect(push).not.toHaveBeenCalled();
+    },
+  );
+
+  it("while connected: the error, the link and the way on", async () => {
+    await open(connection("connected", { ...failed, manageUrl: REGISTRATION }));
 
     expect(status()).toHaveTextContent(SYNC_ERROR);
     expect(link(SETTINGS_LINK)).toHaveAttribute("href", REGISTRATION);
@@ -473,11 +488,8 @@ describe("the connection error of the last sync, with the link to the App settin
     expect(status()).toHaveTextContent("GitHub App installed");
   });
 
-  it("goes on after the way back from GitHub as soon as the error is gone", async () => {
+  it("does not stop the way to Scope after the way back from GitHub", async () => {
     await open(connection("connected", { ...failed, manageUrl: REGISTRATION }), { isReturn: true });
-    expect(push).not.toHaveBeenCalled();
-    is("connected");
-    await wait(10_000);
 
     expect(push).toHaveBeenCalledExactlyOnceWith("/onboarding?step=scope");
   });

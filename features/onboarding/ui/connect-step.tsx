@@ -195,7 +195,7 @@ export function ConnectStep({ initial, ...props }: ConnectStepProps) {
 
   // The check of a return can end before the page has the first state.
   const hasArrived = before !== undefined || isReturn;
-  const goesOn = status === "connected" && hasArrived && !hasSyncError;
+  const goesOn = status === "connected" && hasArrived;
   useEffect(() => {
     if (goesOn) router.push(NEXT_STEP);
   }, [goesOn, router]);

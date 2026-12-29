@@ -1,6 +1,7 @@
 import "server-only";
 import type { RateLimitGroup } from "@/platform/logging/security-events";
 import type { paths } from "./api-types.gen";
+import { UNKNOWN_CLIENT } from "./client-ip";
 
 /** Requests per minute and client (architecture §8). */
 export const RATE_LIMITS: Readonly<Record<RateLimitGroup, number>> = {
@@ -15,7 +16,7 @@ export const RATE_LIMITS: Readonly<Record<RateLimitGroup, number>> = {
 
 const SECOND_MS = 1_000;
 const WINDOW_MS = 60 * SECOND_MS;
-/** For each counter. An entry holds at most as many times as the limit of its counter. */
+/** For each counter and kind of client. An entry holds at most as many times as the limit of its counter. */
 const MAX_CLIENTS = 5_000;
 
 type RouteGroups = Readonly<Record<"read" | "change", RateLimitGroup>>;
@@ -79,6 +80,14 @@ export function rateLimitCounterOf(route: keyof paths, method: string): RateLimi
 const limitOf = (counter: RateLimitCounter): number =>
   RATE_LIMITS[counter === "probes" || counter === "pages" ? "reads" : counter];
 
+type ClientKind = "ipv4" | "ipv6" | "unknown";
+
+/** Reads the kind from a key of `clientKeyFrom()`, which writes a mapped IPv4 address as IPv4. */
+function kindOf(client: string): ClientKind {
+  if (client === UNKNOWN_CLIENT) return "unknown";
+  return client.includes(":") ? "ipv6" : "ipv4";
+}
+
 interface Counters {
   /** Times of the accepted requests of each client. The client with the oldest last one is first. */
   readonly clients: Map<string, readonly number[]>;
@@ -87,7 +96,10 @@ interface Counters {
 }
 
 export interface RateLimiter {
-  /** Counts a request and returns `undefined`, or refuses it and returns the seconds to wait. */
+  /**
+   * Counts a request and returns `undefined`, or refuses it and returns the seconds to wait. `client` is
+   * a key of `clientKeyFrom()`.
+   */
   readonly take: (counter: RateLimitCounter, client: string) => number | undefined;
   /** The number of clients that are remembered, in all counters. */
   readonly size: () => number;
@@ -98,17 +110,19 @@ export interface RateLimiter {
  * than the limit.
  *
  * A full store forgets nobody early, because that would give a client its requests back. New clients
- * share one counter instead, until entries are a minute old.
+ * share one counter instead, until entries are a minute old. IPv4, IPv6 and clients without a trusted
+ * address have separate stores, so a flood over one kind cannot block new clients of another.
  */
 export function createRateLimiter({
   now = () => performance.now(),
   maxClients = MAX_CLIENTS,
 }: { readonly now?: () => number; readonly maxClients?: number } = {}): RateLimiter {
-  const stores = new Map<RateLimitCounter, Counters>();
+  const stores = new Map<`${RateLimitCounter} ${ClientKind}`, Counters>();
 
-  const countersOf = (counter: RateLimitCounter): Counters => {
-    const counters = stores.get(counter) ?? { clients: new Map(), shared: [] };
-    stores.set(counter, counters);
+  const countersOf = (counter: RateLimitCounter, client: string): Counters => {
+    const store = `${counter} ${kindOf(client)}` as const;
+    const counters = stores.get(store) ?? { clients: new Map(), shared: [] };
+    stores.set(store, counters);
     return counters;
   };
 
@@ -116,7 +130,7 @@ export function createRateLimiter({
     take(counter, client) {
       const time = now();
       const isRecent = (accepted: number) => time - accepted < WINDOW_MS;
-      const counters = countersOf(counter);
+      const counters = countersOf(counter, client);
       const { clients } = counters;
       forgetOld(clients, isRecent);
 

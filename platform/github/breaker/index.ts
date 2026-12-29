@@ -1,5 +1,7 @@
-import type { CreateBreaker, GithubRequest, Purpose, Suspicion } from "../gateway";
-import { testGithub, type TestResult } from "./github-test";
+import type { CreateBreaker, GithubRequest, Purpose, Repository, Suspicion } from "../gateway";
+import { withDeadline } from "./deadline";
+import { testAgain, testFirst, type TestResult } from "./github-test";
+import { createWrites } from "./writes";
 
 const PAUSE_MS = 30_000;
 
@@ -19,6 +21,8 @@ const IS_PAUSED: Readonly<Record<Purpose, boolean>> = {
 interface FirstTest {
   /** The earliest of all failures that wait for this test. */
   failedAt: number;
+  /** Their repositories. */
+  waiting: readonly Repository[];
   readonly result: Promise<"closed" | "open">;
 }
 
@@ -28,84 +32,110 @@ const kindOf = (request: GithubRequest): string =>
 /**
  * Pauses the sync while GitHub is out, fully or for one kind of request (R-032, ADR-0005). It is closed at
  * the start of a process, and all of its state is in memory. Time, chance and requests come from outside.
+ *
+ * `test()` never fails. It also gives `open`, although the breaker stays closed, if the test could not be
+ * made: then nobody knows whose failure it was, so it counts for no app (rule 2).
  */
 export const createBreaker: CreateBreaker = (options) => {
-  const { clock, log, onResume, pauses, probe } = options;
-  let isOpen = false;
+  const { clock, log, onResume, pauses } = options;
+  const probe = withDeadline(options.probe, clock);
+  const testOptions = { probe, random: options.random };
+  const store = createWrites(options);
   /** By kind of request, because an answer to another kind says nothing. */
   const firstTests = new Map<string, FirstTest>();
-  let stored = Promise.resolve();
+  let isOpen = false;
+  let openings = 0;
+  let lastEndedAt = -Infinity;
 
-  /** Keeps the order. The breaker does not wait for the database, which may be out too. */
-  function store(write: () => Promise<void>): void {
-    stored = stored.then(write).catch((error: unknown) => {
-      log.error("A pause of the sync was not stored", {}, error);
-    });
-  }
-
-  /** The fallback stands for a test that could not be made, for example because the database is out. */
-  async function orElse<T>(work: Promise<T>, fallback: T): Promise<T> {
+  /** `undefined`: the test could not be made, for example because the database is out. */
+  async function tryTest<T>(test: () => Promise<T>): Promise<T | undefined> {
     try {
-      return await work;
+      return await test();
     } catch (error) {
       log.error("A test of GitHub could not be made", {}, error);
-      return fallback;
+      return undefined;
     }
   }
 
+  /** `false`: the worker stops. Never fails, so it can run beside other work. */
+  const hasWaited = (ms: number): Promise<boolean> =>
+    clock.wait(ms).then(
+      () => true,
+      () => false,
+    );
+
   /** From the test that opened the breaker to the first answer. */
-  async function pause(request: GithubRequest, failedAt: number, first: TestResult): Promise<void> {
+  async function pause(request: GithubRequest, startedAt: number, first: TestResult) {
     let kind: "outage" | "outage_partial" | undefined;
-    let result = first;
-    while (!result.isAnswered) {
-      const nextTestAt = clock.now() + PAUSE_MS;
-      const isPartial = result.isRateLimitAnswered ?? (await orElse(probe.askRateLimit(), false));
+    let result: TestResult | undefined = first;
+    while (!result?.isAnswered) {
+      // Runs beside the next question, and needs no wall clock, which can jump.
+      const pauseEnd = hasWaited(PAUSE_MS);
+      // A test that could not be made says nothing about GitHub, so it does not make the pause partial.
+      const isPartial =
+        result && (result.isRateLimitAnswered ?? (await tryTest(() => probe.askRateLimit())));
       if (kind === undefined) {
         const startedKind = isPartial ? "outage_partial" : "outage";
         kind = startedKind;
-        store(() => pauses.started(startedKind, new Date(failedAt)));
+        store(() => pauses.started(startedKind, new Date(startedAt)));
       } else if (isPartial && kind === "outage") {
         kind = "outage_partial";
         store(() => pauses.becamePartial());
       }
-      await clock.wait(Math.max(0, nextTestAt - clock.now()));
-      // A test that could not be made says nothing about GitHub, so it does not make the pause partial.
-      result = await orElse(testGithub(options, request, "repeated"), {
-        isAnswered: false,
-        isRateLimitAnswered: false,
-      });
+      if (!(await pauseEnd)) return close(startedAt);
+      result = await tryTest(() => testAgain(testOptions, request));
     }
-    const endedAt = new Date(clock.now());
-    isOpen = false;
-    store(() => pauses.ended("outage", endedAt));
+    close(startedAt);
     log.info("GitHub answers again, and the sync goes on");
-    onResume();
+    try {
+      onResume();
+    } catch (error) {
+      log.error("The tick after a pause did not start", {}, error);
+    }
   }
 
-  async function testFirst(request: GithubRequest, failedAt: () => number) {
-    const result = await testGithub(options, request, "first");
+  function close(startedAt: number): void {
+    // The database refuses a row that ends before it starts, as after a jump of the wall clock.
+    const endedAt = Math.max(clock.now(), startedAt);
+    lastEndedAt = endedAt;
+    isOpen = false;
+    store(() => pauses.ended("outage", new Date(endedAt)));
+  }
+
+  async function runFirst(
+    request: GithubRequest,
+    getOwn: () => FirstTest,
+  ): Promise<"closed" | "open"> {
+    const openingsBefore = openings;
+    const result = await tryTest(() => testFirst(testOptions, request, () => getOwn().waiting));
     // Another kind of request may have opened it meanwhile. That pause ends this sync too.
-    if (!isOpen && !result.isAnswered) {
-      isOpen = true;
-      log.warn("GitHub does not answer, and the sync pauses", { kind: kindOf(request) });
-      void pause(request, failedAt(), result);
-    }
-    return isOpen ? "open" : "closed";
+    if (!result || isOpen) return "open";
+    if (result.isAnswered) return "closed";
+    // If that pause is over already, the missing answers are from before its end, and prove nothing now.
+    if (openings !== openingsBefore) return "open";
+    isOpen = true;
+    openings++;
+    log.warn("GitHub does not answer, and the sync pauses", { kind: kindOf(request) });
+    void pause(request, Math.max(getOwn().failedAt, lastEndedAt), result);
+    return "open";
   }
 
   function test({ request, failedAt }: Suspicion): Promise<"closed" | "open"> {
     if (isOpen) return Promise.resolve("open");
     const kind = kindOf(request);
+    const waiting = request.repository ? [request.repository] : [];
     const running = firstTests.get(kind);
     if (running) {
       running.failedAt = Math.min(running.failedAt, failedAt);
+      running.waiting = [...running.waiting, ...waiting];
       return running.result;
     }
     // The signal ends the sync that failed. The tests go on for others, and after it.
     const repeatable = { ...request, signal: undefined };
     const own: FirstTest = {
       failedAt,
-      result: testFirst(repeatable, () => own.failedAt).finally(() => firstTests.delete(kind)),
+      waiting,
+      result: runFirst(repeatable, () => own).finally(() => firstTests.delete(kind)),
     };
     firstTests.set(kind, own);
     return own.result;

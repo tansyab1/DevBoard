@@ -193,3 +193,81 @@ test("one line, two or three, and stacked: the toolbar fits at every width", asy
     expect(box?.height, `at ${width} px`).toBeLessThanOrEqual(height);
   }
 });
+
+test("the field shows one clear button, also where the browser has its own", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 1);
+  await page.goto("/?q=a");
+  await expect(main(page).getByRole("button", { name: "Clear search" }).first()).toBeVisible();
+  const box = await field(page).boundingBox();
+  if (!box) throw new Error("The field does not show.");
+  // Between the text and our own button. No script can read the style of the part that the browser draws.
+  const clip = { x: box.x + box.width - 76, y: box.y + 4, width: 40, height: box.height - 8 };
+  const asSearch = await page.screenshot({ clip });
+  await field(page).evaluate((input: HTMLInputElement) => (input.type = "text"));
+  expect(asSearch.equals(await page.screenshot({ clip }))).toBe(true);
+});
+
+/** A name in the part with the menu of "Sort by". */
+const MENU_CODE = "select-scroll-up-button";
+
+test("Sort by works before its menu is there, and the menu opens with the first click", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 12);
+  const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
+  const asked = Promise.withResolvers<undefined>();
+  await page.route("**/_next/static/chunks/*.js", async (route) => {
+    const answer = await route.fetch();
+    if ((await answer.text()).includes(MENU_CODE)) {
+      asked.resolve(undefined);
+      await released;
+    }
+    await route.fulfill({ response: answer }).catch(() => undefined);
+  });
+  await page.goto("/");
+  await asked.promise;
+  const sort = main(page).getByRole("combobox", { name: "Sort by" });
+  const before = await sort.boundingBox();
+  await sort.selectOption("Name");
+  await expect.poll(() => search(page)).toBe("?sort=name");
+  await sort.focus();
+  release(undefined);
+  await page.waitForLoadState("networkidle");
+  await expect(sort).toBeFocused();
+  expect(await sort.evaluate(({ tagName }) => tagName)).toBe("SELECT");
+
+  await field(page).focus();
+  await expect.poll(() => sort.evaluate(({ tagName }) => tagName)).toBe("BUTTON");
+  await expect(field(page)).toBeFocused();
+  await expect(sort).toHaveText("Name");
+  // Nothing moves.
+  expect(await sort.boundingBox()).toEqual(before);
+  await sort.click();
+  await page.getByRole("option", { name: "Last activity" }).click();
+  await expect.poll(() => search(page)).toBe("?sort=activity");
+  await expect(sort).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: "Last activity" })).toBeFocused();
+});
+
+test("Sort by works when its menu never loads", async ({ page, stack }) => {
+  await storeApps(stack, 12);
+  const refused = Promise.withResolvers<undefined>();
+  await page.route("**/_next/static/chunks/*.js", async (route) => {
+    const answer = await route.fetch();
+    if (!(await answer.text()).includes(MENU_CODE)) return route.fulfill({ response: answer });
+    await route.abort();
+    refused.resolve(undefined);
+  });
+  await page.goto("/");
+  await refused.promise;
+  const sort = main(page).getByRole("combobox", { name: "Sort by" });
+  await sort.selectOption("Name");
+  await expect.poll(() => search(page)).toBe("?sort=name");
+  await page.goBack();
+  await expect(sort).toHaveValue("attention");
+});

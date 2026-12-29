@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { hydrateRoot } from "react-dom/client";
@@ -266,6 +266,9 @@ describe("status and sort", () => {
 
   it("offers every sort in the menu", async () => {
     show("/");
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Sort by" })).toBeInstanceOf(HTMLButtonElement),
+    );
     screen.getByRole("combobox", { name: "Sort by" }).focus();
     await user.keyboard("{Enter}");
     expect(screen.getAllByRole("option").map(({ textContent }) => textContent)).toEqual([
@@ -407,6 +410,22 @@ describe("while the apps load", () => {
     expect(field()).toHaveValue("note");
     expect(field()).toHaveFocus();
     expect(names()).toEqual(["notes"]);
+  });
+
+  test.each([
+    ["radio", "All"],
+    ["combobox", "Sort by"],
+    ["switch", "Full descriptions"],
+    ["radio", "Table"],
+  ])("so does the focus on another control: %s %s", (role, name) => {
+    window.history.pushState(null, "", "/");
+    const { rerender } = renderInTheme("light", <div key="loading">{page(undefined)}</div>);
+    const control = () => screen.getByRole(role, { name: new RegExp(`^${name}`) });
+    act(() => control().focus());
+    const before = control();
+    rerender(<div key="loaded">{page(APPS)}</div>);
+    expect(control()).not.toBe(before);
+    expect(control()).toHaveFocus();
   });
 
   it("a later toolbar does not take the focus", async () => {

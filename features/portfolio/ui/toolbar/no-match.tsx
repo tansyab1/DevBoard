@@ -5,6 +5,12 @@ import { EmptyState } from "@/components/devboard/empty-state";
 import { Button } from "@/components/ui/button";
 import type { UrlState } from "../../domain/url-state";
 
+/**
+ * An assumption, to be confirmed by the user: no text is approved for a heading over "No apps match …". This
+ * is the one of the empty overview.
+ */
+const HEADING = "overview.empty.heading";
+
 export interface NoMatchProps {
   state: UrlState;
   onClearSearch: () => void;
@@ -31,7 +37,7 @@ export function NoMatch({ state, onClearSearch, onClearFilters }: NoMatchProps) 
       </h2>
       <EmptyState
         icon={SearchXIcon}
-        title={t("overview.empty.heading")}
+        title={t(HEADING)}
         description={reason()}
         headingLevel={3}
         actions={

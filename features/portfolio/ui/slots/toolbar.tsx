@@ -9,6 +9,7 @@ import { ResultCount } from "../toolbar/result-count";
 import { SearchField } from "../toolbar/search-field";
 import { selectApps } from "../toolbar/select-apps";
 import { StatusFilter } from "../toolbar/status-filter";
+import { useFocusHandover } from "../toolbar/use-focus-handover";
 import { useUrlState } from "../toolbar/use-url-state";
 
 export interface ToolbarProps {
@@ -24,6 +25,8 @@ export function Toolbar({ apps, children }: ToolbarProps): ReactNode {
   const { state, store } = useUrlState();
   const look = useListLook();
   const fieldRef = useRef<HTMLInputElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useFocusHandover(toolbarRef);
   const shown = useMemo(() => selectApps(apps ?? [], state), [apps, state]);
 
   // The button that was pressed goes with the text around it.
@@ -40,7 +43,10 @@ export function Toolbar({ apps, children }: ToolbarProps): ReactNode {
 
   return (
     <>
-      <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-x-4">
+      <div
+        ref={toolbarRef}
+        className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-x-4"
+      >
         <SearchField
           fieldRef={fieldRef}
           query={state.query}

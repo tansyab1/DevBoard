@@ -24,7 +24,10 @@ const ICONS: Partial<Record<Status, LucideIcon>> = {
 };
 
 export interface StatusFilterProps {
-  /** Every visible app, also those that a filter hides. Nothing while they load. */
+  /**
+   * Every visible app, for the counts: how many apps have a status, whatever the text of the search is. The
+   * UX spec only asks for "a count". Nothing while the apps load.
+   */
   apps: readonly OverviewApp[] | undefined;
   status: Status;
   onChoose: (status: Status) => void;

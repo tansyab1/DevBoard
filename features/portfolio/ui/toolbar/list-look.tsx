@@ -9,7 +9,12 @@ import { useRemembered } from "./use-remembered";
 
 type Layout = OverviewView["layout"];
 
-/** How the list looks. It is not in the address, because it belongs to the browser and not to the link. */
+/**
+ * How the list looks. It is not in the address, because it belongs to the browser and not to the link.
+ *
+ * Limit: the server does not know the choice and sends the default. An owner who has chosen another look
+ * sees the list change once, right after the page has loaded.
+ */
 export function useListLook() {
   const [layout, setLayout] = useRemembered<Layout>(
     "devboard_overview_layout",

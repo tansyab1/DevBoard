@@ -5,7 +5,7 @@
 | Author | spec-author subagent |
 | Date | 2026-12-23, rewritten 2026-12-24 |
 | Type | tech change (rules of approved ADRs). The part "Decided" follows the PRD change in `openspec/changes/v1-scope-decisions/` |
-| Status | **RF-1 to RF-4 and A-SP2 accepted** by the user on 2026-12-29 (§9). The six gaps "closed in any case" still await review. The approved documents are not edited yet |
+| Status | **RF-1 to RF-4 and A-SP2 accepted** by the user on 2026-12-29 (§9). The six gaps "closed in any case" still await review. The approved documents hold RF-1 to RF-4 since 2026-12-29 |
 
 ## Summary for the user
 **What you are asked to decide:** four technical changes, RF-1 to RF-4. Each can be accepted or rejected alone.
@@ -324,9 +324,10 @@ Scenario: The deadline is checked with the wall clock
 ```
 
 ## 7. Tasks (draft)
-- [ ] User decides on RF-1 to RF-4, with A-SP2
+- [x] User decides on RF-1 to RF-4, with A-SP2
 - [ ] User reviews the wording of the decided part, and A-SP9 to A-SP12
-- [ ] After acceptance: update the sentences of §2 in the ADRs and in architecture §6 and §7
+- [x] After acceptance: update the sentences of RF-1 to RF-4 in the ADRs and in architecture §6
+- [ ] The sentences of the "Decided part" in ADR-0003 and architecture §6 and §7, after the review of the wording
 - [ ] T-055 repeats the tables of §3 with the real code. If a run within 10% passes 15 minutes: stop and report
 
 ## 8. Risks & rollback

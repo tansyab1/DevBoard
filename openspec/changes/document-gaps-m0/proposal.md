@@ -5,7 +5,7 @@
 | Author | architect subagent |
 | Date | 2026-12-24 |
 | Type | tech change (approved documents catch up with the build) and four choices |
-| Status | **Accepted** by the user on 2026-12-29, all items, with corrections to F-22, F-20, E-6 and DG-5 (§8). The approved documents are not edited yet |
+| Status | **Accepted** by the user on 2026-12-29, all items, with corrections to F-22, F-20, E-6 and DG-5 (§8). The approved documents hold the texts since 2026-12-29. The code follows with T-159 and T-161 to T-167 |
 
 Checked against `build/devboard` at `5cc8864`. Line numbers refer to that commit.
 
@@ -228,13 +228,13 @@ Scenario: A flood over IPv6
 
 ## 6. Tasks (draft)
 After the decision, for the accepted items only:
-- [ ] Edit the approved texts, through the stages of §4
-- [ ] A-16 and A-17: change `specs/api/openapi.yaml`, then generate the types again
-- [ ] A-25: correct the comment in `drizzle.config.ts`
-- [ ] DG-4: a new small task for `platform/http/rate-limit.ts` and its test. T-015, which owned them, is done. The file is critical code, so 100% of its lines and branches need tests
-- [ ] C-2: a note for T-029 in `specs/tasks.md`
-- [ ] C-1: add the solution of T-026 to this proposal, then ask the user
-- [ ] Close the rows of `docs/reports/implementation-report.md` §7
+- [x] Edit the approved texts, through the stages of §4
+- [x] A-16 and A-17: change `specs/api/openapi.yaml`, then generate the types again
+- [x] A-25: correct the comment in `drizzle.config.ts`
+- [ ] DG-4: a new small task for `platform/http/rate-limit.ts` and its test. T-015, which owned them, is done. The file is critical code, so 100% of its lines and branches need tests (T-161)
+- [ ] C-2: a note for T-029 in `specs/tasks.md`. T-029 is done, so the note would come too late
+- [x] C-1: add the solution of T-026 to this proposal, then ask the user (E-1 in §9)
+- [x] Close the rows of `docs/reports/implementation-report.md` §7
 
 ## 7. Risks & rollback
 - **Accepting group A in one go** can hide a row that you would decide in another way. The rows with an effect that you can notice are A-6, A-8, A-13, A-18, A-20 and A-23.
@@ -477,13 +477,13 @@ Scenario: A table with seven columns at 320 px
 
 ### Tasks (draft)
 After the decision, for the accepted items only:
-- [ ] Edit the approved texts, through the stages above
-- [ ] E-1: tests and rules in `specs/tasks.md` for T-049 (order, all pages, errors), T-052 (validator) and T-053 (limit, full pass, missing items)
-- [ ] E-2: the two columns, in `0003_content` or in a new small task before T-052
-- [ ] E-3 and E-4: add `messages/en.json` and `prose.tsx` to the files of T-081
-- [ ] E-5: `500` in `specs/api/openapi.yaml`, and the route kit in the files of T-059
-- [ ] E-6: one more test for T-029
-- [ ] DG-5: the box in T-050, the rules in `prose.tsx`
+- [x] Edit the approved texts, through the stages above
+- [x] E-1: tests and rules in `specs/tasks.md` for T-049 (order, all pages, errors), T-052 (validator) and T-053 (limit, full pass, missing items)
+- [ ] E-2: the two columns, in `0003_content` or in a new small task before T-052 (T-162)
+- [ ] E-3 and E-4: `messages/en.json` and `prose.tsx`. They went to a new task, T-167, and not to T-081, because T-062 needs the texts earlier and T-082, T-084 and T-090 run beside T-081
+- [x] E-5: `500` in `specs/api/openapi.yaml`, and the route kit in the files of T-059
+- [x] E-6: one more test for T-029 (`tests/integration/sessions.test.ts`)
+- [ ] DG-5: the box and the rules in `prose.tsx` (T-164, because T-050 is merged)
 
 ### Risks and what was not verified
 - **E-1:** how long GitHub's GraphQL can be behind its REST answers is not documented on the pages read. The 10 minutes are a choice, not a measured value. T-136, the live check, can measure it.
@@ -685,13 +685,13 @@ Scenario: A file uses up the memory
 
 ### Tasks (draft)
 After the decision, for the accepted rows only:
-- [ ] Edit the approved texts, through the stages above
-- [ ] F-14 and F-15: `.env.example`, and `COMPOSE_FILE` in the list `COMPOSE_ONLY` of `platform/config/config.test.ts`
-- [ ] F-6: `compose.yaml` in the files of T-038
-- [ ] F-17: limits in `compose.yaml`, after the load tests
-- [ ] F-20: `eslint.config.mjs`
-- [ ] F-23: `thread.ts`, `render.worker.ts` and their tests, before the first release
-- [ ] F-25: one line in `pipeline.ts`, two texts in `messages/en.json`
+- [x] Edit the approved texts, through the stages above
+- [x] F-14 and F-15: `.env.example`, and `COMPOSE_FILE` in the list `COMPOSE_ONLY` of `platform/config/config.test.ts`
+- [ ] F-6 and F-7: `compose.yaml` and the connections of pg-boss (T-165, because T-038 and T-040 are done)
+- [ ] F-17: limits in `compose.yaml`, after the load tests (T-166)
+- [x] F-20: `eslint.config.mjs`
+- [ ] F-23: `thread.ts`, `render.worker.ts` and their tests, before the first release (T-163)
+- [ ] F-25: one line in `pipeline.ts` (T-163), two texts in `messages/en.json` (T-167)
 
 ### Not verified
 - **The spike's results** were taken from its document and not repeated. `docker stop` on the worker was not tried there either.
@@ -847,8 +847,8 @@ Scenario: The result is asked for while the deletion waits
 
 ### Tasks of DG-6 (draft)
 After the decision, if it is accepted:
-- [ ] Edit the approved texts, through the stages above
-- [ ] Add the new task to `specs/tasks.md`, before T-045
+- [x] Edit the approved texts, through the stages above
+- [x] Add the new task to `specs/tasks.md`, before T-045 (T-159, which does the next two points)
 - [ ] First the tests: the first four scenarios in `tests/integration/instance-lock.test.ts`, the first one also through `DELETE /api/v1/sessions`. The first must fail with today's code
 - [ ] `LOCK TABLE` in `deleteWithLock()`. A wait that ends there gives `InstanceLockTimeoutError`, like the wait for the row. Correct the comment of the function
 - [ ] The last scenario in the tests of T-110

@@ -50,7 +50,7 @@ The ranking is this stage's reading of the PRD. Accessibility is a fixed require
 | NFR-8 Privacy | No issue bodies, no stargazer identities requested or stored, no telemetry, purge and revoke by cascade (ADR-0007), no path or query in any log (§8) | SR-8, SR-15, network capture |
 | NFR-9 Availability | Separate processes, cached reads, stale banner, per-app failure state (ADR-0004, 0008) | Outage test with GitHub blocked: cached pages work, and the banner appears once data is over 30 minutes old |
 | NFR-10 Integrity | Upserts by GitHub ID, delivery-ID deduplication, `sync_generation` guard, up and down migrations (ADR-0007) | Repeat-sync and restart tests |
-| NFR-11 Localization | next-intl with one `en` catalogue, UTF-8 throughout, `Intl` dates in the browser's time zone | Unit tests with Vietnamese text |
+| NFR-11 Localization | next-intl with one `en` catalogue, UTF-8 throughout, dates in British English (`en-GB`), in the browser's time zone | Unit tests with Vietnamese text |
 | NFR-12 Compatibility | Playwright on Chromium, Firefox and WebKit, 320 to 1440 px | E2E matrix |
 | NFR-13 Operability | Compose file, validated environment, health endpoints, JSON logs, worker metrics (ADR-0008) | Clean-machine start test over local HTTPS (§9) |
 | NFR-14 Maintainability | Rules in §5, pinned Actions, dependency audit | CI |
@@ -207,10 +207,10 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 | `github_connection` | `installation_id`, `account_id`, `repository_selection`, `permissions`, `status` | One row. No token |
 | `granted_repositories` | `github_repo_id`, `full_name`, `is_private`, `is_fork`, `is_archived` | For the import preview. Never holds a purged repository |
 | `excluded_repositories` | `github_repo_id` | One column only (FR-4, A-UX10) |
-| `apps` | `id` (UUID), `github_repo_id`, `owner_login`, `name`, `is_private`, description, topics, licence, counts, last commit, `config_status`, `config_links`, `visibility`, `hidden_at`, `sync_generation`, `last_synced_at` (start time of the stored sync), `next_sync_at`, `sync_slot`, `consecutive_failures`, `last_error_code` | Unique `github_repo_id`. Unique `(owner_login, name)`, case-insensitive. `(visibility, next_sync_at)` |
+| `apps` | `id` (UUID), `github_repo_id`, `owner_login`, `name`, `is_private`, `is_archived`, description, `homepage_url`, topics, licence, counts (stars, forks, open issues, `contributors`, `commits`; empty until they are read), last commit, `config_status`, `config_links`, `visibility`, `hidden_at`, `sync_generation`, `last_synced_at` (start time of the stored sync; also the limit for reading issues and pull requests, ADR-0005), `last_attempt_at` (start of the last attempt, successful or not; the order of the tick), `last_full_sync_at` (last daily full pass), `next_sync_at`, `sync_slot`, `consecutive_failures`, `last_error_code` | Unique `github_repo_id`. Unique `(owner_login, name)`, case-insensitive. `(visibility, next_sync_at)` |
 | `repo_documents` | `app_id`, `path`, `blob_sha`, `byte_size`, `source`, `html`, `parsed`, `renderer_version`, `warning_code` | Unique `(app_id, path)` |
 | `milestones` | `app_id`, `number`, `title`, `progress`, `due_on`, `url` | Open milestones only |
-| `releases` | `app_id`, `github_release_id`, `tag`, `published_at`, `is_prerelease`, `notes_source`, `notes_html`, `url` | `(app_id, published_at DESC)`. Newest 10 kept |
+| `releases` | `app_id`, `github_release_id`, `tag`, `published_at`, `is_prerelease`, `notes_source`, `notes_html`, `renderer_version`, `warning_code`, `url` | `(app_id, published_at DESC)`. Newest 10 kept. `renderer_version` and `warning_code` may be empty and have the types and the check of `repo_documents`. Codes: `too_large`, `too_slow`, `failed` |
 | `packages` | `app_id`, `registry`, `name`, `latest_version`, `lookup_status`, `checked_at` | Unique `(app_id, registry, name)` |
 | `github_users` | `github_user_id`, `login`, `display_name`, `avatar_url`, `is_bot` | Rows without references are deleted |
 | `app_contributors` | `app_id`, `github_user_id`, `commits`, `rank` | Top 10. `(github_user_id)` |
@@ -219,12 +219,12 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 | `metric_snapshots` | `app_id`, `day`, stars, forks, open issues, contributors | Primary key `(app_id, day)`, UTC days. The first row is written at import |
 | `star_history_days` | `app_id`, `day`, `new_stars` | Primary key `(app_id, day)`. Only days with stars, and only days before the first snapshot. `day` is GitHub's calendar day, which may not be UTC. No user data |
 | `star_backfills` | `app_id`, `status` (pending, running, complete, failed), `next_page`, `total_at_start`, `history_total`, `compared_total`, `compared_at`, `error_code` | Resumable by page. The chart shows "Partial history" until `status` is complete |
-| `http_validators` | `app_id`, `resource`, `etag`, `last_modified` | Primary key `(app_id, resource)`. `resource` is a fixed name such as `issues`, not a URL |
-| `sync_runs`, `sync_run_items` | Trigger, scope, status, counts; per app: status, `error_code`, duration | `(status, started_at)`; on items `(app_id)` and `(run_id)` |
+| `http_validators` | `app_id`, `resource`, `etag`, `last_modified` | Primary key `(app_id, resource)`. `resource` is a fixed name such as `issues`, not a URL. It accepts only short names of small letters, and the code that writes them keeps the list |
+| `sync_runs`, `sync_run_items` | Trigger (`scheduled`, `manual`, `webhook`, `import`), scope (`all`, `app`), status, counts; per app: status, `error_code`, duration | `(status, started_at)`; on items `(app_id)` and `(run_id)`. `sync_run_items.app_id` is never empty, because an import creates its apps when it starts, and the items are deleted with their app |
 | `rate_limit_state` | `resource` (rest, graphql), `limit`, `used`, `reset_at`, `blocked_until`, `scheduled_tokens`, `star_tokens`, `refilled_at` | Two rows. The token columns release the budget evenly (ADR-0005) |
 | `worker_state` | `started_at`, `seen_at` | One row, written every 10 seconds while the status is not unconfigured (ADR-0004) |
 | `sync_pauses` | `kind` (worker_stop, outage, rate_limit), `started_at`, `ended_at` | `(started_at)`. `ended_at` is empty while the pause lasts |
-| `webhook_deliveries` | `delivery_id`, `event`, `received_at`, `outcome` | Primary key `delivery_id`. No payload |
+| `webhook_deliveries` | `delivery_id`, `event`, `received_at`, `outcome` | Primary key `delivery_id`. No payload. `outcome` accepts only short names of small letters, and the code that writes them keeps the list |
 | `usage_events` | `event`, `occurred_at`, `app_id`, `fields` | `(event, occurred_at)`, `(app_id)` |
 | `usage_daily_stats` | `day`, `metric`, `value` | Primary key `(day, metric)`. Daily totals of the high-volume events. No app ID |
 
@@ -233,7 +233,8 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 - **Waiting item:** an open community item, not a draft, with no `first_owner_response_at`. It waits since `opened_at`, or since `ready_at` for a PR that left draft.
 - **Owner response:** the first issue comment, review comment or review by the owner after the item was opened.
 - **Published release:** any release that is not a draft, including pre-releases (assumption A-AR3).
-- **Sync error state** (FR-8, FR-26): 3 consecutive failures, or at once for an access error. A failed manual refresh also reports its own result immediately.
+- **Sync error state** (FR-8, FR-26): 3 consecutive failures, or at once for an access error, or a partial outage of GitHub that has lasted 30 minutes. In that last case every visible app shows "Sync failed" with the reason that GitHub isn't responding, and gets the 4 points for a sync error in its attention score; the pause and the tests of ADR-0005 go on. In a partial outage the test requests fail while `GET /rate_limit` answers. A failed manual refresh also reports its own result immediately.
+- **Active run:** the API shows only runs that the owner started: `import` is `import`, `manual` with `all` is `refresh_all`, `manual` with `app` is `refresh_app`. Runs with the trigger `scheduled` or `webhook` are never the active run.
 - **Response time** (FR-22): the median over items whose first owner response falls inside the window.
 - **Star series** (FR-18): the running sum of `star_history_days` up to the day before the first snapshot, then the daily snapshots. The numbers are never scaled to fit. If GitHub's history adds up to a different total than GitHub's current star count, read at the same moment, the chart says so (ADR-0005, "Total check").
 - Status, attention score and freshness depend on the current time, so they are computed on read by `domain` functions and never stored.
@@ -256,7 +257,7 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 | Usage events, low volume, including manual refreshes | internal | `usage_events` | Disk encryption + TLS | 13 months |
 | Usage events, high volume: `sync_completed` and `sync_failed` not started by hand, `rate_limit_sampled` | internal | `usage_events`, then daily totals in `usage_daily_stats` | Disk encryption + TLS | Raw 14 days, totals 13 months |
 | Sync runs and their items | internal | Their tables | Disk encryption + TLS | 14 days |
-| Jobs: internal IDs and error codes only | internal | `pgboss.job` and its partitions; the other `pgboss` tables hold settings and counters | Disk encryption + TLS | 1 day after they finish, or 1 day waiting. Deleted by "Delete all data" |
+| Jobs: internal IDs and error codes only | internal | `pgboss.job` and its partitions; the other `pgboss` tables hold settings and counters | Disk encryption + TLS | 1 day after they finish, or 1 day waiting, by a clean-up of pg-boss that runs every hour while the worker runs, so about 25 hours at most. Deleted by "Delete all data" |
 | Sync pauses and worker heartbeat | internal | `sync_pauses`, `worker_state` | Disk encryption + TLS | Pauses 13 months; the heartbeat is one row |
 | Webhook deliveries | internal | Their table | Disk encryption + TLS | 30 days |
 | Logs of every container | internal. No repository name, login, path, query or search text (§8) | Container logs | Host disk encryption | 14 days at most. Compose rotates by size; the host sets the age limit (SR-16) |
@@ -274,7 +275,7 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 | `http_validators`, `rate_limit_state`, `usage_daily_stats`, `sync_pauses`, `worker_state` | URLs, names | Fixed names, times and numbers only |
 | `pgboss.job`: `data`, `singleton_key`, `output`, `source_output` | Payload, thrown errors, return values | `defineJob()` (ADR-0004): internal IDs and codes. No dead-letter queue |
 | Other `pgboss` tables | Warnings, statistics, instance data, schedule data | Warnings, statistics and instance records are off. Schedules have no data. `queue.singletons_active` holds internal IDs |
-| `pg_statistic` | Sample values of any column | `SET STATISTICS 0` on every column and index expression with outside text, set when the table is created (ADR-0007) |
+| `pg_statistic` | Sample values of any column | `SET STATISTICS 0` on every column and index expression with text or an ID from GitHub or the owner, set when the table is created (ADR-0007) |
 | Freed pages and write-ahead log of PostgreSQL | Old row versions | Not reachable with SQL. Reused by vacuum and checkpoints; no WAL archive. Encrypted disk |
 | Logs of `web` and `worker` | Paths, errors, console output of libraries | Route templates, safe serialiser, console guard (§8) |
 | Logs of `proxy`, `db`, `migrate`, `backup` | Paths, failed statements, error texts | No access log; no failed queries; exit codes only (ADR-0008) |
@@ -284,7 +285,7 @@ Every child of `apps` uses `ON DELETE CASCADE`, except `usage_events`, which is 
 | Backups | All of the tables | Encrypted, 14 days, re-purge after a restore (RR-1) |
 | The owner's browser and GitHub itself | History, open tabs | Outside DevBoard |
 
-**FR-30 metrics stay answerable.** Each night `maintenance` adds up every finished day that has no totals yet, per trigger: completed and failed, and the peak budget share. Queries read raw events for the last 14 days and the totals before that. The p95 of manual refreshes uses the raw events, which are kept for 13 months.
+**FR-30 metrics stay answerable.** Each night `maintenance` adds up every finished day that has no `totals_done` row, per trigger: completed and failed, and the peak budget share. Queries read raw events for the last 14 days and the totals before that. The p95 of manual refreshes uses the raw events, which are kept for 13 months.
 
 **Freshness metric with its exclusions (G3).** Each tick makes one check and adds it to `usage_daily_stats` at once: `freshness_checks`, and `freshness_passed` if every visible app passes. An app passes if its age, minus the time covered by `sync_pauses` since its `last_synced_at`, is at most 15 minutes. That is the rule of FR-23. Overlapping pauses count once (`range_agg`), and an open one counts until now. `freshness_passed_raw` counts the same without the exclusion, so the effect of pauses stays visible. No check is made while the worker is stopped. A worker stop starts at the last heartbeat, so up to 10 seconds too much can be left out. The query was tried on PostgreSQL 18 with overlapping and open pauses. Delays caused only by DevBoard's own 50% budget are **not** left out, which is the stricter reading of "rate-limit exhaustion" in G3; the user has not yet chosen a reading.
 
@@ -326,7 +327,7 @@ Outside the versioned API:
 | Path | Purpose |
 |---|---|
 | `GET /auth/github/start`, `GET /auth/github/callback` | Sign-in |
-| `GET /github/setup` | Return from the App installation; goes to `/onboarding?step=connect` and ignores its parameters. Needs a session |
+| `GET /github/setup` | Return from the App installation; goes to `/onboarding?step=connect` and ignores its parameters. Needs a session. Without one: `303` to `/sign-in` |
 | `POST /api/webhooks/github` | Webhook intake |
 | `GET /healthz`, `GET /readyz` | Liveness; readiness (database reachable, migrations current). GitHub is not part of readiness |
 
@@ -347,18 +348,18 @@ Behaviour that matters:
   - pino writes JSON to standard output with `requestId`, `jobId`, `appId` and GitHub's `x-github-request-id`. `X-Request-Id` is accepted only if it is a UUID, otherwise created, so it cannot carry text into the logs.
   - Logs use internal IDs, not repository names or logins. A redaction list covers `authorization`, `cookie`, `token`, `secret`, `key` and any value starting with `ghs_`, `ghu_` or `ghr_`.
   - **Request logs** hold only the method, the route template (such as `/apps/[owner]/[repo]`), status, duration and `requestId`. The path, query and referrer are never logged, because they contain repository names, search text and the OAuth `code` and `state`. This holds for `web`, `proxy` and any proxy the operator uses instead.
-  - **Errors** can carry the same data: an Octokit error has the request URL, a Drizzle error the query parameters, and any message may quote a value. One serialiser therefore handles **every** error. It logs the class, a code from a fixed list or the SQLSTATE and constraint name, the HTTP status, and the stack frames. It never logs the message, the cause's message or other properties.
+  - **Errors** can carry the same data: an Octokit error has the request URL, a Drizzle error the query parameters, and any message may quote a value. One serialiser therefore handles **every** error. It logs the class, a code from a fixed list or the SQLSTATE and constraint name, the HTTP status, the stack frames, and the digest of Next.js if it is a number of up to 10 digits. The digest is the reference on an error page. It never logs the message, the cause's message or other properties.
   - **Console guard.** Next.js prints uncaught page and route errors itself, message included. `instrumentation.ts` in `web`, and the entry point of `worker`, replace the `console` methods at start: errors go through the serialiser, and plain text is replaced by a fixed notice. Handlers for `uncaughtException` and `unhandledRejection` do the same. Tested with a production build of Next.js 16.5.3: a failing page, a failing route and a late rejection printed the marker name in 9 log lines without the guard and in none with it.
   - `proxy` has no access log, and its error log drops the request fields. PostgreSQL logs no failed queries (settings in ADR-0008).
   - **Log test** (SR-8, SR-15): search the logs of every container for marker names after a failed GitHub request, a failed query, an uncaught page error, a purge and "Delete all data".
   - Security events (SR-18): sign-in success and refusal, sign-out, bad webhook signature, CSRF refusal, rate-limit hit, purge, delete all.
 - **Observability:**
-  - *Metrics* on the worker (`/metrics`, port 9464, internal): `sync_duration_seconds`, `sync_failures_total`, `github_requests_total{status}`, `github_not_modified_ratio`, `github_budget_used_ratio`, `sync_age_seconds_max`, `job_queue_depth`. `/healthz` on the same port fails when no tick has finished for 3 minutes, and answers `standby` in a second worker (ADR-0004). `web` writes request duration and status to its logs.
+  - *Metrics* on the worker (`/metrics`, port 9464, internal): `sync_duration_seconds`, `sync_failures_total`, `github_requests_total{status}`, `github_not_modified_ratio`, `github_budget_used_ratio`, `sync_age_seconds_max`, `job_queue_depth`. `/healthz` on the same port fails when no tick has finished for 3 minutes, and answers `standby` in a second worker (ADR-0004). `web` writes request duration and status to its logs. Successful health checks are logged at `debug`.
   - *Traces:* no tracing system in the MVP. Request, job and GitHub IDs in the logs link the steps.
   - *Dashboards:* the Sync center (S6) for the owner. `ops/` holds an example Prometheus alert file.
   - *A stopped worker* also stops its own metrics, so an alert on `sync_age_seconds_max` alone would stay silent. The operator sees it through an alert on the missing target (`up == 0`) and the container's health in `docker compose ps`. The UI needs no signal of its own: it shows the true age, and the neutral stale banner after 30 minutes, which is what FR-26 and NFR-9 ask. `/readyz` of `web` stays green, because cached pages still work.
   - *Alerts:* worker metrics missing for 5 minutes; oldest sync over 30 minutes for 10 minutes; failure rate over 10% in 1 hour; budget over 50%; `/readyz` failing for 5 minutes; a spike of `401`, `403` or `5xx`; no successful backup for 26 hours. Delivery of alerts depends on the host and is set up at deployment.
-- **Configuration & secrets:** `platform/config` checks the environment with Zod at start and stops with the names of missing or invalid variables, never their values. `.env.example` lists every name, with safe example values for settings such as `APP_URL` and with no value for a secret. This departs from `standards/security.md` §1, which asks for names only. The departure is **pending**: it needs the user's confirmation of clarification D, and then an entry in `specs/constitution.md` (Q-5). Every secret also accepts a `_FILE` form.
+- **Configuration & secrets:** `platform/config` checks the environment with Zod at start and stops with the names of missing or invalid variables, never their values. `.env.example` lists every name, with safe example values for settings such as `APP_URL` and with no value for a secret. The setup scripts need `APP_URL` as well. This departs from `standards/security.md` §1, which asks for names only. The departure is **pending**: it needs the user's confirmation of clarification D, and then an entry in `specs/constitution.md` (Q-5). Every secret also accepts a `_FILE` form.
 
   | Variable | `web` | `worker` | Secret |
   |---|---|---|---|
@@ -383,10 +384,10 @@ Behaviour that matters:
   | `test` | E2E and Lighthouse on a production build (`next build`) with the fake GitHub | `http` or `https`, loopback or `*.test` host only | Sealed or plain | Loopback and `*.test` hosts only |
   | `development` | `pnpm dev` | Same as `test` | Sealed or plain | Same as `test` |
 
-  `test` and `development` refuse to start with any other `APP_URL` or override host, and `web` then listens on the loopback address only. In every environment `web` answers `421` to a request whose `Host` is not the host of `APP_URL`; only `/healthz` and `/readyz` are exempt. The `Host` check catches mistakes, not attackers, who can send any `Host`; the loopback address is what keeps a test server private.
+  `test` and `development` refuse to start with any other `APP_URL` or override host, and `web` then listens on the loopback address only. In every environment `web` answers `421` to a request that reaches `proxy.ts` and whose `Host` is not the host of `APP_URL`; only `/healthz` and `/readyz` are exempt. Next.js answers some requests earlier, without data: paths with a double slash and full URLs (`308` to the same host), `TRACE` (an error), and `/_next/data/<build id>/…` without `.json` (`404`). The reference proxy refuses them for a foreign `Host`. A signed delivery to `/api/webhooks/github` does not pass `proxy.ts`, because Next.js would hold its body in memory. The route kit gives it the same `Host` check and the same headers. The `Host` check catches mistakes, not attackers, who can send any `Host`; the loopback address is what keeps a test server private.
 
-- **i18n/l10n:** all strings in `messages/en.json`, `lang="en"`. The server sends ISO times. The browser formats them in its own locale and time zone after hydration, and the first render shows a relative time from the server, so the layout does not move. Text is UTF-8 and is never cut by code units.
-- **Theme (FR-29):** a cookie stores light, dark or system. The server sets the class for light and dark. For system, a small nonced script sets it before first paint.
+- **i18n/l10n:** all strings in `messages/en.json`, `lang="en"`. The server sends ISO times. The browser formats them in British English (`en-GB`), in the browser's time zone, after hydration, and the first render shows a relative time from the server, so the layout does not move. Text is UTF-8 and is never cut by code units.
+- **Theme (FR-29):** a cookie stores light, dark or system. The server sets the class for light and dark. For system, a small nonced script sets it before first paint. The names and values of the display cookies are in `ux-spec.md` ("Display settings").
 - **Design tokens:** `pnpm tokens:build` runs Style Dictionary 5 with `design/tools/style-dictionary.config.mjs` and writes `app/theme.css`, which `app/globals.css` imports. It runs before `dev`, `build` and `test`. The config already prints DTCG object values as CSS, so no other transform is added. CI also runs `check_tokens.py` and `contrast.py`.
 - **Rate limits on our endpoints**, per client IP address and held in memory (one `web` process):
 
@@ -397,10 +398,16 @@ Behaviour that matters:
   | `/purge`, `/v1/instance/deletion` | 5 per minute |
   | `GET /v1/instance/deletion/{deletionId}` | 20 per minute, and at most 2 waiting at once in total |
   | Other changes | 60 per minute |
-  | Reads | 300 per minute |
+  | Reads, also `/github/setup` | 300 per minute |
+  | Pages, also when the browser loads one in advance | 300 per minute, with a counter of their own. Above it the visitor sees a general error page |
+  | `/healthz`, `/readyz` | 300 per minute, with a counter of their own |
   | `/api/webhooks/github` | 600 per minute |
 
-  Request bodies are limited to 64 KB, except webhooks at 5 MB. A `429` carries `Retry-After`.
+  - Clients without a trusted address share one counter. An IPv6 network of the size `/64` counts as one client. At most 5,000 clients are remembered in each group; when it is full, all new clients share one counter.
+  - IPv4 and IPv6 have separate memories, so a flood over one cannot block clients of the other.
+  - A `429` carries `Retry-After`.
+
+  Request bodies are limited to 64 KB, except webhooks at 5 MB. Next.js holds at most 128 KB of any other body before the checks run. The body of a webhook must arrive within 10 seconds, and at most 8 are read at a time.
 
 ### Performance budgets
 Expected load: 1 owner, up to 10 requests at once and 20 per second, 200 apps, 500 open items in a typical large repository and 20,000 activity rows in total. Sync events and sync run items add about 340,000 rows each at the default interval, and about 1 million each at 5 minutes, both over 14 days (200 apps, one sync at 80% of the interval).
@@ -417,7 +424,8 @@ Expected load: 1 owner, up to 10 requests at once and 20 per second, 200 apps, 5
 | Reads / writes, p95 | < 300 ms / < 500 ms with 200 apps | Indexes, no N+1, short retention of sync rows so that purge fits (ADR-0007). "Delete all data" is exempt, as the user decided on 2026-12-23 (A-AR8; wording review pending) |
 | Search filter | < 100 ms with 200 apps | In-memory filter |
 | Import of 100 repositories / refresh of one | < 2 min / < 30 s | ADR-0005 |
-| Database pool | 10 connections `web`, 10 `worker`; 5 s statement timeout in `web`, lifted only for "Delete all data" (ADR-0007); one extra connection for the worker lock | — |
+| Database pool | 10 connections `web`, 10 `worker`; one extra connection for the worker lock. pg-boss in `worker` has 4 more connections, with limits of 60 seconds. Its clean-up takes no lock on `instance_state` | — |
+| Database time limits | 5 s for a statement in `web` and `worker`, lifted only for "Delete all data" (ADR-0007). 5 s to open a connection, 10 s for a transaction, and a loan from the pool ends after 35 s. `/readyz` gives up after 2 s | A write of `worker` that waits longer for a deletion fails without a change. This does not count as a failure of the app |
 
 ### Virtualised lists and sticky headers
 - TanStack Virtual renders only visible rows above 100 rows. Its `rangeExtractor` option adds the focused row and 5 rows on each side, so Tab always finds the next row.
@@ -466,7 +474,7 @@ Expected load: 1 owner, up to 10 requests at once and 20 per second, 200 apps, 5
 | The operator skips disk encryption, backups or updates | M | H | Compose defaults, README checklist, checks at the deployment gate (SR-16) |
 | Drizzle 0.x breaks on upgrade | M | L | Pinned version, repository layer, integration tests |
 | Next.js needs an urgent security update | M | H | Automated update PRs, weekly audit, authorisation outside `proxy.ts` |
-| A pathological Markdown file uses too much CPU | L | M | 1 MB limit, worker thread with a 5 s limit |
+| A pathological Markdown file uses too much CPU | L | M | 1 MB limit. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 s, and the sync goes on (ADR-0006) |
 | Rate limits are in memory and reset on restart | L | L | One `web` process. Move them to PostgreSQL before adding a second |
 | `style-src` allows inline styles | L | L | Source styles are stripped and `img-src` is narrow. Listed for the maintainer in `threat-model.md` §5 |
 

@@ -562,7 +562,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | Producers of usage events (T-045, T-047, T-053, T-058, T-060) | Pass the generation with which the work began, and call the port after the commit, never inside a transaction. It can wait up to 5 s. Durations must be whole numbers, or the event is lost with only a `warn` line. The app ID goes into the column `app_id` |
 | Job handlers (T-047, T-053, T-058, T-088, T-089, T-114) | Keep the exported name and the type `MakeHandler`, and remove `@stub`. Pass on `signal`, write through `context.write()`, and throw `new JobFailure(code)` to choose a code. A job without fields has the payload `null`. Lint does not see a feature function that writes past `context.write()` |
 | Users of Alert, Card, Avatar, Skeleton | `Alert variant="destructive"` requires `announce`. `CardTitle` requires `headingLevel`. An Avatar alone needs `aria-label`, and the caller adds `?s=` for twice the size. A Skeleton `block` needs a height, and its region `aria-busy="true"` |
-| T-011 | **Waits for the decision on IF-5 and IF-8.** Needs `images: { unoptimized: true }` and `skipTrailingSlashRedirect: true` in `next.config.ts`, a deviation from its file list. Never set `i18n` there. **`proxy.ts` must not see the webhook, and other bodies need 128 KB, as IF-5b describes.** The older notes "no `matcher`" and "`proxyClientMaxBodySize` above 5 MB" are wrong with IF-5b. Next.js answers `//x`, full URLs and `TRACE` before `proxy.ts`; the `TRACE` test expects a status of 400 or higher (it is 500). The E2E test must load a page and the not-found page in a browser, because a static page is dead without a warning of the build. Exempt `/healthz` and `/readyz` from the `Host` check. **Delete or overwrite both `x-nonce` and `content-security-policy` of every page request,** or the client chooses the nonce: `app/layout.tsx` reads the first, Next.js the second. The layout passes `x-nonce` on already; then `actAsProxy` in `theme.spec.ts` can go from the positive test. New imports of `app/layout.tsx` go into `PUBLIC_SHELLS` of the route inventory. **The rules for `421` and `TRACE` in the Caddyfile belong to IF-5a:** T-152 did not build them, and their place in the `{$APP_URL}` block is free. Pass on `Sec-Fetch-*`, `Sec-Purpose`, `Purpose` and `X-Moz` unchanged, and answer 421 first. The harness checks the real policy without a change. S0 and S0b need no exception beyond the host of the avatars |
+| T-011 | **May start: IF-5 and IF-8 were accepted on 2026-12-29.** Needs `images: { unoptimized: true }` and `skipTrailingSlashRedirect: true` in `next.config.ts`, which is in its file list now. Never set `i18n` there. **`proxy.ts` must not see the webhook, and other bodies need 128 KB, as IF-5b describes.** The matcher has the two entries of IF-5b. The older notes "no `matcher`" and "`proxyClientMaxBodySize` above 5 MB" no longer hold. Next.js answers `//x`, full URLs and `TRACE` before `proxy.ts`; the `TRACE` test expects a status of 400 or higher (it is 500). The E2E test must load a page and the not-found page in a browser, because a static page is dead without a warning of the build. Exempt `/healthz` and `/readyz` from the `Host` check. **Delete or overwrite both `x-nonce` and `content-security-policy` of every page request,** or the client chooses the nonce: `app/layout.tsx` reads the first, Next.js the second. The layout passes `x-nonce` on already; then `actAsProxy` in `theme.spec.ts` can go from the positive test. New imports of `app/layout.tsx` go into `PUBLIC_SHELLS` of the route inventory. **The rules for `421` and `TRACE` in the Caddyfile belong to IF-5a:** T-152 did not build them, so T-160 does, and their place in the `{$APP_URL}` block is free. Pass on `Sec-Fetch-*`, `Sec-Purpose`, `Purpose` and `X-Moz` unchanged, and answer 421 first. The harness checks the real policy without a change. S0 and S0b need no exception beyond the host of the avatars |
 | T-011 (styles) | Keep `style-src 'self' 'unsafe-inline'` without a nonce. Nothing was blocked in Chromium. A nonce would block the scroll lock of the overlays, and `style` attributes in server HTML. Each client file in the root layout counts toward the 150 kB of `/sign-in`. |
 | T-039 | Replace `recordWorkerStop(transaction, lastSeenAt)` in `worker/worker-stop.ts`. It runs inside the locked transaction, before the new `seen_at`. `undefined` means that there was no heartbeat: record nothing. `lastSeenAt` has milliseconds; the exact value is in `worker_state.seen_at` |
 | T-132, T-133 | Secret files must be readable for user 1000, the two files with database addresses also for 999. The sealed key has mode 0600, so set its owner. The root certificate of Caddy is `/data/caddy/pki/authorities/local/root.crt` in `proxy`. `TRUSTED_PROXY_HOPS` must match the number of proxies; a wrong number shows as early 429s. The operating guide needs `COMPOSE_FILE` without the proxy (F-14) and how to change a database password (F-16) |
@@ -657,34 +657,20 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 - **Corrections of approved texts** that need a change proposal are in section 7.
 - Section 7 links the gaps in the approved documents to their proposal.
 
-**Undecided by you.** Nothing below is approved. "Waits" names tasks that cannot start or cannot be finished as planned:
+**Decided by the user on 2026-12-29.** IF-1 to IF-8, rows A, B, E and F, DG-1 to DG-6, and RF-1 to RF-4 with A-SP2 are accepted. The decision tables of the three proposals under `openspec/changes/` hold the record. The approved documents were changed after that, and `specs/tasks.md` lists the tasks that build the rest (T-159 to T-168).
+
+**Undecided.** Nothing below is approved:
 
 | Item | About | Waits |
 |---|---|---|
-| IF-1 | Write access of the GitHub App | T-042, T-058 |
-| IF-2 | Settings of `.devboard.yml` | T-053, T-080 |
-| IF-3 | End of an import | T-054, T-060 |
-| IF-4 | Eight placeholder files in a list | None |
-| IF-5, IF-8 | Check of the web address, bodies held in memory, files of T-011 | T-011, with the Caddy rules that T-152 left out; the stall test in T-102 |
-| IF-6 | Theme script in ADR-0006 | None; T-035 is built on it |
-| IF-7 | Reference of an error page in the log | That part of T-108 |
-| Group A, rows B | 25 and 7 details as they are built | None |
-| Rows E | Technical rules for later tasks | T-049, T-052 and T-053 (E-1), T-052 and T-084 (E-2), T-081 (E-3, E-4), T-059 (E-5) |
-| Rows F | 26 technical corrections | A new small task for the own connections of pg-boss (F-7), because T-040 is done without them; T-110 (F-10); a new task for F-23. F-6 and F-17 need a change of `compose.yaml` |
-| DG-1, DG-4 | Form of dates; separate counters for IPv4 and IPv6 | None. DG-4 before the first release |
-| DG-2 | "GitHub returned an error" | None; T-078 and T-101 use the built text |
-| DG-3 | Progress of automatic syncs | T-100, T-101; T-054 should know it |
-| DG-5 | Wide tables on a phone | None. T-050 is done without it, so a yes needs a new small task |
-| DG-6 | New writes queue behind a waiting deletion (§11 of `document-gaps-m0`) | A new small task (T-159 is the next free number). It should come before T-045, at the latest before T-052, and before T-102. Nothing else has to stop. `outage-and-lifecycle-rules` proposes a row for the same table of ADR-0007; only one may be written |
-| RF-1 | Sync while something fails | T-044, T-046, T-047, T-053, T-055, T-150, T-153, T-156, T-157 |
-| RF-2 | Days without totals | T-114 |
-| RF-3 | Short gaps of the worker | T-039, T-056 |
-| RF-4 | Deadline of "Delete all data" | T-109, T-110 |
-
-RF-1 to RF-4 are in `openspec/changes/outage-and-lifecycle-rules/proposal.md`. Tasks that depend on a waiting task wait as well (`specs/tasks.md`).
+| "Gaps closed in any case", six rows (`outage-and-lifecycle-rules` §2) | Rules that the tasks use and the ADRs do not name | None. They were not put to the user |
+| "Decided part" of the same proposal | Exact wording in ADR-0003 and architecture §6 and §7 | None. The substance was decided on 2026-12-24 |
+| A-SP9 to A-SP12 | How "10%", "failing" and the G3 value are read; the page after a lost answer | None |
+| Q-1 to Q-6 of `implementation-findings-m0` | Details of IF-1 | None. The working assumptions apply; T-136 checks Q-4 |
+| RR-1 to RR-7 | Open risks | The deployment gate |
 
 ## 7. Gaps in the approved documents
-No approved document has been edited. The gaps, what the code does and the proposed texts are in [`document-gaps-m0`](../../openspec/changes/document-gaps-m0/proposal.md). Everything there is pending.
+The gaps, what the code does and the new texts are in [`document-gaps-m0`](../../openspec/changes/document-gaps-m0/proposal.md). The user accepted all its rows on 2026-12-29, and the approved documents hold them now. The rows below are closed, except C-1 to C-5, which needed no decision.
 
 | Gap of the earlier list here | Row |
 |---|---|
@@ -711,7 +697,7 @@ No approved document has been edited. The gaps, what the code does and the propo
 | T-148 | F-1 to F-9 |
 | Eighth review (T-155) | DG-6 |
 
-**Rows that the code has overtaken.** The proposal has to be corrected here before you decide:
+**Rows that the code had overtaken.** The documents were written after the code where the two differ. What is still missing in the code is in the tasks T-159 to T-168:
 - **E-6** is built in `createSession()` (0907332), not only planned for T-029.
 - **F-20:** the lint exception is gone (4e6ef13); only ADR-0006 still names it. The proposed text of IF-6 repeats it.
 - **F-22** says that a page counts "in the same counter" as reads. Built is a counter of its own with the same limit, and `500` above it (ad555fd).
@@ -722,7 +708,7 @@ No approved document has been edited. The gaps, what the code does and the propo
 - **F-18** is built for the sidebar (6cac88a) and the theme (de7afa3), with the proposed names, values and lifetime. The code has a third cookie, `devboard_density`, which the text does not name.
 - **IF-5b** gives Caddy 10 s for a whole body. T-022 built 60 s, and one size limit of 5.4 MB for all paths.
 
-**Approved texts that need a correction.** Nothing was edited, and no proposal exists yet:
+**Approved texts that need a correction.** Still open on 2026-12-29: nothing was edited, and no proposal exists yet:
 
 | Text | Says | Built |
 |---|---|---|

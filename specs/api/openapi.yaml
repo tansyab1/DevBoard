@@ -1379,7 +1379,7 @@ paths:
       tags:
       - routes
       summary: Return from the App installation
-      description: Ignores its parameters and goes to `/onboarding?step=connect`.
+      description: Ignores its parameters and goes to `/onboarding?step=connect`. Without a session it goes to `/sign-in`.
       x-requirements:
       - R-003
       responses:
@@ -1396,6 +1396,8 @@ paths:
           $ref: '#/components/responses/WrongHost'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: getHealthz
@@ -1413,6 +1415,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /readyz:
     get:
       operationId: getReadyz
@@ -1437,6 +1441,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 components:
   securitySchemes:
     session:
@@ -1592,7 +1598,7 @@ components:
           - invalid_signature
           - unavailable
           - internal_error
-          description: Fixed code. The UI chooses its text by this code.
+          description: Fixed code. The UI chooses its text by this code. `unavailable` always has the status 503, and `deletion_id_expired` 422.
         detail:
           type: string
           description: Safe text without internals.

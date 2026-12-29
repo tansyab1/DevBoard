@@ -4,6 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
+| Amended | 2026-12-29, accepted by the user: IF-1, A-22 (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The user confirmed the personal-account limit on 2026-12-23. The DevBoard maintainer can revise the rest |
 
 ## Context
@@ -38,7 +39,7 @@ We will use a **private GitHub App** (`public: false`) owned by the instance own
 
 | Credential | Held by | At rest | Lifetime |
 |---|---|---|---|
-| App private key | `worker` only | `github-app.key.sealed`: AES-256-GCM through Node's `crypto`, random 96-bit nonce, purpose label as additional data. The key is `APP_ENCRYPTION_KEY` (32 random bytes) from the environment or a secret file | Until rotated |
+| App private key | `worker` only | `github-app.key.sealed`: AES-256-GCM through Node's `crypto`, random 96-bit nonce, purpose label as additional data. The key is `APP_ENCRYPTION_KEY` (32 random bytes) from the environment or a secret file. The 32 bytes are used as they are. The file starts with `devboard-seal.v1.A256GCM.`. The private key must be an RSA key of 2048 bits or more | Until rotated |
 | App JWT | `worker` memory | Never stored | At most 10 minutes |
 | Installation token | `worker` memory | Never stored | 1 hour, set by GitHub |
 | User access token | `web` memory, during the sign-in callback | Never stored. Revoked right after `GET /user` | Seconds |
@@ -46,7 +47,8 @@ We will use a **private GitHub App** (`public: false`) owned by the instance own
 
 - `pnpm github:seal-key` turns the downloaded PEM into the sealed file. In production (`DEVBOARD_ENV=production`, `architecture.md` §8) the worker refuses to start with an unsealed key.
 - `web` never calls the GitHub API as the App. It queues a job and reads the result from the database.
-- Each installation token is requested with the four read permissions explicitly. If the response shows any `write` permission, the worker discards the token, stops syncing and shows a connection error.
+- Each installation token is requested with the four read permissions explicitly. If the response shows any `write` permission, the worker discards the token, stops syncing and shows a connection error. This only guards against an answer that breaks GitHub's contract, because the answer lists the permissions of the token, not of the App.
+- **The real check** reads `permissions` of the installation in every `installation-reconcile`, before it lists repositories. Anything but the four read permissions sets the connection to `excess_permissions`: no token is given out and no sync is queued until a later run finds the permissions correct. A failed check changes nothing. This needs no extra request, because the job reads the installation anyway. Stopping does not protect a leaked key while the access exists; only the owner can remove the access, on GitHub.
 - Tokens are treated as opaque strings. GitHub is rolling out a longer `ghs_` format, so nothing checks their length.
 - Registration uses GitHub's manifest flow through a local script, `pnpm github:register`, or the manual steps in the README. No running instance exposes a setup endpoint.
 

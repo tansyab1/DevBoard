@@ -18,6 +18,7 @@ import { newRow, pay, refreshed, type LimitRow } from "@/platform/github/budget/
 import type { Purpose } from "@/platform/github/gateway";
 import { JOBS, type JobHandler, type JobPriority, type Jobs } from "@/platform/jobs";
 import type { WorkerContext } from "../context";
+import { createTokenForgetter } from "../forget-token";
 
 /** The requests of a sync that finds no change: its four probes, none of them with a `304` (ADR-0005). */
 const SYNC_COST = 4;
@@ -112,13 +113,13 @@ export type ScheduleReconcile = (intervalMinutes: number) => Promise<void>;
  * has done its work, also while the instance is unconfigured. The events and the check of the freshness are
  * stored on their own.
  */
-export function tick(
-  { database, jobs, ticks, log }: WorkerContext,
-  scheduleReconcile?: ScheduleReconcile,
-): JobHandler {
+export function tick(context: WorkerContext, scheduleReconcile?: ScheduleReconcile): JobHandler {
+  const { database, jobs, ticks, log } = context;
   const storeSamples = createSampler(database);
-  return JOBS.scheduleTick.handledBy(async (_payload, { write }) => {
+  const forgetTokens = createTokenForgetter(context);
+  return JOBS.scheduleTick.handledBy(async (_payload, { write, signal }) => {
     const { dataGeneration: generation } = await readInstanceState(database);
+    await forgetTokens(generation, signal);
     const result = await write(database, { lock: "key share", generation }, (transaction) =>
       runTick(transaction, jobs),
     );

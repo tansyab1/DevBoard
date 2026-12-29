@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -485,7 +493,8 @@ describe("other files", () => {
   );
 
   test.each([
-    "app/favicon.ico",
+    "app/(owner)/favicon.ico",
+    "app/(owner)/icon.svg",
     "app/robots.txt",
     "app/sitemap.ts",
     "app/x/sitemap.xml",
@@ -497,6 +506,14 @@ describe("other files", () => {
   ])("the metadata route %s fails until somebody lists it", (path) => {
     expect(problemsOf(path)).not.toEqual([]);
   });
+
+  test.each(["app/icon.svg", "app/favicon.ico"])(
+    "the two icon files are listed as public: %s",
+    (path) => {
+      expect(existsSync(path)).toBe(true);
+      expect(problemsOf(path)).toEqual([]);
+    },
+  );
 
   test("private folders, tests, styles and helpers answer nothing", () => {
     for (const path of [

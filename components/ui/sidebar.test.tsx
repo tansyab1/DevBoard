@@ -78,6 +78,7 @@ const Example = ({ children = <Links />, ...props }: Partial<SidebarProps>) => (
       expandLabel="Expand navigation"
       collapseLabel="Collapse navigation"
       closeLabel="Close navigation"
+      logo={{ open: <i>Open logo</i>, rail: <i>Rail logo</i> }}
       {...props}
     >
       {children}
@@ -190,6 +191,22 @@ describe("Sidebar", () => {
     await user.click(button("Expand navigation"));
     expect(badge()).not.toHaveClass("size-2");
     expect(badge().firstElementChild).not.toHaveClass("sr-only");
+  });
+
+  it("the logo is first in the sidebar and takes the same room open and closed", async () => {
+    width = RAIL;
+    const user = userEvent.setup();
+    renderInTheme("light", <Example />);
+
+    const logo = nav().firstElementChild;
+    expect(logo).toHaveTextContent("Open logoRail logo");
+    expect(logo).toHaveClass("h-8", "shrink-0");
+    expect(logo?.nextElementSibling).toBe(button("Expand navigation"));
+
+    await user.click(button("Expand navigation"));
+    const sheet = within(screen.getByRole("dialog"));
+    expect(sheet.getByText("Open logo")).toBeVisible();
+    expect(sheet.queryByText("Rail logo")).toBeNull();
   });
 
   it("asChild gives icon, name and badge to the link of the router", () => {

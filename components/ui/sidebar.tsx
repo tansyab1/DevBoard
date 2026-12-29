@@ -68,6 +68,8 @@ export type SidebarProps = {
   expandLabel: string;
   collapseLabel: string;
   closeLabel: string;
+  /** At the top, 32 px high: beside the names of the links, and alone in the rail. Nothing to focus. */
+  logo: { open: ReactNode; rail: ReactNode };
   /** The stored choice, which the server reads. It counts only from 1024 px. */
   defaultOpen?: boolean;
   /** The owner made a new choice. The caller stores it. */
@@ -78,6 +80,8 @@ export type SidebarProps = {
 };
 
 const LIST = "flex flex-col gap-1";
+/** With the padding of the sidebar, 8 px of clear space above, below and on the left. */
+const LOGO = "ms-0.5 mt-0.5 mb-2 h-8 shrink-0";
 
 /**
  * The primary navigation (design-system.md §7), as the first child of a flex row with
@@ -92,6 +96,7 @@ export function Sidebar({
   expandLabel,
   collapseLabel,
   closeLabel,
+  logo,
   defaultOpen = true,
   onOpenChange,
   className,
@@ -141,6 +146,11 @@ export function Sidebar({
           className,
         )}
       >
+        {/* It has the height of the top bar at every width, so nothing below it moves. */}
+        <div data-slot="sidebar-logo" className={LOGO}>
+          <div className="hidden lg:group-data-[state=expanded]/sidebar:block">{logo.open}</div>
+          <div className="lg:group-data-[state=expanded]/sidebar:hidden">{logo.rail}</div>
+        </div>
         <SidebarToggle
           label={isRail ? expandLabel : collapseLabel}
           controls={id}
@@ -161,8 +171,11 @@ export function Sidebar({
           className="gap-0 bg-sidebar p-1.5 text-sidebar-foreground md:p-1.5"
         >
           <SheetTitle className="sr-only">{name}</SheetTitle>
-          {/* Leaves the room of the close button. */}
-          <nav aria-label={name} className="pt-(--shell-top-bar-height)">
+          {/* Beside the close button, and in the place of the logo in the rail. */}
+          <div data-slot="sidebar-logo" className={LOGO}>
+            {logo.open}
+          </div>
+          <nav aria-label={name} className="pt-1.5">
             <PlaceContext
               value={{ isSheet: true, isRail: false, onNavigate: () => setIsSheetOpen(false) }}
             >

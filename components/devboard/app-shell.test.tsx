@@ -64,7 +64,7 @@ const EMPTY: ShellSlots = {
 
 type ExampleProps = { slots?: Partial<ShellSlots>; isOpen?: boolean; children?: ReactNode };
 const Example = ({ slots, isOpen = true, children = <h1>Page</h1> }: ExampleProps) => (
-  <ClientMessages namespaces={["shell"]}>
+  <ClientMessages namespaces={["app", "shell"]}>
     <AppShell defaultSidebarOpen={isOpen} slots={{ ...EMPTY, ...slots }}>
       {children}
     </AppShell>
@@ -169,6 +169,45 @@ describe("Navigation by width", () => {
       expect(primary().querySelector("[aria-current]")).toBeNull();
       unmount();
     }
+  });
+});
+
+describe("the logo", () => {
+  const logos = (area: HTMLElement) => within(area).getAllByRole("img", { name: "DevBoard" });
+  const HORIZONTAL = "0 0 1117 256";
+  const SYMBOL = "0 0 256 256";
+
+  it("the open sidebar shows the horizontal logo, and the rail the symbol", async () => {
+    show();
+    // The style sheet shows one of them, so the first paint is right at every width.
+    const [open, rail, ...others] = logos(primary());
+    expect(others).toEqual([]);
+    expect(open).toHaveAttribute("viewBox", HORIZONTAL);
+    expect(open?.parentElement).toHaveClass(
+      "hidden",
+      "lg:group-data-[state=expanded]/sidebar:block",
+    );
+    expect(rail).toHaveAttribute("viewBox", SYMBOL);
+    expect(rail?.parentElement).toHaveClass("lg:group-data-[state=expanded]/sidebar:hidden");
+
+    resize(RAIL);
+    await userEvent.click(screen.getByRole("button", { name: "Expand navigation" }));
+    const inSheet = logos(screen.getByRole("dialog", { name: "Primary" }));
+    expect(inSheet.map((item) => item.getAttribute("viewBox"))).toEqual([HORIZONTAL]);
+  });
+
+  it("the logo is not a link and not in the tab order", async () => {
+    const user = userEvent.setup();
+    show();
+
+    for (const item of logos(primary())) {
+      expect(item.closest("a, button, [tabindex]")).toBeNull();
+      expect(item.querySelector("a, button, [tabindex]")).toBeNull();
+    }
+    await user.tab();
+    await user.tab();
+    // The first stop after the skip link.
+    expect(screen.getByRole("button", { name: "Collapse navigation" })).toHaveFocus();
   });
 });
 

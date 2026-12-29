@@ -60,7 +60,7 @@ const PUBLIC_SHELLS: ReadonlyMap<string, readonly string[]> = new Map([
   ],
 ]);
 /** Files of metadata routes, such as an icon. They are public, so each one is listed here. */
-const PUBLIC_METADATA: readonly string[] = [];
+const PUBLIC_METADATA: readonly string[] = ["app/favicon.ico", "app/icon.svg"];
 /** Files of `public/`. Next.js serves them to everybody, so each one is listed here. */
 const PUBLIC_FILES: readonly string[] = [];
 

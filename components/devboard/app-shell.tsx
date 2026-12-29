@@ -16,6 +16,7 @@ import {
 import { Sidebar, SidebarInset, SidebarLink } from "@/components/ui/sidebar";
 import { storeSidebarState } from "@/lib/sidebar-state";
 import { BottomTabBar } from "./bottom-tab-bar";
+import { Logo } from "./logo";
 import { RouteProgress, useRouteChange } from "./route-progress";
 
 const OVERVIEW = "/";
@@ -25,6 +26,7 @@ const PAGES = [
   { href: "/inbox", name: "inbox", icon: <InboxIcon /> },
   { href: "/settings", name: "settings", icon: <SettingsIcon /> },
 ] as const;
+const LOGO = { open: <Logo variant="horizontal" />, rail: <Logo variant="symbol" /> };
 /** S1 has a header of its own and no bars (accessibility.md §2 and §4). */
 const WITHOUT_SHELL = "/onboarding";
 /** `/apps/{owner}/{repo}` and its tabs. */
@@ -110,6 +112,7 @@ export function AppShell({ defaultSidebarOpen, slots, children }: AppShellProps)
         expandLabel={t("expandNavigation")}
         collapseLabel={t("collapseNavigation")}
         closeLabel={t("closeNavigation")}
+        logo={LOGO}
         defaultOpen={defaultSidebarOpen}
         onOpenChange={storeSidebarState}
       >

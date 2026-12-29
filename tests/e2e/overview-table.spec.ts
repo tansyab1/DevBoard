@@ -27,11 +27,17 @@ const table = (page: Page) => page.getByRole("table");
 const headers = async (page: Page) =>
   (await page.getByRole("columnheader").allInnerTexts()).slice(0, -1);
 
-/** The first row that is whole below the bars: its app, and where it is. */
+/**
+ * The first row that is whole below the bars: its app, and where it is. For a moment after a jump, a long
+ * list has no row in the window yet. The index is NaN then.
+ */
 const firstWholeRow = (page: Page) =>
   page.evaluate((bars) => {
     const rows = [...document.querySelectorAll<HTMLElement>("tr[data-index]")];
-    const row = rows.find((each) => each.getBoundingClientRect().top >= bars);
+    const row = rows.find((each) => {
+      const { top } = each.getBoundingClientRect();
+      return top >= bars && top < window.innerHeight;
+    });
     return { index: Number(row?.dataset.index), top: row?.getBoundingClientRect().top ?? -1 };
   }, BARS);
 const topOf = (page: Page, index: number) =>
@@ -366,18 +372,21 @@ test("an open breakdown and its focus stay while a long list scrolls", async ({ 
   await expect(score).toBeFocused();
 });
 
-/** Holds the answer for the part of long lists until the returned function is called. */
-async function holdLongPart(page: Page) {
+/** Holds the answer for the part of long lists until the returned function is called. `then` runs with it. */
+async function holdLongPart(page: Page, then = "") {
   const { promise, resolve } = Promise.withResolvers<undefined>();
   const seen = Promise.withResolvers<undefined>();
   await page.route("**/_next/static/chunks/*.js", async (route) => {
     const answer = await route.fetch();
-    if ((await answer.text()).includes(LONG_LIST_CODE)) {
+    const code = await answer.text();
+    const isPart = code.includes(LONG_LIST_CODE);
+    if (isPart) {
       seen.resolve(undefined);
       await promise;
     }
+    const body = isPart ? `${code}\n;${then}` : code;
     // The page may be gone by then.
-    await route.fulfill({ response: answer }).catch(() => undefined);
+    await route.fulfill({ response: answer, body }).catch(() => undefined);
   });
   return { isAsked: seen.promise, release: () => resolve(undefined) };
 }
@@ -402,7 +411,11 @@ for (const count of [101, 200])
       if (isOpen) {
         await score.click();
         await expect(breakdown).toBeVisible();
-      } else await row.getByRole("rowheader").getByRole("link").focus();
+      } else {
+        await row.getByRole("rowheader").getByRole("link").focus();
+        // WebKit scrolls to the focus some frames later.
+        await expect(row.getByRole("rowheader").getByRole("link")).toBeInViewport();
+      }
       const top = await topOf(page, 25);
 
       release();
@@ -417,6 +430,27 @@ for (const count of [101, 200])
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });
+
+test("the page scrolls to a focus that comes right before the late part", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 101);
+  const focus = `document.currentScript.addEventListener("load", () =>
+    document.querySelector('tr[data-index="25"] th a').focus())`;
+  const { isAsked, release } = await holdLongPart(page, focus);
+  await page.goto("/", { waitUntil: "commit" });
+  await isAsked;
+  await expect(rowsHeld(page)).toHaveAttribute("data-rows", "start");
+  const link = page.locator('tr[data-index="25"]').getByRole("rowheader").getByRole("link");
+  await expect(link).not.toBeInViewport();
+
+  release();
+
+  await expect(rowsHeld(page)).toHaveAttribute("data-rows", "window");
+  await expect(link).toBeFocused();
+  await expect(link).toBeInViewport();
+});
 
 test("all rows show if the part never answers", async ({ page, stack }) => {
   await storeApps(stack, 120);

@@ -1,4 +1,6 @@
 import type { ClientConfig } from "pg";
+import { createSyncRuns } from "@/features/sync/application/runs";
+import { runStore } from "@/features/sync/infrastructure/runs";
 import { openJobsPool } from "@/platform/db";
 import { startJobs } from "@/platform/jobs";
 import { logger } from "@/platform/logging";
@@ -130,6 +132,7 @@ async function start(options: StartOptions, stops: Stop[]): Promise<void> {
   signal.throwIfAborted();
   const closed = await jobs.closeLeftJobs();
   log.info("the jobs of the last worker are closed", { closed });
+  await createSyncRuns(runStore).stopLeftRuns(database);
   signal.throwIfAborted();
 
   const parts = { config, appKey, database, jobs, ticks, clock, log };

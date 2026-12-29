@@ -119,7 +119,9 @@ describe("a changed interval recalculates all due times", () => {
     );
     expect(Math.max(...perMinute)).toBeLessThanOrEqual(3 * share);
     // Nobody gets older than one of the two periods.
-    const ages = after.map((due, index) => minutesOf(due) - minutesOf(before[index]?.startedAt ?? at(0)));
+    const ages = after.map(
+      (due, index) => minutesOf(due) - minutesOf(before[index]?.startedAt ?? at(0)),
+    );
     expect(Math.max(...ages)).toBeLessThanOrEqual(12);
   });
 

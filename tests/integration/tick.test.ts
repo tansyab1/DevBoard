@@ -8,7 +8,7 @@ import { nextAttempt } from "@/features/sync/domain/retry";
 import { nextSlot, syncPeriodMs } from "@/features/sync/domain/slots";
 import { recordFreshnessCheck } from "@/features/usage/application";
 import type * as RecordFreshness from "@/features/usage/application/ports/record-freshness";
-import { writeWithLock } from "@/platform/db/instance-lock";
+import { InstanceStateMissingError, writeWithLock } from "@/platform/db/instance-lock";
 import {
   apps,
   githubConnection,
@@ -117,7 +117,7 @@ async function setUp(limits: Partial<LimitRow> = {}) {
     send,
     finished,
     setLimits,
-    tick: () => run(null, { jobId: "", signal, write: writeWithLock }),
+    tick: (write = writeWithLock) => run(null, { jobId: "", signal, write }),
     /** The IDs of the apps with a job in the queue. */
     queued: async (queue: string) =>
       (await jobRows(app, queue)).map(({ data }) => (data as { appId: string }).appId).toSorted(),
@@ -516,11 +516,14 @@ describe("what each tick records", () => {
     ]);
   });
 
-  test("an hour that has ended leaves all requests", async () => {
-    const world = await setUp({ used: 2_000, resetAt: inMinutes(-1) });
-    await world.tick();
-    expect(await world.events()).toEqual([{ resource: "rest", remaining: LIMIT, limit: LIMIT }]);
-  });
+  test.each([inMinutes(-1), null])(
+    "an hour that has ended leaves all requests (%s)",
+    async (resetAt) => {
+      const world = await setUp({ used: 2_000, resetAt });
+      await world.tick();
+      expect(await world.events()).toEqual([{ resource: "rest", remaining: LIMIT, limit: LIMIT }]);
+    },
+  );
 
   test("a sample that could not be stored is stored by the next tick", async () => {
     const world = await setUp({ used: 10 });
@@ -562,6 +565,18 @@ test("a tick that fails does not say that it has finished", async () => {
   await world.database.owner.execute(sql`alter table rate_limit_state rename to elsewhere`);
   await expect(world.tick()).rejects.toThrow();
   expect(world.finished).not.toHaveBeenCalled();
+});
+
+test("a tick that finds no settings of the instance fails", async () => {
+  const { tick: run, database } = await setUp();
+  const write: typeof writeWithLock = async (...args) => {
+    await database.owner.delete(instanceState);
+    const [app, , work] = args;
+    const state = { status: "active", dataGeneration: 1 } as const;
+    await app.transaction((transaction) => work(transaction as Parameters<typeof work>[0], state));
+    throw new Error("It did not fail");
+  };
+  await expect(run(write)).rejects.toThrow(InstanceStateMissingError);
 });
 
 describe("ticks at unusual times", () => {

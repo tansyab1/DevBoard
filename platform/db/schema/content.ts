@@ -46,7 +46,10 @@ export const repoDocuments = pgTable(
     source: text(),
     html: text(),
     parsed: jsonb().$type<unknown>(),
-    /** Version of the pipeline that made `html` and `parsed`. Empty while there is neither. */
+    /**
+     * Version of what made `html`, also if it failed, so that only another one tries again. Empty if nothing
+     * was made of the file.
+     */
     rendererVersion: integer("renderer_version"),
     warningCode: text("warning_code"),
   },

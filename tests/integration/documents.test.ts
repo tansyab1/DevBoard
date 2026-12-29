@@ -64,7 +64,8 @@ async function connect() {
 }
 
 /** An app with its repository at the fake GitHub, and the two steps of a sync that concern its files. */
-async function setUp(files: Record<string, string> = {}) {
+type Files = Record<string, string>;
+async function setUp(files: Files = {}, links: Files = {}) {
   const [{ fake, gateway }, database] = await Promise.all([connect(), postgres.createDatabase()]);
   const { app, owner } = database;
   await owner.update(instanceState).set({ status: "active", dataGeneration: GENERATION });
@@ -73,8 +74,13 @@ async function setUp(files: Record<string, string> = {}) {
   const repository = { owner: LOGIN, name };
   const target = { repository, repositoryId, purpose: "scheduled" } as const;
 
-  const push = (now: Record<string, string>) =>
-    fake.control.putContent({ repository: repositoryId, commits: 1, files: now });
+  const push = (now: Files, linked: Files = {}) =>
+    fake.control.putContent({
+      repository: repositoryId,
+      commits: 1,
+      files: now,
+      links: linked,
+    });
   const readBranch = () => readDefaultBranch(gateway, target);
   type Branch = Awaited<ReturnType<typeof readBranch>> | null;
   const prepare = (branch: Branch) => prepareDocuments(app, gateway, { ...target, appId, branch });
@@ -96,7 +102,7 @@ async function setUp(files: Record<string, string> = {}) {
   const makeOld = () =>
     owner.update(repoDocuments).set({ rendererVersion: OLD_VERSION, html: "<p>old</p>" });
 
-  push(files);
+  push(files, links);
   const steps = { push, readBranch, prepare, store, sync, rows, row, requests, downloads, makeOld };
   return { fake, database, app, owner, appId, repositoryId, name, ...steps };
 }
@@ -238,15 +244,54 @@ describe("a file that cannot be shown", () => {
 
   test("a file whose text is over 1 MB only as it would be stored is fetched once", async () => {
     // PostgreSQL cannot store the character 0. What replaces it has 3 bytes.
-    const { sync, row, downloads } = await setUp({ [ROADMAP]: "\0".repeat(400_000) });
-    expect(await sync()).toBe(1);
+    const opened = await setUp({ [ROADMAP]: "\0".repeat(400_000) });
+    const { sync, row, downloads, readBranch } = opened;
+    const read = await readBranch();
+    // GitHub cannot always tell that a file is binary.
+    const file = { ...present(read.files[ROADMAP]), isText: true };
+    const branch = { ...read, files: { ...read.files, [ROADMAP]: file } };
+    expect(await sync(branch)).toBe(1);
     expect(await row()).toMatchObject({
       byteSize: 400_000,
       source: null,
       warningCode: "too_large",
     });
-    expect(await sync()).toBe(0);
+    expect(await sync(branch)).toBe(0);
     expect(downloads()).toBe(1);
+  });
+
+  test("a symbolic link and a binary file give a warning code, and nothing is fetched", async () => {
+    const { fake, sync, rows, push, row, downloads } = await setUp(
+      {
+        "docs/product/prd.md": "\0PNG",
+        "docs/roadmap.md": "Good",
+        "docs/secret.md": "Not followed",
+        "workflow/state.json": "\0".repeat(MAX_SOURCE_BYTES + 1),
+      },
+      { [ROADMAP]: "docs/secret.md" },
+    );
+
+    expect(await sync()).toBe(4);
+
+    const none = { source: null, html: null, rendererVersion: null };
+    expect(await rows()).toMatchObject([
+      { path: ROADMAP, ...none, warningCode: "failed" },
+      { path: "docs/product/prd.md", ...none, warningCode: "failed" },
+      { path: "docs/roadmap.md", html: "<p>Good</p>", warningCode: null },
+      { path: "workflow/state.json", ...none, warningCode: "too_large" },
+    ]);
+    expect(downloads()).toBe(1);
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(downloads()).toBe(0);
+
+    // The same text has the same SHA, as a file and as a link.
+    push({ [ROADMAP]: "docs/secret.md" });
+    await sync();
+    expect(await row()).toMatchObject({ source: "docs/secret.md", warningCode: null });
+    push({}, { [ROADMAP]: "docs/secret.md" });
+    await sync();
+    expect(await row()).toMatchObject({ ...none, warningCode: "failed" });
   });
 
   test("a file without HTML loses its warning once it can be read", async () => {

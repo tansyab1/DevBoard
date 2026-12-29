@@ -545,11 +545,26 @@ export const TYPES: Readonly<Record<string, Readonly<Record<string, Field>>>> = 
       const start = all.findIndex(({ oid }) => oid === place.it.oid);
       return all.slice(start).map((commit) => within(place, commit));
     }),
+    file: field<In<Commit>>(
+      "TreeEntry",
+      (place, { path }) =>
+        objectOf(place, { expression: `${place.it.oid}:${String(path)}` })?.source,
+      { args: { path: "String!" } },
+    ),
+  },
+  TreeEntry: {
+    // GitHub documents only `Int`. This is the number that Git writes as `100644`.
+    mode: field<In<File>>("Int", ({ it }) => it.mode),
+    object: field<In<File>>("GitObject", (place) => typed("Blob", place)),
   },
   Blob: {
     id: field<In<File>>("ID", ({ it }) => Buffer.from(`Blob:${it.sha}`).toString("base64url")),
     oid: text<In<File>>(({ it }) => it.sha),
     byteSize: field<In<File>>("Int", ({ it }) => it.size),
+    // As Git decides it.
+    isBinary: field<In<File>>("Boolean", ({ content, it }) =>
+      content.blobs.get(it.sha)?.subarray(0, 8_000).includes(0),
+    ),
     isTruncated: field<In<File>>("Boolean", ({ it }) => it.size > LONGEST_TEXT),
     text: text<In<File>>(({ content, it }) =>
       content.blobs.get(it.sha)?.subarray(0, LONGEST_TEXT).toString(),

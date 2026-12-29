@@ -249,6 +249,41 @@ describe("what DevBoard reads", () => {
     expect((await ask('{ node(id: "bm9uZQ") { id } }')).errors?.[0]?.type).toBe("NOT_FOUND");
   });
 
+  test("a file of a commit has its mode, and says whether it is binary", async () => {
+    fake.control.putContent({
+      repository: NAME,
+      commits: 1,
+      files: { "a.md": "hello\n", "b.png": "\0x" },
+      links: { "docs/link.md": "../a.md" },
+    });
+    const entry = "{ mode object { __typename ... on Blob { oid byteSize isBinary } } }";
+    const files = (path: string) =>
+      inRepository(
+        `defaultBranchRef { target { ... on Commit { file(path: "${path}") ${entry} } } }`,
+      );
+    const read = async (path: string) => {
+      const { repository } = (await dataOf(files(path))) as {
+        repository: { defaultBranchRef: { target: { file: unknown } } };
+      };
+      return repository.defaultBranchRef.target.file;
+    };
+
+    expect(await read("a.md")).toEqual({
+      mode: 0o100644,
+      object: {
+        __typename: "Blob",
+        oid: "ce013625030ba8dba906f756967f9e9ca394464a",
+        byteSize: 6,
+        isBinary: false,
+      },
+    });
+    expect(await read("b.png")).toMatchObject({ mode: 0o100644, object: { isBinary: true } });
+    // The text of a link is where it leads to.
+    expect(await read("docs/link.md")).toMatchObject({ mode: 0o120000, object: { byteSize: 7 } });
+    expect(await read("none.md")).toBeNull();
+    expect((await ask(files("docs"))).errors).toHaveLength(1);
+  });
+
   test("a body that is not JSON is a wrong request, and the server goes on", async () => {
     const response = await fetch(new URL("/graphql", fake.urls.api), {
       method: "POST",

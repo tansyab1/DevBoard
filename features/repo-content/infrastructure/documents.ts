@@ -15,6 +15,7 @@ import {
 } from "@/platform/github/graphql/repository";
 import { readBlob } from "@/platform/github/reads";
 import {
+  MAX_SOURCE_BYTES,
   renderMarkdown,
   RENDERER_VERSION,
   type MarkdownWarning,
@@ -99,16 +100,26 @@ async function prepareFile(
   { path, ref, file }: { readonly path: string; readonly ref: string; readonly file: KnownFile },
   stored: Row | undefined,
 ): Promise<StoredFile> {
+  const identity = { path, blobSha: file.sha, byteSize: file.byteSize };
+  if (!file.isText) {
+    // A link is never followed. No approved text names it or a binary file, so it cannot be processed.
+    const warningCode = file.byteSize > MAX_SOURCE_BYTES ? "too_large" : "failed";
+    return { ...identity, source: null, html: null, rendererVersion: null, warningCode };
+  }
   const isKnown = stored?.blobSha === file.sha && !lacksDownload(stored);
   const isCurrent = !isMarkdown(path) || stored?.rendererVersion === RENDERER_VERSION;
   if (isKnown && (isCurrent || stored.source === null)) return stored;
 
   const read = isKnown ? stored : await download(gateway, options, file);
-  const identity = { path, blobSha: file.sha, byteSize: file.byteSize, source: read.source };
   if (read.source === null || !isMarkdown(path)) {
-    return { ...identity, html: null, rendererVersion: null, warningCode: read.warningCode };
+    const { source, warningCode } = read;
+    return { ...identity, source, html: null, rendererVersion: null, warningCode };
   }
-  return { ...identity, ...(await render(read.source, options, { ref, path })) };
+  return {
+    ...identity,
+    source: read.source,
+    ...(await render(read.source, options, { ref, path })),
+  };
 }
 
 /** A download that failed is tried again whenever the files are read. One over 1 MB has nothing to try. */

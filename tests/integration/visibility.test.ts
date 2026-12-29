@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as attentionRoute from "@/app/api/v1/apps/[appId]/attention/route";
 import * as appRoute from "@/app/api/v1/apps/[appId]/route";
@@ -9,7 +10,7 @@ import { sessionCookie } from "@/features/auth/domain/session";
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import type * as OverviewModule from "@/features/portfolio/infrastructure/overview";
 import { readOverview } from "@/features/portfolio/infrastructure/overview";
-import { startSyncRun } from "@/features/sync/application";
+import { changeSyncInterval, startSyncRun } from "@/features/sync/application";
 import type * as QueueAppModule from "@/features/sync/application/ports/queue-app";
 import { queueAppSync } from "@/features/sync/application/ports/queue-app";
 import type * as DatabaseModule from "@/platform/db";
@@ -17,6 +18,7 @@ import type { Database } from "@/platform/db";
 import { deleteWithLock, signInWithLock, writeWithLock } from "@/platform/db/instance-lock";
 import { activityItems, apps, instanceState, sessions, syncRuns } from "@/platform/db/schema";
 import type { components } from "@/platform/http/api-types.gen";
+import type * as JobsModule from "@/platform/jobs";
 import { webJobs } from "@/platform/jobs";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import {
@@ -66,6 +68,11 @@ vi.mock("@/features/sync/application/ports/queue-app", async (importOriginal) =>
 vi.mock("@/features/portfolio/infrastructure/overview", async (importOriginal) => {
   const original = await importOriginal<typeof OverviewModule>();
   return { ...original, readOverview: vi.fn(original.readOverview) };
+});
+
+vi.mock("@/platform/jobs", async (importOriginal) => {
+  const original = await importOriginal<typeof JobsModule>();
+  return { ...original, webJobs: vi.fn(original.webJobs) };
 });
 
 type App = components["schemas"]["App"];
@@ -203,6 +210,12 @@ describe("hiding", () => {
     expect((await list("hidden")).apps).toEqual([app]);
   });
 
+  test("it needs no pg-boss", async () => {
+    vi.mocked(webJobs).mockClear();
+    await hide();
+    expect(webJobs).not.toHaveBeenCalled();
+  });
+
   test("a hidden app is not picked by the tick", async () => {
     await hide();
     await runTick();
@@ -297,6 +310,16 @@ describe("unhiding", () => {
     expect(await jobsOf(SHARED)).toHaveLength(1);
   });
 
+  test("a session that ends while pg-boss starts changes nothing", async () => {
+    await hide();
+    vi.mocked(webJobs).mockImplementationOnce(async (...given) => {
+      await deleteWithLock(db, (tx) => tx.delete(sessions));
+      return webJobs(...given);
+    });
+    await refuse(await change(world.appIdOf(), { visibility: "visible" }), 401, "unauthenticated");
+    expect(await world.row()).toMatchObject({ visibility: "hidden" });
+  });
+
   test("as many first requests as the pool has connections do not block each other", async () => {
     const ids: string[] = [];
     for (let n = 0; n < 10; n++) {
@@ -378,21 +401,67 @@ describe("one change after the other", () => {
 });
 
 describe("at the same time", () => {
-  test("a refresh that waits for a hide does not find the app", async () => {
+  /** Keeps every write to this table waiting while `act` runs. Locks on its rows are given. */
+  const whileClosed = <T>(table: PgTable, act: (barrier: number) => Promise<T>) =>
+    world.owner.transaction(async (transaction) => {
+      await transaction.execute(sql`lock table ${table} in share mode`);
+      return act(await backendOf(transaction));
+    });
+
+  test("a refresh during a hide waits for it and does not find the app", async () => {
     const appId = world.appIdOf();
     await webJobs(db);
-    const [hiding, refreshing] = await world.owner.transaction(async (barrier) => {
-      await barrier.select().from(apps).where(eq(apps.id, appId)).for("update");
+    const [hiding, refreshing] = await whileClosed(apps, async (barrier) => {
       const first = track(hide());
-      const pid = await backendOf(barrier);
-      const behind = await waitBehind(world.owner, pid, first, "wait for the row of the app");
+      // It has the row of the app, and cannot write it yet.
+      const hider = await waitBehind(world.owner, barrier, first, "hold the hide open");
       const second = track(refresh({ scope: "app", appId }));
-      await waitBehind(world.owner, [pid, behind], second, "wait for the hide");
+      await waitBehind(world.owner, hider, second, "wait for the hide");
       return [first, second] as const;
     });
     expect(await hiding.settled).toMatchObject({ status: "fulfilled" });
     expect(await refreshing.settled).toMatchObject({ value: { status: 404 } });
+    expect(await db.$count(syncRuns)).toBe(0);
     expect(await jobsOf(SHARED)).toEqual([]);
+  });
+
+  test("a hide during a refresh waits for it, and the next tick ends the run", async () => {
+    const appId = world.appIdOf();
+    await webJobs(db);
+    const [refreshing, hiding] = await whileClosed(syncRuns, async (barrier) => {
+      const first = track(refresh({ scope: "app", appId }));
+      const refresher = await waitBehind(world.owner, barrier, first, "hold the refresh open");
+      const second = track(hide());
+      await waitBehind(world.owner, refresher, second, "wait for the refresh");
+      return [first, second] as const;
+    });
+    expect(await refreshing.settled).toMatchObject({ value: { status: 202 } });
+    expect(await hiding.settled).toMatchObject({ status: "fulfilled" });
+    await runTick();
+    expect(await db.select().from(syncRuns)).toMatchObject([{ status: "completed" }]);
+  });
+
+  test("a hide, a new interval, Refresh all and a tick that wait for each other all end", async () => {
+    const second = present([world.appIdOf(), world.appIdOf(1)].toSorted()[1]);
+    await webJobs(db);
+    const waiting = await whileClosed(apps, async (barrier) => {
+      const hiding = track(hide(second));
+      const hider = await waitBehind(world.owner, barrier, hiding, "hold the hide open");
+      // Each has the row of the first app, and waits for that of the second one.
+      const interval = track(
+        writeWithLock(db, { ...LOCK, lock: "no key update" }, (tx) =>
+          changeSyncInterval(tx, { minutes: 5 }),
+        ),
+      );
+      const changer = await waitBehind(world.owner, hider, interval, "wait for the hide");
+      const refreshing = track(refresh({ scope: "all" }));
+      await waitBehind(world.owner, [hider, changer], refreshing, "wait for the hide too");
+      return [hiding, interval, refreshing, track(runTick())];
+    });
+    for (const { settled } of waiting) {
+      expect(await settled).toMatchObject({ status: "fulfilled" });
+    }
+    expect(await list("hidden")).toMatchObject({ ids: [second] });
   });
 
   test("Refresh all, ticks, hides and unhides do not deadlock", async () => {

@@ -41,12 +41,14 @@ export const PATCH = defineRoute({
   handler: async ({ params: { appId }, body: { visibility }, headers }) => {
     const db = getWebDatabase();
     const { dataGeneration: generation } = await readInstanceState(db);
+    // A hide queues nothing, so it also works while pg-boss does not start.
+    const change =
+      visibility === "visible" ? { visibility, jobs: await webJobs(db) } : { visibility };
     // Again, because the sender decides how long the body takes after the check of the kit. A deletion of all
     // data in between ended the session, and a later one changes the generation.
     await requireOwner(headers.get("cookie"), webOwnerCheck());
-    const jobs = await webJobs(db);
 
-    const changed = await changeVisibility(db, { appId, visibility, generation, jobs });
+    const changed = await changeVisibility(db, { appId, generation, ...change });
     // The deletion has ended every session too.
     if (changed.outcome === "refused") throw new ProblemError("unauthenticated");
     if (!changed.value) throw new ProblemError("not_found");

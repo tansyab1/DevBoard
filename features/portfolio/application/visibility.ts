@@ -7,14 +7,18 @@ import { writeWithLock, type WriteResult } from "@/platform/db/instance-lock";
 import { apps } from "@/platform/db/schema";
 import type { Jobs } from "@/platform/jobs";
 
-export interface VisibilityChange {
+export type VisibilityChange = {
   readonly appId: string;
-  readonly visibility: "visible" | "hidden";
   /** Read before the last check of the session. */
   readonly generation: number;
-  /** Has to be started before, because its start needs connections of its own. */
-  readonly jobs: Pick<Jobs, "send">;
-}
+} & (
+  | { readonly visibility: "hidden" }
+  | {
+      readonly visibility: "visible";
+      /** Has to be started before, because its start needs connections of its own. */
+      readonly jobs: Pick<Jobs, "send">;
+    }
+);
 
 const isId = (text: string): boolean => z.uuid().safeParse(text).success;
 
@@ -24,21 +28,24 @@ const isId = (text: string): boolean => z.uuid().safeParse(text).success;
  */
 export async function changeVisibility(
   db: Database,
-  { appId, visibility, generation, jobs }: VisibilityChange,
+  { appId, generation, ...change }: VisibilityChange,
 ): Promise<WriteResult<boolean>> {
   return writeWithLock(db, { lock: "key share", generation }, async (transaction) => {
     if (!isId(appId)) return false;
+    const { visibility } = change;
     const thisApp = eq(apps.id, appId);
-    // A sync that stores its result, or another change, is over before the row is read.
+    // A sync that stores its result, or another change, is over before the row is read. Whatever only needs
+    // the app to stay, such as the start of a run, waits for a hide too, and then does not find the app.
+    // Nothing is locked after a hide has the row, so it cannot be part of a deadlock.
     const [app] = await transaction
       .select({ visibility: apps.visibility })
       .from(apps)
       .where(thisApp)
-      .for("no key update");
+      .for(visibility === "hidden" ? "update" : "no key update");
     if (!app) return false;
     if (app.visibility === visibility) return true;
 
-    if (visibility === "hidden") {
+    if (change.visibility === "hidden") {
       // With the new number, a sync that runs is discarded, also if the app is visible again before it ends.
       const syncGeneration = sql`${apps.syncGeneration} + 1`;
       const hiddenAt = sql`clock_timestamp()`;
@@ -49,7 +56,7 @@ export async function changeVisibility(
     const nextSyncAt = sql`clock_timestamp()`;
     await transaction.update(apps).set({ visibility, hiddenAt: null, nextSyncAt }).where(thisApp);
     // Jobs come last (plan.md §4.2).
-    await queueAppSync(transaction, { appId, jobs });
+    await queueAppSync(transaction, { appId, jobs: change.jobs });
     return true;
   });
 }

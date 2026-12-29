@@ -18,6 +18,8 @@ interface Limits {
   readonly transactionMs: number;
   /** Above the longest transaction, because it is for a silent PostgreSQL only. */
   readonly checkoutMs: number;
+  /** How often PostgreSQL looks, during a statement, whether the client has gone. 0 is never, its default. */
+  readonly clientCheckMs: number;
 }
 
 /**
@@ -29,13 +31,22 @@ const OWN_WORK: Limits = {
   statementMs: 5_000,
   transactionMs: 10_000,
   checkoutMs: 35_000,
+  clientCheckMs: 0,
 };
-/** Architecture section 8. A clean-up of pg-boss may wait 30 seconds for a lock, and then has to work. */
+/**
+ * Architecture section 8. A clean-up of pg-boss may wait 30 seconds for a lock, and then has to work.
+ *
+ * The next worker works 15 seconds after this one has died (ADR-0004), and a statement that waits for a lock
+ * could still commit after that. So PostgreSQL looks often enough to end it before. This covers a connection
+ * that was closed, as the kernel does for a killed process. It does not cover a silent break, for example a
+ * cut network or a host without power: there a statement can still go on until its limit of 60 seconds.
+ */
 const PG_BOSS: Limits = {
   connections: 4,
   statementMs: 60_000,
   transactionMs: 60_000,
   checkoutMs: 65_000,
+  clientCheckMs: 5_000,
 };
 
 type Address = Pick<Config<"web">, "environment" | "databaseUrl">;
@@ -62,14 +73,14 @@ export function openJobsPool(address: Address): Pool {
 function openPool(
   processName: Exclude<DatabaseProcess, "migrate">,
   { environment, databaseUrl }: Address,
-  { connections, statementMs, transactionMs, checkoutMs }: Limits,
+  { connections, statementMs, transactionMs, checkoutMs, clientCheckMs }: Limits,
 ): Pool {
   const pool = new Pool({
     ...connectionOptions(processName, environment, databaseUrl),
     max: connections,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     statement_timeout: statementMs,
-    options: `-c transaction_timeout=${transactionMs}`,
+    options: `-c transaction_timeout=${transactionMs} -c client_connection_check_interval=${clientCheckMs}`,
   });
   // An idle connection was lost, for example because the database restarted. The pool has already
   // dropped it. Without a listener the process would end; the next query reports a real outage.

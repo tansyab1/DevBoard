@@ -582,6 +582,62 @@ describe("a request for an app whose job already waits", () => {
   });
 });
 
+describe("the order of the jobs of one transaction", () => {
+  const send = (jobs: Jobs, db: Database, appIds: readonly string[]) =>
+    inLock(db, async (transaction) => {
+      for (const appId of appIds) await jobs.send(transaction, JOBS.appSyncScheduled, { appId });
+    });
+  /**
+   * Writes the rows again, the last one first. PostgreSQL then finds jobs of the same time in this order. The
+   * index holds the priority, so a change of it makes a new entry for the row.
+   */
+  const reverseRows = (db: Database, appIds: readonly string[]) =>
+    inLock(db, async (transaction) => {
+      for (const appId of appIds.toReversed()) {
+        for (const step of [1, -1]) {
+          await transaction.execute(sql`
+            update pgboss.job set priority = priority + ${step}::integer
+            where name = 'app-sync-scheduled' and data->>'appId' = ${appId}`);
+        }
+      }
+    });
+  const startedOf = async (jobs: Jobs, db: Database, count: number) => {
+    const started: string[] = [];
+    // With one worker. The two of this queue start neighbours at the same time.
+    const { queue: name, policy } = JOBS.appSyncScheduled;
+    const one = defineJob({ queue: name, policy, payload: { appId: internalId() } });
+    await jobs.work(
+      one.handledBy(({ appId }) => {
+        started.push(appId);
+        return Promise.resolve();
+      }),
+    );
+    await settled(db, "app-sync-scheduled", count);
+    return started;
+  };
+
+  test("they start in the order in which they were queued, whatever their IDs and rows say", async () => {
+    const database = await activeInstance();
+    const { app } = database;
+    const { jobs } = await start(database);
+    const appIds = Array.from({ length: 6 }, () => randomUUID());
+    await send(jobs, app, appIds);
+    await reverseRows(app, appIds);
+    expect(await startedOf(jobs, app, 6)).toEqual(appIds);
+  });
+
+  test("a job that already waited keeps its place", async () => {
+    const database = await activeInstance();
+    const { app } = database;
+    const { jobs } = await start(database);
+    const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+    await send(jobs, app, [first, second]);
+    await send(jobs, app, [third, first]);
+    await reverseRows(app, [first, second, third]);
+    expect(await startedOf(jobs, app, 3)).toEqual([first, second, third]);
+  });
+});
+
 describe("queues and the worker", () => {
   const queueRow = async (db: Database, name: string) => {
     const { rows } = await db.execute(sql`

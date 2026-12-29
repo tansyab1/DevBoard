@@ -37,12 +37,25 @@ export async function sendJob<P>(
   };
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const id = await boss.send(job.queue, data, options);
-    if (id !== null) return "queued";
+    if (id !== null) {
+      await stampNow(transaction, job.queue, id);
+      return "queued";
+    }
     if (await joinWaiting(transaction, job.queue, singletonKey, rank)) return "joined";
     // The waiting job has started meanwhile, so it may not see our data. Now there is room for the next.
   }
   if (job.policy === "exclusive") return "running";
   throw new JobNotQueuedError(job.queue);
+}
+
+/**
+ * pg-boss starts jobs of one priority in the order of `created_on`, and gives all jobs of a transaction the time
+ * at which that began. Without a time of its own for each, the order of the caller would be left to chance.
+ */
+async function stampNow(transaction: LockedTransaction, queue: string, id: string): Promise<void> {
+  await transaction.execute(sql`
+    update pgboss.job set created_on = clock_timestamp()
+    where name = ${queue} and id = ${id}::uuid`);
 }
 
 /**

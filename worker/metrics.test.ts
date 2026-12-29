@@ -19,9 +19,22 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 
 /** The answers of the database: the age, the budgets and the queues. */
 const execute = vi.fn();
+/** Ends the limit of each measurement that has not ended, the first one first. */
+let limits: (() => void)[] = [];
 const lines: string[] = [];
 const context = {
   database: { execute },
+  clock: {
+    now: () => 0,
+    wait: (_ms: number, signal: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        limits.push(resolve);
+        signal.addEventListener("abort", () => {
+          limits = limits.filter((limit) => limit !== resolve);
+          reject(new DOMException("aborted", "AbortError"));
+        });
+      }),
+  },
   log: createLogger((line) => lines.push(line)),
 } as unknown as WorkerContext;
 
@@ -33,6 +46,7 @@ const answers = (age: number | null, budgets: object[] = [HOUR_LEFT], queues: ob
 beforeEach(() => {
   execute.mockReset();
   lines.length = 0;
+  limits = [];
 });
 
 async function serve() {
@@ -124,6 +138,52 @@ test("without the database it is a bare 503, never an old value, and the next qu
   expect(lines).toHaveLength(1);
   expect(lines[0]).toContain("the metrics are not measured");
   expect(lines[0]).not.toContain(MARKER);
+  answers(1);
+  expect((await ask()).status).toBe(200);
+});
+
+/** A question that the database does not answer until the test does. */
+async function silent(ask: () => Promise<Response>) {
+  const age = Promise.withResolvers<{ rows: object[] }>();
+  const before = execute.mock.calls.length;
+  execute.mockReturnValueOnce(age.promise);
+  const answer = ask();
+  await vi.waitUntil(() => execute.mock.calls.length > before && limits.length > 0);
+  limits[0]?.();
+  expect((await answer).status).toBe(503);
+  return { answer: (value: number) => age.resolve({ rows: [{ age: value }] }), age };
+}
+
+test("a database that is silent gets 503 at the limit, and the next question measures anew", async () => {
+  const wait = vi.spyOn(context.clock, "wait");
+  const { ask } = await working();
+  const old = await silent(ask);
+  // Below the 10 seconds that Prometheus waits by default.
+  expect(wait.mock.calls[0]?.[0]).toBe(9_000);
+  expect(lines).toHaveLength(1);
+
+  answers(90);
+  const text = await (await ask()).text();
+  expect(linesOf(text, "sync_age_seconds_max")).toEqual(["sync_age_seconds_max 90"]);
+  expect(limits).toEqual([]);
+  // A late answer changes nothing and asks nothing more.
+  const asked = execute.mock.calls.length;
+  old.answer(7_200);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(execute).toHaveBeenCalledTimes(asked);
+  answers(90);
+  expect(await (await ask()).text()).toContain("\nsync_age_seconds_max 90\n");
+});
+
+test("measurements that never end hold at most 2 connections", async () => {
+  const { ask } = await working();
+  const first = await silent(ask);
+  await silent(ask);
+  for (let more = 0; more < 3; more += 1) expect((await ask()).status).toBe(503);
+  expect(execute).toHaveBeenCalledTimes(2);
+
+  first.age.reject(new Error("the pool has ended the connection"));
+  await new Promise((resolve) => setImmediate(resolve));
   answers(1);
   expect((await ask()).status).toBe(200);
 });

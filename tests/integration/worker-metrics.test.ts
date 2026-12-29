@@ -3,15 +3,18 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { HOUR, startSyncWorld } from "./support/app-sync";
 import { storeFreshnessCheck } from "@/features/usage/infrastructure/freshness";
+import { readConfig } from "@/platform/config";
+import { openDatabase } from "@/platform/db";
 import { apps, rateLimitState, syncPauses, usageDailyStats } from "@/platform/db/schema";
 import { createLogger } from "@/platform/logging";
 import { createSealedAppKey } from "@/platform/seal";
-import type { WorkerContext } from "@/worker/context";
+import { systemClock, type WorkerContext } from "@/worker/context";
 import { metricsReader, readOldestSyncAge, startMetrics } from "@/worker/metrics";
 import { activeInstance, LOCK, queue, start } from "./support/jobs";
-import { setupPostgres } from "./support/postgres";
+import { setupPostgres, type TestDatabase } from "./support/postgres";
+import { proxyTo, type CleanUps } from "./support/proxy";
 import { newApp } from "./support/schema";
-import { startReal, temporaryFile, workerSettings } from "./support/worker";
+import { manualClock, startReal, temporaryFile, workerSettings } from "./support/worker";
 import { setupBundle } from "./support/worker-bundle";
 
 type Pause = typeof syncPauses.$inferInsert;
@@ -165,6 +168,10 @@ describe("sync_age_seconds_max", () => {
     expect(await minutesOf([synced(50)], [pause("worker_stop", 45, 5)])).toBe(10);
     const overlap = [pause("outage", 45, 20), pause("worker_stop", 30, 10)];
     expect(await minutesOf([synced(50)], overlap)).toBe(15);
+    // It ended between the syncs of two apps, so it counts for the first one only.
+    const between = [pause("outage", 40, 30)];
+    expect(await minutesOf([synced(50), synced(20)], between)).toBe(40);
+    expect(await minutesOf([synced(32), synced(29)], between)).toBe(30);
     // Only the part since the sync, and another app may now be the oldest.
     expect(await minutesOf([synced(20)], [pause("outage", 60, 15)])).toBe(15);
     expect(await minutesOf([synced(50), synced(12)], [pause("outage", 48, 13)])).toBe(15);
@@ -180,6 +187,11 @@ describe("sync_age_seconds_max", () => {
 
   test("a sync that starts after the clock of the database has the age 0", async () => {
     expect(await minutesOf([synced(-1)], [pause("outage", 5, 1)])).toBe(0);
+    expect(await minutesOf([synced(-1)], [pause("outage", 5)])).toBe(0);
+  });
+
+  test("a pause that starts after the clock of the database does not count yet", async () => {
+    expect(await minutesOf([synced(20)], [pause("outage", -2)])).toBe(20);
   });
 
   test("agrees with the stored check of FR-23", async () => {
@@ -222,7 +234,11 @@ describe("the values of the database", () => {
     const database = await activeInstance(postgres);
     await start(database, "web");
     const log = createLogger(() => {});
-    const stop = await startMetrics({ database: database.app, log } as unknown as WorkerContext);
+    const stop = await startMetrics({
+      database: database.app,
+      clock: systemClock,
+      log,
+    } as unknown as WorkerContext);
     onTestFinished(() => stop());
     return { ...database, scrape: async () => valuesOf((await metricsReader()?.())?.text ?? "") };
   }
@@ -242,6 +258,35 @@ describe("the values of the database", () => {
     expect(await scrape()).not.toHaveProperty([REST]);
     await owner.delete(rateLimitState);
     expect(await scrape()).not.toHaveProperty([REST]);
+  });
+
+  test("a silent database gives no metrics at the limit, and the next question gets them again", async () => {
+    const { appUrl } = await activeInstance(postgres);
+    const cleanUps: CleanUps = [];
+    const proxy = await proxyTo(appUrl, cleanUps);
+    const config = readConfig("worker", workerSettings(proxy.url, temporaryFile("not read")));
+    const database = openDatabase("worker", config);
+    const time = manualClock();
+    const log = createLogger(() => {});
+    const { clock } = time;
+    const stop = await startMetrics({ database, clock, log } as unknown as WorkerContext);
+    onTestFinished(async () => {
+      await stop();
+      proxy.disconnect();
+      await database.$client.end();
+      for (const cleanUp of cleanUps.toReversed()) await cleanUp();
+    });
+    const read = async () => metricsReader()?.();
+    await start({ app: database } as TestDatabase, "web");
+    expect(await read()).toBeDefined();
+
+    proxy.state.isSilent = true;
+    const answer = read();
+    await time.reached(9_000);
+    time.advance(9_000);
+    expect(await answer).toBeUndefined();
+    proxy.state.isSilent = false;
+    expect(await read()).toBeDefined();
   });
 
   test("the depth counts the jobs that wait, also for a new attempt, and no others", async () => {

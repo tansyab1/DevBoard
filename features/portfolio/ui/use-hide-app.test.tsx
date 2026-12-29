@@ -211,7 +211,7 @@ describe("hiding", () => {
     const before = new Date(Date.parse(NOW) + 1_000).toISOString();
     await visitAgain({ apps: appsOf(4), refresh: null, serverTime: before });
 
-    expect(names()).toEqual(["app-0", "app-2", "app-3"]);
+    await waitFor(() => expect(names()).toEqual(["app-0", "app-2", "app-3"]));
   });
 
   it("two hides in quick succession each have their own Undo", async () => {

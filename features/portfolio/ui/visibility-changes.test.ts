@@ -71,7 +71,7 @@ describe("a list that was read before a change had ended", () => {
           ? Promise.reject(new Error("refused"))
           : Promise.resolve({ data: {}, meta: { serverTime: at(seconds) } }),
     });
-    await mutation.execute(change(visibility, ["id-0"]) as never).catch(() => undefined);
+    await mutation.execute(change(visibility, ["id-0"])).catch(() => undefined);
   }
 
   it.each([

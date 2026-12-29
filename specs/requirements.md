@@ -6,11 +6,11 @@ Derived from `docs/product/prd.md`, `docs/design/ux-spec.md`, `docs/architecture
 |---|---|
 | Owner | Specification stage (Spec Kit method, autopilot) |
 | Status | In review. Not approved until the `spec_approved` gate passes |
-| Date | 2026-12-24 |
+| Date | 2026-12-24, changed on 2026-12-29 after the user's decision on three change proposals ("Decided by the user on 2026-12-29") |
 | API contract | `specs/api/openapi.yaml` |
 | Related | `specs/constitution.md`, `specs/plan.md`, `specs/tasks.md`, `specs/security/asvs-l2.md` |
 
-**How to read this file.** The definitions in `docs/architecture/architecture.md` §6 ("Definitions the specification must reuse") apply everywhere: community item, waiting item, owner response, published release, sync error state, response time and star series. "RF-n" is a proposed change of an ADR or a settled detail, listed in `specs/plan.md` §8. RF-1 to RF-4 await the user's decision. Texts in quotes are the exact English UI strings.
+**How to read this file.** The definitions in `docs/architecture/architecture.md` §6 ("Definitions the specification must reuse") apply everywhere: community item, waiting item, owner response, published release, sync error state, response time and star series. "RF-n" is a proposed change of an ADR or a settled detail, listed in `specs/plan.md` §8. The user accepted RF-1 to RF-4 on 2026-12-29, so they are part of the ADRs now. Texts in quotes are the exact English UI strings.
 
 ## Confirmation status
 
@@ -31,13 +31,22 @@ Source: the user replied "confirm" in chat on 2026-12-23 to a list that named th
 | Clarification F | The network test allows GitHub avatar images in the browser | R-043, NR-012 |
 
 ### Decided by the user on 2026-12-24
-Source: a question dialog. The coordinator passed the answers to this stage; `openspec/changes/v1-scope-decisions/proposal.md` §2 records them. The user decided the substance. The exact wording awaits their review. **It is not a gate approval, and it does not decide RF-1 to RF-4 or A-SP2.**
+Source: a question dialog. The coordinator passed the answers to this stage; `openspec/changes/v1-scope-decisions/proposal.md` §2 records them. The user decided the substance. The exact wording awaits their review. **It is not a gate approval.** RF-1 to RF-4 and A-SP2 were decided later (next table).
 
 | Item | What was decided | Requirements |
 |---|---|---|
 | Freshness with failing apps (FR-23, NFR-3, G3) | The 15 minutes must hold while up to 10% of the apps are failing or recovering (20 of 200). Beyond that, DevBoard does its best and shows the true age | R-031, R-032, R-043 |
 | A-SP1, partial outages | A partial GitHub outage is left out of the 15 minutes like a full one. The true age is always shown, and the time is stored separately. The user was told that random failures that look like an outage may rarely be left out too | R-032, R-043 |
 | "Sign out everywhere" (FR-28) | Version 1 has one button in Settings that ends every session, including the current one | R-046 |
+
+### Decided by the user on 2026-12-29
+Source: a question dialog with the answer "Accept all". The coordinator passed it to this stage, and each proposal records it in its decision table. **It is not a gate approval.** The six rows "Gaps closed in any case" of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §2 were not put to the user and are not part of it.
+
+| Item | What was decided | Requirements |
+|---|---|---|
+| RF-1 to RF-4 (`outage-and-lifecycle-rules`) | Tests before a pause, daily totals, worker gaps of more than 10 seconds (this includes A-SP2), wall-clock deadline of a deletion | R-031 to R-033, R-039, R-040, R-042 |
+| IF-1 to IF-8 (`implementation-findings-m0`) | Among others: the sync stops when the GitHub App has more than the four read permissions; no request can fill the memory of `web`; the number on an error page is in the log | R-003, R-012, R-042, R-044, NR-009, NR-011 |
+| Rows A, B, E, F and DG-1 to DG-6 (`document-gaps-m0`) | Details as they are built, technical rules, and six choices: form of dates, no HTTP number in sync errors, progress only for runs the owner starts, separate limits for IPv4 and IPv6, wide tables scroll in their own box, new writes wait behind a waiting deletion | R-003, R-008, R-018, R-021, R-031, R-034, R-039, R-040, R-044, R-046, NR-008 to NR-010, NR-012, NR-013, NR-016, NR-018, NR-019, NR-023 |
 
 ### Not confirmed by the user
 These are assumptions or open risks. Work continues on them, and the user can change any of them. **None of them is approved or accepted.**
@@ -62,7 +71,6 @@ These are assumptions or open risks. Work continues on them, and the user can ch
 | RR-5 | GitHub sees the owner's IP address when avatars load | NR-012 |
 | RR-6 | A stolen, unlocked browser session can delete all data | R-039 |
 | RR-7 | Someone who breaks into `web` can read the synced data | NR-024 |
-| **A-SP2** (new) | A worker gap of more than 10 seconds is a worker stop, so every rolling restart is recorded | R-033 |
 | **A-SP3** (new) | Skeleton heights of the inbox: 160 px below 768 px, 96 px from 768 px. To be corrected from the built page | R-028 |
 | **A-SP4** (new) | S3 and S5 print the absolute date beside the relative text. `FreshnessIndicator` itself does not change | R-036, R-045 |
 | **A-SP5** (new) | The "All / Only selected repositories" choice in onboarding shows what GitHub granted and links to GitHub. It cannot change the grant | R-004 |
@@ -154,49 +162,49 @@ Every PRD requirement and its tasks:
 | PRD | Requirements | Tasks |
 |---|---|---|
 | FR-1 | R-001, R-002 | T-020, T-029, T-030, T-122, T-136 |
-| FR-2 | R-003, R-004 | T-042, T-058, T-059, T-060, T-061, T-062, T-122, T-133, T-134, T-136, T-154 |
-| FR-3 | R-004, R-005, R-006 | T-054, T-058, T-060, T-061, T-062, T-063, T-065, T-067, T-068, T-099, T-117, T-122, T-133, T-136 |
+| FR-2 | R-003, R-004 | T-042, T-047, T-053, T-058, T-059, T-060, T-061, T-062, T-122, T-133, T-134, T-136, T-154, T-167 |
+| FR-3 | R-004, R-005, R-006 | T-054, T-058, T-060, T-061, T-062, T-063, T-065, T-067, T-068, T-099, T-117, T-122, T-133, T-136, T-167 |
 | FR-4 | R-006, R-007, R-008, R-009, R-044 | T-034, T-052, T-058, T-060, T-064, T-066, T-067, T-068, T-074, T-077, T-078, T-089, T-105, T-106, T-107, T-108, T-117, T-122, T-124 |
 | FR-5 | R-010 | T-048, T-071, T-073, T-074, T-075, T-123, T-149 |
 | FR-6 | R-011 | T-036, T-069 |
-| FR-7 | R-012 | T-080, T-123 |
+| FR-7 | R-012 | T-053, T-080, T-123 |
 | FR-8 | R-013, R-014, R-044 | T-034, T-070, T-071, T-072, T-076, T-106, T-107, T-108, T-123, T-124 |
 | FR-9 | R-015 | T-036, T-070, T-074 |
 | FR-10 | R-016, R-044 | T-034, T-076, T-106, T-107, T-108, T-123, T-124 |
 | FR-11 | R-017 | T-078, T-079, T-142 |
-| FR-12 | R-018 | T-048, T-051, T-053, T-081, T-142 |
-| FR-13 | R-019 | T-051, T-082, T-142 |
+| FR-12 | R-018 | T-048, T-051, T-053, T-081, T-142, T-163, T-167 |
+| FR-13 | R-019 | T-051, T-082, T-142, T-167 |
 | FR-14 | R-020 | T-051, T-083 |
-| FR-15 | R-021 | T-048, T-084, T-142 |
+| FR-15 | R-021 | T-048, T-051, T-052, T-084, T-142, T-162, T-167 |
 | FR-16 | R-022, R-023 | T-085, T-086, T-087, T-125 |
-| FR-17 | R-024 | T-048, T-088, T-090, T-142 |
+| FR-17 | R-024 | T-048, T-088, T-090, T-142, T-167 |
 | FR-18 | R-025, R-026 | T-088, T-089, T-091, T-136, T-142 |
-| FR-19 | R-024, R-027 | T-048, T-049, T-088, T-090, T-092, T-094, T-124, T-142 |
+| FR-19 | R-024, R-027 | T-048, T-049, T-088, T-090, T-092, T-094, T-124, T-142, T-167 |
 | FR-20 | R-028 | T-093, T-094, T-095, T-098, T-124, T-128 |
 | FR-21 | R-029 | T-097 |
 | FR-22 | R-030 | T-049, T-096, T-124 |
 | FR-23 | R-031, R-032, R-033, R-045 | T-021, T-035, T-038, T-039, T-040, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-056, T-057, T-100, T-103, T-104, T-124, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-158 |
-| FR-24 | R-034 | T-053, T-054, T-100, T-101, T-124 |
+| FR-24 | R-034 | T-053, T-054, T-078, T-099, T-100, T-101, T-124, T-167 |
 | FR-25 | R-035, R-045 | T-035, T-047, T-102, T-103, T-104, T-124, T-136 |
 | FR-26 | R-036 | T-017, T-036, T-046, T-078, T-099, T-101, T-124, T-131 |
 | FR-27 | R-025, R-037, R-045 | T-035, T-045, T-047, T-089, T-091, T-103, T-104, T-124, T-130, T-136, T-150, T-153 |
-| FR-28 | R-038, R-039, R-040, R-046 | T-028, T-029, T-030, T-031, T-103, T-109, T-110, T-111, T-112, T-113, T-117, T-118, T-122, T-154, T-155 |
+| FR-28 | R-038, R-039, R-040, R-046 | T-028, T-029, T-030, T-031, T-103, T-109, T-110, T-111, T-112, T-113, T-117, T-118, T-122, T-154, T-155, T-159 |
 | FR-29 | R-041, R-045 | T-004, T-035, T-047, T-103, T-104, T-124, T-126 |
-| FR-30 | R-042, R-043 | T-029, T-045, T-047, T-053, T-058, T-060, T-073, T-095, T-113, T-114, T-115, T-116, T-122, T-123, T-124, T-125, T-133 |
+| FR-30 | R-042, R-043 | T-029, T-045, T-047, T-053, T-054, T-058, T-060, T-073, T-095, T-113, T-114, T-115, T-116, T-122, T-123, T-124, T-125, T-133 |
 | NFR-1 | R-028, NR-002, NR-003 | T-024, T-030, T-093, T-094, T-095, T-098, T-124, T-128, T-129 |
-| NFR-2 | R-010, R-039, R-040, NR-004 | T-024, T-027, T-029, T-031, T-048, T-066, T-071, T-073, T-074, T-075, T-094, T-103, T-109, T-110, T-111, T-113, T-117, T-118, T-122, T-123, T-129, T-131, T-149 |
+| NFR-2 | R-010, R-039, R-040, NR-004 | T-024, T-027, T-029, T-031, T-048, T-066, T-071, T-073, T-074, T-075, T-094, T-103, T-109, T-110, T-111, T-113, T-117, T-118, T-122, T-123, T-129, T-131, T-149, T-159 |
 | NFR-3 | R-031, R-032, R-037, NR-005 | T-021, T-032, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-057, T-065, T-100, T-103, T-130, T-131, T-136, T-150, T-153, T-156, T-157 |
-| NFR-4 | R-014, R-026, R-041, R-044, NR-001, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-035, T-036, T-072, T-073, T-088, T-091, T-104, T-106, T-107, T-108, T-123, T-124, T-126, T-128, T-137, T-142, T-143, T-144, T-145, T-146 |
+| NFR-4 | R-014, R-026, R-041, R-044, NR-001, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-035, T-036, T-072, T-073, T-088, T-091, T-104, T-106, T-107, T-108, T-123, T-124, T-126, T-128, T-137, T-142, T-143, T-144, T-145, T-146, T-164 |
 | NFR-5 | NR-006, NR-024 | T-002, T-018, T-022, T-121, T-135, T-141, T-152 |
-| NFR-6 | R-038, R-046, NR-007, NR-008, NR-009, NR-014 | T-010, T-012, T-014, T-015, T-022, T-028, T-029, T-030, T-041, T-042, T-102, T-110, T-112, T-120, T-122, T-134, T-154, T-155 |
-| NFR-7 | R-043, NR-010, NR-011, NR-012 | T-011, T-029, T-032, T-036, T-050, T-051, T-080, T-085, T-115, T-116, T-125, T-133, T-142, T-147, T-152 |
-| NFR-8 | R-006, R-008, R-009, R-023, R-039, R-042, R-043, NR-011, NR-013, NR-014, NR-022, NR-024 | T-002, T-011, T-012, T-018, T-022, T-025, T-026, T-029, T-031, T-037, T-045, T-047, T-052, T-053, T-058, T-060, T-066, T-067, T-068, T-073, T-086, T-087, T-089, T-095, T-103, T-105, T-109, T-111, T-113, T-114, T-115, T-116, T-117, T-118, T-120, T-121, T-122, T-123, T-124, T-125, T-133, T-141, T-147, T-148, T-152 |
+| NFR-6 | R-038, R-046, NR-007, NR-008, NR-009, NR-014 | T-010, T-011, T-012, T-014, T-015, T-022, T-028, T-029, T-030, T-041, T-042, T-059, T-102, T-108, T-110, T-112, T-120, T-122, T-134, T-154, T-155, T-159, T-160, T-161 |
+| NFR-7 | R-043, NR-010, NR-011, NR-012 | T-011, T-029, T-032, T-036, T-050, T-051, T-080, T-085, T-115, T-116, T-125, T-133, T-142, T-147, T-152, T-160, T-162, T-163, T-164 |
+| NFR-8 | R-006, R-008, R-009, R-023, R-039, R-042, R-043, NR-011, NR-013, NR-014, NR-022, NR-024 | T-002, T-011, T-012, T-018, T-022, T-025, T-026, T-029, T-031, T-037, T-045, T-047, T-052, T-053, T-054, T-058, T-060, T-066, T-067, T-068, T-073, T-086, T-087, T-089, T-095, T-103, T-105, T-108, T-109, T-111, T-113, T-114, T-115, T-116, T-117, T-118, T-120, T-121, T-122, T-123, T-124, T-125, T-133, T-141, T-147, T-148, T-152, T-159, T-160 |
 | NFR-9 | R-010, R-032, R-036, NR-015 | T-017, T-019, T-021, T-036, T-044, T-045, T-046, T-047, T-048, T-053, T-055, T-071, T-073, T-074, T-075, T-078, T-099, T-100, T-101, T-123, T-124, T-131, T-149, T-150, T-153, T-156, T-157 |
-| NFR-10 | R-033, NR-016, NR-017, NR-022 | T-018, T-025, T-026, T-031, T-037, T-038, T-039, T-040, T-043, T-052, T-056, T-057, T-103, T-121, T-133, T-140, T-150, T-156, T-157, T-158 |
-| NFR-11 | R-036, NR-018 | T-002, T-016, T-017, T-036, T-046, T-078, T-099, T-101, T-124, T-127, T-131 |
-| NFR-12 | NR-019, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-036, T-075, T-127, T-128, T-137, T-143, T-144, T-145, T-146 |
-| NFR-13 | NR-020, NR-023 | T-010, T-012, T-014, T-015, T-019, T-022, T-028, T-029, T-033, T-038, T-066, T-102, T-109, T-112, T-119, T-120, T-132, T-133, T-155 |
-| NFR-14 | NR-021 | T-001, T-002, T-003, T-013, T-020, T-021, T-027, T-122, T-123, T-124, T-138, T-139, T-140, T-142, T-151 |
+| NFR-10 | R-033, NR-016, NR-017, NR-022 | T-018, T-025, T-026, T-031, T-037, T-038, T-039, T-040, T-043, T-049, T-052, T-053, T-056, T-057, T-103, T-121, T-133, T-140, T-150, T-156, T-157, T-158, T-159, T-162, T-165 |
+| NFR-11 | R-036, NR-018 | T-002, T-016, T-017, T-036, T-046, T-050, T-078, T-099, T-101, T-124, T-127, T-131, T-167 |
+| NFR-12 | NR-019, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-036, T-075, T-127, T-128, T-137, T-143, T-144, T-145, T-146, T-164 |
+| NFR-13 | NR-020, NR-023 | T-010, T-012, T-014, T-015, T-019, T-022, T-028, T-029, T-033, T-038, T-066, T-102, T-109, T-112, T-119, T-120, T-132, T-133, T-155, T-165, T-166 |
+| NFR-14 | NR-021 | T-001, T-002, T-003, T-013, T-020, T-021, T-027, T-122, T-123, T-124, T-138, T-139, T-140, T-142, T-151, T-168 |
 
 ## Functional requirements
 
@@ -292,9 +300,34 @@ Scenario: A foreign or forged installation
   And only an installation whose account ID equals the owner's ID is accepted
 
 Scenario: The App was given write access
+  Given a connected instance and an installation whose `permissions` hold `contents: write`
+  When `installation-reconcile` runs
+  Then the connection has the status `excess_permissions`, and nothing is listed, imported or deleted
+  And no token is given out, no sync is queued, and no app counts a failure
+  And S1, S5 and S6 show "DevBoard's GitHub App has more access than it needs. Syncing has stopped. Set its permissions back to read-only on GitHub." with a link to the App settings, and all data stays readable
+
+Scenario: The permissions are read-only again
+  Given the status `excess_permissions`
+  When a run finds exactly the four read permissions
+  Then the status is `connected`, and the next tick queues the apps that are due
+
+Scenario: The permission check fails
+  Given a connected instance
+  When GitHub answers the check with an error, or without readable permissions
+  Then the status stays, and the next run checks again
+
+Scenario: A change waits for the owner
+  Given the App asks for write access and the owner has not accepted it on GitHub
+  Then the installation still shows the four read permissions, and sync goes on
+
+Scenario: The token answer lists write access
   Given the token answer lists a permission with `write`
   When the worker requests a token
   Then the token is discarded, sync stops, and S1, S5 and S6 show a connection error with a link to the App settings
+
+Scenario: Return from GitHub without a session
+  When `/github/setup` is opened without a session
+  Then the answer is `303` to `/sign-in`
 
 Scenario: The installation did not finish
   When the check finds no installation
@@ -306,7 +339,7 @@ Scenario: The installation is suspended
 ```
 
 **UI states:** default · loading · error · suspended
-**Notes:** Only granted repositories are visible to DevBoard. API: `GET /v1/github-connection`, `POST /v1/github-connection/checks`.
+**Notes:** Only granted repositories are visible to DevBoard. Any level but `read` and any permission besides the four counts as too much, also an extra read permission. The check costs no extra request, because `installation-reconcile` reads the installation anyway (ADR-0002). API: `GET /v1/github-connection`, `POST /v1/github-connection/checks`.
 
 ### R-004 — Onboarding explains the scope and the personal-account limit
 **Trace:** FR-2, FR-3 / J1 / NG8 · S1 · Must · E2E + component
@@ -354,7 +387,7 @@ Scenario: Going back keeps the choices
 ```
 
 **UI states:** default · loading (count skeleton) · empty (0 granted) · error (preview failed, with Retry)
-**Notes:** Architecture §8, constraints 5 and 7. A-SP5 is unconfirmed.
+**Notes:** Architecture §8, constraints 5 and 7. A-SP5 is unconfirmed. In an empty state the first sentence of the text is the heading (`ux-spec.md` §6, empty states).
 
 ### R-005 — First import with progress
 **Trace:** FR-3 / J1 · S1, app shell · Must · E2E + integration + load
@@ -504,7 +537,7 @@ Scenario: The last visible app is hidden
 Scenario: Purge
   Given a hidden app with issues, PRs, releases, files, snapshots, contributors and a finished sync
   When the owner confirms "Purge data" in the dialog
-  Then no table holds a row of that repository except its ID in `excluded_repositories`
+  Then no table holds a row of that repository except its ID in `excluded_repositories`, apart from jobs, which hold only DevBoard's own random ID and go after about 25 hours
   And the row reads "Purged repository · ID 123456789" and "Purged", without a name or a date
   And the toast says "Data purged for owner/repo."
 
@@ -714,6 +747,11 @@ Scenario Outline: Unsafe or wrong content
 Scenario: The file is removed
   When the next sync finds no file
   Then the derived status and links are back and the warning is gone
+
+Scenario: The file reaches the overview
+  Given a repository whose `.devboard.yml` sets `status: maintained`
+  When a sync is stored
+  Then the status of the app is Maintained, and after the file is removed the next stored sync brings the derived status back
 ```
 
 **UI states:** default · error (parse warning)
@@ -949,10 +987,14 @@ Scenario: No source
 Scenario: A file that is too large or takes too long
   Given `ROADMAP.md` is larger than 1 MB, or its parse takes more than 5 seconds
   Then the section shows a warning that names the file, and the rest of the sync succeeds
+
+Scenario: A file that cannot be processed
+  Given a file whose parse ends with the code `failed`
+  Then the section shows the warning for files that cannot be processed, and the rest of the sync succeeds
 ```
 
 **UI states:** default · loading · empty · error (warning)
-**Notes:** Content passes the pipeline of NR-010. An empty file (only white space) counts as not found.
+**Notes:** Content passes the pipeline of NR-010. An empty file (only white space) counts as not found. 1 MB is the limit for the download; large files can reach the 5 seconds earlier. The texts of the warnings and the split of the empty state into a heading and a sentence are in `ux-spec.md` S3 and §6.
 
 ### R-019 — User journeys from the PRD
 **Trace:** FR-13 / J3 · S3 · Must · unit + E2E
@@ -987,6 +1029,7 @@ Scenario: Hostile cell content
 ```
 
 **UI states:** default · fallback · loading · empty
+**Notes:** The heading and the sentence of the empty state follow `ux-spec.md` §6.
 
 ### R-020 — Workflow stage timeline
 **Trace:** FR-14 / J3, J2 · S3 · Should · unit + component
@@ -1044,9 +1087,20 @@ Scenario: No release
 Scenario: A deleted release
   When a release is deleted on GitHub
   Then it is gone after the next sync
+
+Scenario Outline: Release notes that cannot be shown
+  Given notes that <problem>
+  Then the tab says <text>
+
+  Examples:
+    | problem                    | text                                                              |
+    | are larger than 1 MB       | The release notes aren't shown: they are larger than 1 MB.        |
+    | take more than 5 seconds   | The release notes aren't shown: they took too long to process.    |
+    | cannot be processed        | The release notes aren't shown: they couldn't be processed.       |
 ```
 
-**UI states:** default · loading · empty · error
+**UI states:** default · loading · empty · error · partial (notes not shown)
+**Notes:** The heading and the sentence of the empty state follow `ux-spec.md` §6.
 
 ### R-022 — Packages of public repositories
 **Trace:** FR-16 / J3, J2 · S3, S2 · Should · unit + integration
@@ -1145,7 +1199,7 @@ Scenario: An unknown author
 ```
 
 **UI states:** default · loading · empty · error
-**Notes:** Order and state follow A-SP7 (unconfirmed). Contributor counts read at most 5 pages; above that the tab shows "500+".
+**Notes:** Order and state follow A-SP7 (unconfirmed). Contributor counts read at most 5 pages; above that the tab shows "500+". The empty state has one more sentence under its heading (`ux-spec.md` S3 and §6).
 
 ### R-025 — Star history backfill
 **Trace:** FR-18, FR-27 / J3 · S3 · Should · integration + E2E
@@ -1447,6 +1501,11 @@ Scenario: The daily full pass
   When 24 hours have passed
   Then the app's sync ignores its validators and the review is found
 
+Scenario: The full pass finds what has no new date
+  Given a review that did not change `updated_at`, and an open issue that was deleted on GitHub
+  When the daily full pass has run
+  Then the review is stored and the issue is gone from the inbox
+
 Scenario: One broken repository
   Given one repository that always answers `500`
   Then no other app gets older than 15 minutes
@@ -1461,7 +1520,7 @@ Scenario: The age starts at the start of the sync
 ### R-032 — Outages, broken repositories and retries
 **Trace:** FR-23, NFR-3, NFR-9 / J5 · S6 · Must · unit + simulation + integration
 
-**Description:** The system shall pause while GitHub is out, fully or in part, keep failing repositories from delaying the others, and record every pause. While up to 10% of the visible apps (at least 1) are failing or recovering, no healthy app's age minus the pauses goes over 15 minutes. Beyond that, DevBoard does its best and shows the true age. The rules are item RF-1 of `openspec/changes/outage-and-lifecycle-rules/proposal.md`, which awaits the user's decision.
+**Description:** The system shall pause while GitHub is out, fully or in part, keep failing repositories from delaying the others, and record every pause. While up to 10% of the visible apps (at least 1) are failing or recovering, no healthy app's age minus the pauses goes over 15 minutes. Beyond that, DevBoard does its best and shows the true age. The rules are item RF-1 of `openspec/changes/outage-and-lifecycle-rules/proposal.md`, which the user accepted on 2026-12-29.
 
 **Words**
 - **Outage-type failure:** a request that fails with a network error, a timeout or `5xx`, after its own retries. Everything else (for example `404`, `422` or a parse error) is an answer of GitHub.
@@ -1652,7 +1711,7 @@ Scenario: One app that is broken while GitHub is out
 ### R-033 — One worker at a time, and every gap recorded
 **Trace:** FR-23, NFR-10 / J5 · n/a · Must · integration (two workers)
 
-**Description:** The system shall let exactly one worker work, enforced by a database lock, and record every gap between workers. This includes RF-3 (proposed, awaiting the user's decision).
+**Description:** The system shall let exactly one worker work, enforced by a database lock, and record every gap between workers. This includes RF-3 (accepted by the user on 2026-12-29).
 
 **Acceptance criteria**
 ```gherkin
@@ -1707,7 +1766,7 @@ Scenario: Killed during a pause
 ```
 
 **UI states:** n/a
-**Notes:** The constant is `WORKER_STOP_THRESHOLD_SECONDS = 10`, one heartbeat interval (A-SP2, unconfirmed). A takeover waits 15 seconds for the predecessor, so every takeover is above it. "Killed during a pause" does not depend on RF-3: T-158 builds it in any case. Only the recording of stops and its threshold (T-039) do. The gap of 3 minutes in that scenario is also a `worker_stop`, with the threshold of RF-3 as well as with the 30 seconds of ADR-0004.
+**Notes:** The constant is `WORKER_STOP_THRESHOLD_SECONDS = 10`, one heartbeat interval (A-SP2, accepted with RF-3). A takeover waits 15 seconds for the predecessor, so every takeover is above it. "Killed during a pause" does not depend on RF-3: T-158 builds it in any case. Only the recording of stops and its threshold (T-039) do. The gap of 3 minutes in that scenario is also a `worker_stop`, with the threshold of RF-3 as well as with the 30 seconds of ADR-0004.
 
 ### R-034 — Refresh on demand
 **Trace:** FR-24 / J5 · S6, S2, S3, S7 · Must · E2E + integration
@@ -1738,13 +1797,32 @@ Scenario: Twice in a row
   When "Refresh all" is used while such a run is active
   Then the active run is returned and no second one starts
 
+Scenario: An automatic sync runs
+  Given a run with the trigger `scheduled` or `webhook` is running, and no other
+  When the browser asks for `/v1/sync-status`
+  Then `activeRun` is empty
+
+Scenario: The owner starts a refresh meanwhile
+  Given a run with the trigger `scheduled` is running
+  When "Refresh all" is used
+  Then `activeRun.kind` is `refresh_all`
+
+Scenario: A failed sync names no number
+  Given the last sync ended with a 502 of GitHub
+  Then S3 shows that the last sync failed, with the reason "GitHub returned an error" and "Retry"
+
+Scenario: A more urgent request
+  Given a waiting job of an import with the priority 3
+  When a manual refresh asks for the same app
+  Then the one waiting job has the priority 10
+
 Scenario: Nothing to refresh
   Given no visible app
   Then "Refresh all" is disabled and S6 says "No apps to sync. Import repositories, or unhide an app, to start syncing."
 ```
 
 **UI states:** default · syncing · success · error · deferred · empty
-**Notes:** Progress is polled every 2 seconds. Under a rate-limit pause a manual refresh waits; in an outage it fails at once (R-032).
+**Notes:** The API shows only runs that the owner started. The empty state of S6 follows `ux-spec.md` §6. Progress is polled every 2 seconds. Under a rate-limit pause a manual refresh waits; in an outage it fails at once (R-032).
 
 ### R-035 — Webhooks speed up sync
 **Trace:** FR-25 / J5 · S5 · Should · integration
@@ -1809,6 +1887,7 @@ Scenario Outline: States
     | 42 minutes old                        | 42 min old           | clock-alert  |
     | being synced                          | Syncing…             | refresh-cw   |
     | in the sync error state               | Sync failed          | circle-x     |
+    | never synced                          | Not synced yet       | circle-minus |
 
 Scenario: The sync error state
   Given an app with 2 failures in a row
@@ -1835,11 +1914,11 @@ Scenario: The absolute date on S3
   Then the header reads "Synced 3 min ago · 23 Dec 2026, 13:02 GMT+7": the indicator, and beside it the date as plain text in a `time` element
 
 Scenario: The status cannot be read
-  Then the indicator says "Sync status unavailable" and still opens S6
+  Then the indicator says "Sync status unavailable" with the icon `circle-question-mark` and still opens S6
 ```
 
 **UI states:** fresh · syncing · stale · error · unavailable
-**Notes:** Design gate, finding 2: the page prints the date with the shared `DateTimeText` helper, and `FreshnessIndicator` keeps its approved API (A-SP4, unconfirmed). Relative texts update every 60 seconds without an announcement.
+**Notes:** Design gate, finding 2: the page prints the date with the shared `DateTimeText` helper, and `FreshnessIndicator` keeps its approved API (A-SP4, unconfirmed). A partial outage of 30 minutes also leads to the sync error state (R-032, rule 6). A date in the future shows as "just now". Relative texts update every 60 seconds without an announcement.
 
 ### R-037 — Rate-limit budget and backoff
 **Trace:** FR-27, NFR-3 / J5 · S5, S6 · Must · unit + integration + simulation
@@ -1906,6 +1985,7 @@ Scenario: The sign-out request fails
 ```
 
 **UI states:** default · pending · error
+**Notes:** The last use is saved at most once an hour, so a session can end up to 1 hour early, never late (ADR-0003).
 
 ### R-039 — Delete all data
 **Trace:** FR-28, NFR-2, NFR-8 / J1 · S5, S0 · Must · integration + E2E + full-size
@@ -1968,10 +2048,31 @@ Scenario: A sign-in that finishes after the deletion
   Given the owner's sign-in waits for the lock on `instance_state` while the deletion runs
   When the deletion commits
   Then the sign-in gets a new session, the status is `onboarding`, and no app, exclusion or setting from before is back
+
+Scenario: A writer comes while a deletion waits
+  Given a writer holds the lock and "Delete all data" waits for it
+  When another writer comes
+  Then it waits, sees the new generation afterwards and writes nothing
+
+Scenario: The writer that is ahead changes the row itself
+  Given an import or a first sign-in holds the lock and a deletion waits
+  When it changes `instance_state`
+  Then it does not wait for the deletion, and both end without a deadlock
+
+Scenario: The deletion gives up
+  When its time is over while it waits
+  Then nothing is deleted, and the waiting writers go on at once
+
+Scenario: A job fails during the deletion
+  Then no job row is left after the commit
+
+Scenario: Job rows keep coming back
+  Given a row is left after the 10th pass
+  Then nothing is deleted, and the answer is 503 with `rolled_back`
 ```
 
 **UI states:** default · confirm disabled · pending · error · unknown result (R-040) · success
-**Notes:** Exempt from the 500 ms write limit (confirmed). The 30 seconds are a design value (A-AR8). `clock_timestamp()` is RF-4 (architecture gate, finding 4). A-UX11 is unconfirmed. A sign-in that gets the lock after the deletion is a new sign-in (ADR-0007). Every writer and its lock is in `specs/plan.md` §4.2. Security requirements: SR-15, SR-21.
+**Notes:** Exempt from the 500 ms write limit (confirmed). The 30 seconds are a design value (A-AR8). `clock_timestamp()` is RF-4 (architecture gate, finding 4). A deletion locks the table `instance_state` before its row, so new writers queue behind it (DG-6). A-UX11 is unconfirmed. A sign-in that gets the lock after the deletion is a new sign-in (ADR-0007). Every writer and its lock is in `specs/plan.md` §4.2. Security requirements: SR-15, SR-21.
 
 ### R-040 — The result of "Delete all data" is unknown
 **Trace:** FR-28, NFR-2 / J1 · S5, S0 · Must · component + integration
@@ -2007,6 +2108,9 @@ Scenario: Still unknown after 60 seconds
 Scenario: `not_completed` is final
   Given `not_completed` was returned
   Then that deletion can no longer commit, also behind a writer that held the lock for 9 seconds and after a late request
+
+Scenario: The result is asked for while the deletion waits
+  Then the answer is `running` after 1 second, and after the deadline `not_completed`
 
 Scenario: The session has ended
   When a check gets 401 from another endpoint
@@ -2057,13 +2161,13 @@ Scenario: An invalid cookie
 ### R-042 — Usage events, daily totals and retention
 **Trace:** FR-30, NFR-8 / J1, J2, J4, J5 · n/a · Should · integration
 
-**Description:** The system shall store the nine usage events locally and add up high-volume events per day before it deletes them. This includes RF-2 (proposed, awaiting the user's decision).
+**Description:** The system shall store the nine usage events locally and add up high-volume events per day before it deletes them. This includes RF-2 (accepted by the user on 2026-12-29).
 
 | Event | Stored by | Fields | Producer task |
 |---|---|---|---|
 | `session_started` | `web`, sign-in | none | T-029 |
 | `github_connected` | `worker`, first accepted installation | none | T-058 |
-| `import_completed` | `worker` | `repo_count`, `failed_count`, `duration_ms` | T-060 |
+| `import_completed` | `worker` | `repo_count`, `failed_count`, `duration_ms` | T-054 |
 | `overview_viewed` | browser through `POST /v1/usage-events` | `app_count`, `render_ms` | T-073 |
 | `sync_completed` | `worker` | `app_id`, `trigger`, `duration_ms` | T-053 |
 | `sync_failed` | `worker` | `app_id`, `trigger`, `duration_ms`, `reason` (fixed code) | T-053 |
@@ -2076,6 +2180,10 @@ Scenario: An invalid cookie
 Scenario: Events of a full run
   When the E2E journeys J1 to J5 run
   Then each of the nine events is stored at least once with exactly the fields above
+
+Scenario: The end of an import
+  When the last item of an import run ends, and another item ends at the same moment
+  Then exactly one `import_completed` event is stored, and a refresh stores none
 
 Scenario: Free text is refused
   When an event has an unknown field or a text that is not a fixed code
@@ -2199,6 +2307,7 @@ Scenario: App search is not available
 
 Scenario: Shortcuts
   Then `/`, `g o`, `g i`, `g s`, `r` and `?` work outside text fields, and not at all when they are switched off
+  And ⌘B or Ctrl B shows or hides the navigation, and is in the list of shortcuts
   And the list of shortcuts is still in the owner menu and the palette
 
 Scenario Outline: Error pages
@@ -2214,9 +2323,14 @@ Scenario Outline: Error pages
 
 Scenario: An error page tells nothing internal
   Then it shows a reference ID and no message, stack or token
+
+Scenario: The reference is in the log
+  Given a page that fails on the server in a production build
+  Then the reference on the page is a number, and exactly this number is in the log of `web`, without the message of the error
 ```
 
 **UI states:** default · loading · empty (no result) · error
+**Notes:** An error that starts in the browser has no reference, so the page then shows none.
 
 ### R-045 — Settings for sync and appearance
 **Trace:** FR-23, FR-25, FR-27, FR-29 / J5, J2 · S5 · Must · E2E + component
@@ -2277,7 +2391,7 @@ Scenario: Density
 1. `DELETE /api/v1/sessions` deletes every row of `sessions` in one transaction, clears the session cookie and answers `204` with `Clear-Site-Data: "cache"`, like "Sign out". The header leaves cookies and storage alone, so the notice cookie and the theme stay. The header reaches only the browser in use. The deletion takes effect at the next request of every browser, because each request looks up its session.
 2. With the `204`, the server sets a notice cookie: `HttpOnly`, 60 seconds, without personal data. S0 shows the notice only if this cookie and `?signedOut=all` are both there. So a link or a reload cannot claim something that did not happen.
 3. The action asks for no confirmation, because nothing is deleted and the owner can sign in again (A-SP12, unconfirmed).
-4. **A sign-in at the same moment.** Both take the lock on the row of `instance_state`: the sign-in `FOR KEY SHARE` (ADR-0007), "Sign out everywhere" `FOR UPDATE`. The order of the lock decides, not a clock. A sign-in that has the lock first is finished first, and its session ends too. A sign-in that gets the lock later is a new sign-in, and its session stays, even if it began at GitHub before. After 5 seconds without the lock the answer is `500` and no session has ended.
+4. **A sign-in at the same moment.** Both take the lock on the row of `instance_state`: the sign-in `FOR KEY SHARE` (ADR-0007), "Sign out everywhere" `FOR UPDATE`. It locks the table first, so later sign-ins queue behind it. The order of the lock decides, not a clock. A sign-in that has the lock first is finished first, and its session ends too. A sign-in that gets the lock later is a new sign-in, and its session stays, even if it began at GitHub before. After 5 seconds without the lock the answer is `500` and no session has ended.
 
 **Acceptance criteria**
 ```gherkin
@@ -2334,6 +2448,12 @@ Scenario Outline: A sign-in at the same moment
     | the sign-in           | has ended too            |
     | "Sign out everywhere" | works, as a new sign-in  |
 
+Scenario: Writers overlap without a gap
+  Given three writers that take turns, so that at least one always holds the lock
+  When "Sign out everywhere" starts
+  Then it gets the lock as soon as the writers before it have ended, and no session is left
+  And no writer that came later got the lock before it
+
 Scenario: The browser cache
   Then the answer 204 carries `Clear-Site-Data: "cache"`, and the theme and the notice cookie are still there
 ```
@@ -2354,7 +2474,7 @@ Scenario: The browser cache
 | NR-006 | ASVS 5.0.0 Level 2 (NFR-5) | Every applicable Level 1 and 2 requirement passed or listed with a reason; no open critical or high finding | `specs/security/asvs-l2.md`, T-135, QA |
 | NR-007 | GitHub credentials (NFR-6, SR-7) | App key sealed with AES-256-GCM and only in `worker`; no token in any table; only read permissions | Integration tests; table scan |
 | NR-008 | Sessions, authorisation, CSRF (NFR-6, SR-1 to SR-4) | Every route protected or on the public list; cookie flags; 256-bit token stored as SHA-256 | Route inventory; integration tests |
-| NR-009 | Rate and body limits (NFR-6, SR-5) | Limits of architecture §8; 64 KB bodies, 5 MB webhooks | Integration tests |
+| NR-009 | Rate and body limits (NFR-6, SR-5) | Limits of architecture §8; 64 KB bodies, 5 MB webhooks, 10 s for the body of a webhook and for every body at the reference proxy | Integration tests |
 | NR-010 | Untrusted content (NFR-7, SR-9, SR-11, SR-13) | 0 scripts run from the XSS set; 1 MB limit; 5 s per parse | Fixture tests; E2E |
 | NR-011 | CSP, headers, `Host` check and TLS at the proxy (NFR-7, NFR-8, SR-10, SR-16, SR-19) | Headers of ADR-0006 on every page; foreign `Host` gives 421; the proxy refuses anything below TLS 1.2 | Header tests; Compose test of the proxy; E2E fails on a CSP violation |
 | NR-012 | Outbound hosts (NFR-7, SR-12) | Only the four hosts; `github.com` only for sign-in | Unit tests; network capture |
@@ -2363,7 +2483,7 @@ Scenario: The browser cache
 | NR-015 | Availability on cached data (NFR-9) | Pages answer while GitHub and `worker` are down; design for 99.5% a month | Outage test; uptime is measured after deployment |
 | NR-016 | Idempotent sync and safe restarts (NFR-10) | A repeated sync gives the same rows; no loss beyond running jobs | Integration tests |
 | NR-017 | Versioned, reversible migrations (NFR-10) | up, down, up gives the same schema | CI job |
-| NR-018 | Language and dates (NFR-11) | All strings in `messages/en.json`; `lang="en"`; UTF-8 kept | Unit tests; lint rule |
+| NR-018 | Language and dates (NFR-11) | All strings in `messages/en.json`, except the fixed words in stored HTML, which are in `platform/markdown`; `lang="en"`; UTF-8 kept | Unit tests; lint rule |
 | NR-019 | Browsers and widths (NFR-12) | Latest 2 versions of Chrome, Firefox, Safari and Edge; 320 to 1440 px and up without overflow | Playwright on three engines; T-137 for real Safari and Edge |
 | NR-020 | One-command start and operations (NFR-13, SR-19) | `docker compose up` on a clean machine reaches `/readyz`; configuration checked at start; health, metrics, JSON logs | Clean-machine test in CI |
 | NR-021 | Maintainability and supply chain (NFR-14, SR-17) | Diff coverage ≥ 80% for lines and for branches; 100% for critical code (constitution §3); E2E for J1–J5; Actions pinned to SHAs; 0 open critical or high at release | CI |
@@ -2449,6 +2569,13 @@ Scenario Outline: Cross-site requests
     | same-origin with a form body                          | 415    |
 Scenario: A new token at each sign-in
   Then the token differs from the previous one, and the previous session of that browser is gone
+Scenario: The owner changes
+  Given a session of the previous owner
+  When `OWNER_GITHUB_ID` changes and the new owner signs in
+  Then the old session is refused, before and after that sign-in
+Scenario: The session cannot be checked
+  Given the database cannot be read
+  Then the owner check fails with 500 and not with 401, and nobody gets in
 
 # NR-009 (NFR-6, SR-5)
 Scenario: Limits
@@ -2459,7 +2586,26 @@ Scenario: A forged client address
   Then they are ignored
 Scenario: A large body
   When a request body is larger than 64 KB, or a webhook larger than 5 MB
-  Then the answer is 413 and reading stops at the limit
+  Then the answer is 413, and never more than 128 KB of the body is kept, or 5 MB for a webhook
+Scenario: A large body behind proxy.ts
+  When a body of 64 KB and one byte, or of 3 MB, is sent to an API route
+  Then the answer is 413, and no handler sees a part of the body
+Scenario: Deliveries that stop
+  Given 60 deliveries that stop before their body is complete
+  When a real delivery arrives
+  Then the real one is answered at once, and all 60 are closed soon after 10 seconds
+Scenario: Unfinished requests elsewhere
+  When requests with unfinished bodies of 5 MB are sent to any other address
+  Then `web` keeps at most 128 KB of each body
+  And the reference proxy ends them after 10 seconds
+Scenario: Too many pages
+  When one address asks for 301 pages in a minute without a session
+  Then the 301st causes no database query and shows a general error page
+  And requests to the API are not counted with the pages
+Scenario: A flood over IPv6
+  Given 5,000 IPv6 networks have used up the memory for sign-in
+  When a new client signs in over IPv4
+  Then it has its own limit of 10 a minute
 Scenario: Malformed JSON
   When a request body is not valid JSON
   Then the answer is 400 with the code `malformed_json`, and a body that is valid JSON but breaks the schema gets 422 with `validation_failed`
@@ -2476,7 +2622,10 @@ Scenario: Limits
   Then the file gets a warning code within 5 seconds and the sync goes on
 Scenario: A new pipeline version
   When `renderer_version` changes
-  Then stored sources are rendered again without a request to GitHub
+  Then stored sources, release notes included, are rendered again without a request to GitHub
+Scenario: A file uses up the memory
+  When a parse reaches its memory limit in one large list
+  Then the file gets a warning code, the worker goes on, and the next app syncs
 
 # NR-011 (NFR-7, NFR-8, SR-10, SR-16, SR-19)
 Scenario: Headers
@@ -2484,7 +2633,24 @@ Scenario: Headers
   And HSTS is sent, except for `localhost`
 Scenario: Foreign host
   When a request has a `Host` that is not the host of `APP_URL`
-  Then the answer is 421, except for `/healthz` and `/readyz`
+  Then the answer is 421, except for `/healthz` and `/readyz`, and for requests that Next.js answers before `proxy.ts` (`//x`, full URLs, `TRACE`, `/_next/data/<build id>/…` without `.json`), whose answers hold no data and do not lead to another host
+Scenario: A foreign host at the reference proxy
+  When a request with a foreign `Host` asks for `/x`, `//x`, a full URL, or uses `TRACE`
+  Then the proxy answers 421 and `web` receives nothing
+Scenario: A delivery for another host
+  Given a production build without the reference proxy
+  When a signed delivery to `/api/webhooks/github` has a foreign `Host`
+  Then the answer is 421 with the code `wrong_host` and every security header, and the body is not read
+Scenario Outline: The exception fits one address only
+  When a request with a foreign `Host` asks for <address>
+  Then no handler runs, and the answer is 421, or one that Next.js gives without data
+  Examples:
+    | address                                            |
+    | /API/webhooks/github                               |
+    | /api/webhooks/github/                              |
+    | /api/webhooks/%67ithub                             |
+    | //api/webhooks/github                              |
+    | /_next/data/<build id>/api/webhooks/github.json    |
 Scenario: Host with a port or upper case
   Then `DEVBOARD.example:443` counts as `devboard.example` for an `https` address
 Scenario: TLS at the proxy
@@ -2504,7 +2670,12 @@ Scenario Outline: The fetch wrapper
     | http://api.github.com/                       | refused |
     | https://169.254.169.254/                     | refused |
 Scenario: Redirects
-  Then a redirect is followed only from and to `api.github.com`
+  Then a redirect is followed only from and to `api.github.com`, only for `GET` and `HEAD`, and at most 5 times
+Scenario: A very large answer
+  When an answer is larger than 10 MiB
+  Then it is refused
+# The hosts are a fixed list. A name of the list that leads to a private address is not noticed,
+# but the server there has no valid certificate.
 
 # NR-013 (NFR-8, SR-15)
 Scenario Outline: Nothing is left
@@ -2521,7 +2692,10 @@ Scenario: Shared contributors
   Given two apps with the same contributors that sync during the purge of one
   Then the other app keeps its contributors
 Scenario: Retention
-  Then every period of architecture §6 is applied by the daily `maintenance` run
+  Then every period of architecture §6 is applied by the daily `maintenance` run, except that jobs are cleaned up by pg-boss
+Scenario: pg-boss cannot save the end of a job
+  When its own statement fails, or the deadline of a job passes and the handler obeys
+  Then the job table holds only a code
 
 # NR-014 (NFR-6, NFR-8, SR-8)
 Scenario: Every container
@@ -2554,6 +2728,20 @@ Scenario: An older sync ends later
 Scenario: Interrupted store
   When the connection is lost during the store transaction
   Then the app has all old values or all new ones
+Scenario: An item changes during a sync
+  Given an issue that is updated after the sync started and after its page was read
+  Then the next sync stores the new version
+Scenario: A part of the items cannot be read
+  When a page is missing or GraphQL answers with errors
+  Then nothing is stored, and `last_synced_at` and the validators stay as they were
+Scenario: GraphQL is behind the probe
+  Given the probe shows an issue that the GraphQL answer does not hold yet
+  Then the validator of the probe is not stored, and the next sync finds the issue
+Scenario: The waiting job does not start too early
+  Given a waiting reconcile and an open transaction that asks for another one
+  Then a reconcile runs after that transaction is complete, and sees its changes
+Scenario: The database is silent when the worker stops
+  Then the process ends within 28 seconds after SIGTERM
 Scenario: Two writers at the same time
   Given a tick, a result of a sync and a change of the interval that touch the same apps
   When they run at the same time as each other and as "Delete all data"
@@ -2572,12 +2760,18 @@ Scenario: No text outside the catalogue
 Scenario: Unicode
   Then Vietnamese, Arabic, CJK and emoji texts are stored and shown unchanged, and never cut inside a character
 Scenario: Dates
-  Given a browser in Asia/Ho_Chi_Minh
+  Given a browser in Asia/Ho_Chi_Minh, set to German or to any other language
   Then "22 Dec 2026, 14:05 GMT+7" is in the accessible name and `datetime` holds the ISO value
+Scenario: Fixed words in stored HTML
+  When a fixed word of `platform/markdown` changes
+  Then `RENDERER_VERSION` is raised, so stored documents get the new word
 
 # NR-019 (NFR-12)
 Scenario: Engines and widths
   Then J1 to J5 pass on Chromium, Firefox and WebKit, and no page overflows at 320, 375, 768, 1024, 1440 and 1920 px
+Scenario: A table with seven columns at 320 px
+  Given a table from a repository in a roadmap or in release notes
+  Then no word that fits the box is broken, the page does not scroll sideways, and the table scrolls by touch and by keyboard
 
 # NR-020 (NFR-13, SR-19)
 Scenario: Clean machine
@@ -2660,7 +2854,7 @@ Scenario: Screenshots
 ```
 
 ### NR-023: who records each security event
-The scenario "Events" is proven part by part in the producer task, and as a whole in T-120.
+The scenario "Events" is proven part by part in the producer task, and as a whole in T-120. Names and reasons are the lists in `platform/logging/security-events.ts`. A delivery that is too large counts as a webhook refusal.
 
 | Event | Producer task |
 |---|---|
@@ -2691,6 +2885,9 @@ Items carried from earlier gates and from architecture §8, and where they are s
 | Constraint 11 | "Access denied" is tested with the fake GitHub | R-002 | T-029, T-136 |
 | A-AR8 | Exemption from the write limit | R-039, NR-004 | constitution §4 |
 | Architecture gate 1 | Retry step, partial outage, broken repositories | R-032 | T-044, T-046, T-047, T-055, T-153 |
+| Proposals of 2026-12-24 | Write access of the GitHub App | R-003 | T-042, T-058, T-136 |
+| Proposals of 2026-12-24 | Bodies held in memory, `Host` check at the proxy | NR-009, NR-011 | T-011, T-102, T-160 |
+| Proposals of 2026-12-24 | New writes wait behind a waiting deletion | R-039, R-046 | T-159 |
 | Architecture gate 2 | Daily totals | R-042 | T-114 |
 | Architecture gate 3 | Worker gaps | R-033 | T-039, T-056 |
 | Architecture gate 4 | `clock_timestamp()` | R-039, R-040 | T-109, T-110 |

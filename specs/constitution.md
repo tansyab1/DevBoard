@@ -57,7 +57,7 @@ Operating commands: `pnpm dev`, `pnpm db:migrate`, `pnpm db:rollback`, `pnpm db:
 
 ## 3. Quality thresholds
 - Coverage of a change: **≥ 80% of lines and ≥ 80% of branches**.
-- Coverage of critical code: **100% of lines and branches**, for the whole file and not only for the change. Critical means permissions (`requireOwner()`, CSRF, owner check, permission check of installation tokens), data deletion (purge, "Delete all data" and its result, reconcile, retention, re-purge after a restore, the instance lock) and security-sensitive logic (sealing of the key, `Host` check and headers, outbound allow-list, rate limits, log redaction, the Markdown sanitiser, webhook signatures). T-151 lists the files.
+- Coverage of critical code: **100% of lines and branches**, for the whole file and not only for the change. A comment that takes code out of the measurement makes the check fail. Critical means permissions (`requireOwner()`, CSRF, owner check, permission check of installation tokens), data deletion (purge, "Delete all data" and its result, reconcile, retention, re-purge after a restore, the instance lock) and security-sensitive logic (sealing of the key, `Host` check and headers, outbound allow-list, rate limits, log redaction, the Markdown sanitiser, webhook signatures). T-151 lists the files.
 - Rule tables: every row of the rule tables in R-011, R-013, R-015, R-027 and R-030 has a test.
 - Performance budgets:
 
@@ -91,6 +91,6 @@ Operating commands: `pnpm dev`, `pnpm db:migrate`, `pnpm db:rollback`, `pnpm db:
 
 ## 5. Rules for repository files
 - `CLAUDE.md`, `LICENSE`, `README.md`, `.gitignore`, `requirements-dev.txt` and `.github/` exist already. Scaffolding merges into them and does not replace them.
-- `docs/product`, `docs/design`, `design/tokens.json`, `docs/architecture` and `standards` are frozen. A change needs a proposal (`CLAUDE.md`, rule 9). One is open: `openspec/changes/outage-and-lifecycle-rules/proposal.md`. It awaits the user's decision, and `specs/tasks.md` lists the tasks that must not start before it.
+- `docs/product`, `docs/design`, `design/tokens.json`, `docs/architecture` and `standards` are frozen. A change needs a proposal (`CLAUDE.md`, rule 9). The user accepted three proposals on 2026-12-29, and their texts are in these documents now: `implementation-findings-m0`, `document-gaps-m0`, and RF-1 to RF-4 of `outage-and-lifecycle-rules`. Six rows of the last one ("Gaps closed in any case") were not put to the user.
 - `package.json`, the lockfile, `messages/en.json`, the database schema and the feature index files each have one owner task (`specs/tasks.md`, rules).
 - No secret, real repository name or real login appears in fixtures. Fixtures use `octo-owner` and `marker-*` names.

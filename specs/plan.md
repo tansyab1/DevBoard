@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | In review. Not approved until the `spec_approved` gate passes |
-| Date | 2026-12-24 |
+| Date | 2026-12-24, changed on 2026-12-29 after the user's decision on three change proposals (§8) |
 | Inputs | PRD, UX specification, design system, architecture, threat model, ADR-0001 to ADR-0008, gate reports |
 
 ## 1. Approach
@@ -22,16 +22,16 @@ Spec Kit is not installed in this repository (there is no `.specify/`). These do
 ## 2. Milestones
 | Milestone | Scope (requirement IDs) | Exit criteria |
 |---|---|---|
-| M0 Foundations (34 tasks, first T-001, last T-140) | A running, tested, empty application with all quality checks. R-001, R-032, R-036, R-041, NR-001, NR-002, NR-003, NR-004, NR-007, NR-009, NR-011, NR-014, NR-015, NR-017, NR-018, NR-019, NR-020, NR-021, NR-023, NR-024, NR-025 | The commands of constitution §2 that apply from this milestone are green. CI jobs pass locally; tokens compile; all 31 primitives built and tested; the image builds; `web` reaches `db` over TLS. From here on every scenario of these has at least one test: NR-009, NR-011, NR-017, NR-021, NR-024 |
-| M1 Identity and shell (12 tasks, first T-025, last T-035) | The owner can sign in to an empty, navigable application, and nobody else can. R-001, R-002, R-011, R-015, R-036, R-038, R-039, R-041, R-042, R-044, R-045, R-046, NR-001, NR-003, NR-004, NR-005, NR-008, NR-010, NR-012, NR-013, NR-016, NR-017, NR-019, NR-021, NR-023, NR-025 | The commands of constitution §2 that apply from this milestone are green. Only the owner can sign in, and it stores `session_started`; the route inventory passes; the shell has no axe finding. From here on every scenario of these has at least one test: R-001, R-002, R-041, NR-008, NR-012 |
-| M2 Sync engine (28 tasks, first T-041, last T-056) | One worker keeps all apps of the fake GitHub fresh within the budget, and survives stops and outages. R-003, R-005, R-007, R-008, R-010, R-018, R-019, R-020, R-021, R-024, R-027, R-030, R-031, R-032, R-033, R-034, R-036, R-037, R-042, R-045, NR-005, NR-007, NR-010, NR-013, NR-015, NR-016, NR-017, NR-020, NR-024 | The commands of constitution §2 that apply from this milestone are green. All simulations pass, with up to 10% of the repositories failing too; the two-worker test passes; every service uses TLS to `db`. From here on every scenario of these has at least one test: R-031, R-033, R-037, NR-005, NR-007, NR-010 |
-| M3 Import and control (11 tasks, first T-064, last T-068) | The owner can connect, import, hide and purge repositories. R-003, R-004, R-005, R-006, R-007, R-008, R-042, NR-004, NR-005, NR-013, NR-023 | The commands of constitution §2 that apply from this milestone are green. 100 repositories import in under 2 minutes; purge leaves only the ID. From here on every scenario of these has at least one test: R-003, R-004, R-006 |
+| M0 Foundations (34 tasks, first T-001, last T-140) | A running, tested, empty application with all quality checks. R-001, R-032, R-036, R-041, NR-001, NR-002, NR-003, NR-004, NR-007, NR-009, NR-011, NR-014, NR-015, NR-017, NR-018, NR-019, NR-020, NR-021, NR-023, NR-024, NR-025 | The commands of constitution §2 that apply from this milestone are green. CI jobs pass locally; tokens compile; all 31 primitives built and tested; the image builds; `web` reaches `db` over TLS. From here on every scenario of these has at least one test: NR-017, NR-021, NR-024 |
+| M1 Identity and shell (12 tasks, first T-025, last T-035) | The owner can sign in to an empty, navigable application, and nobody else can. R-001, R-002, R-011, R-015, R-036, R-038, R-039, R-041, R-042, R-044, R-045, R-046, NR-001, NR-003, NR-004, NR-005, NR-008, NR-009, NR-010, NR-012, NR-013, NR-016, NR-017, NR-019, NR-021, NR-023, NR-025 | The commands of constitution §2 that apply from this milestone are green. Only the owner can sign in, and it stores `session_started`; the route inventory passes; the shell has no axe finding. From here on every scenario of these has at least one test: R-001, R-002, R-041, NR-008, NR-012 |
+| M2 Sync engine (37 tasks, first T-041, last T-056) | One worker keeps all apps of the fake GitHub fresh within the budget, and survives stops and outages. R-003, R-004, R-005, R-007, R-008, R-010, R-012, R-018, R-019, R-020, R-021, R-024, R-027, R-030, R-031, R-032, R-033, R-034, R-036, R-037, R-039, R-042, R-045, R-046, NR-005, NR-007, NR-009, NR-010, NR-011, NR-013, NR-015, NR-016, NR-017, NR-018, NR-019, NR-020, NR-021, NR-024, NR-025 | The commands of constitution §2 that apply from this milestone are green. All simulations pass, with up to 10% of the repositories failing too; the two-worker test passes; every service uses TLS to `db`. From here on every scenario of these has at least one test: R-031, R-033, R-037, NR-005, NR-007, NR-010, NR-011 |
+| M3 Import and control (11 tasks, first T-064, last T-068) | The owner can connect, import, hide and purge repositories. R-003, R-004, R-005, R-006, R-007, R-008, R-042, NR-004, NR-005, NR-008, NR-013, NR-023 | The commands of constitution §2 that apply from this milestone are green. 100 repositories import in under 2 minutes; purge leaves only the ID. From here on every scenario of these has at least one test: R-003, R-004, R-006 |
 | M4 Overview (10 tasks, first T-069, last T-074) | S2 answers "what needs me" at every width. R-007, R-010, R-011, R-013, R-014, R-015, R-016, R-042, NR-001, NR-004, NR-019 | The commands of constitution §2 that apply from this milestone are green. The overview answers under 300 ms with 200 apps; `overview_viewed` is stored. From here on every scenario of these has at least one test: R-007, R-010, R-011, R-013, R-014, R-015, R-016 |
-| M5 App detail (14 tasks, first T-078, last T-091) | S3 shows roadmap, journeys, releases, activity and trends of one app. R-007, R-008, R-012, R-017, R-018, R-019, R-020, R-021, R-022, R-023, R-024, R-025, R-026, R-036, NR-001, NR-010, NR-012 | The commands of constitution §2 that apply from this milestone are green. No script runs with hostile content; every panel of S3 fills its slot. From here on every scenario of these has at least one test: R-012, R-017, R-018, R-019, R-020, R-021, R-022, R-023, R-024, R-025, R-026 |
+| M5 App detail (14 tasks, first T-078, last T-091) | S3 shows roadmap, journeys, releases, activity and trends of one app. R-007, R-008, R-012, R-017, R-018, R-019, R-020, R-021, R-022, R-023, R-024, R-025, R-026, R-034, R-036, NR-001, NR-010, NR-012 | The commands of constitution §2 that apply from this milestone are green. No script runs with hostile content; every panel of S3 fills its slot. From here on every scenario of these has at least one test: R-012, R-017, R-018, R-019, R-020, R-021, R-022, R-023, R-024, R-025, R-026 |
 | M6 Inbox (6 tasks, first T-092, last T-097) | S4 shows what waits for the owner. R-027, R-028, R-029, R-030, R-042, NR-002, NR-004 | The commands of constitution §2 that apply from this milestone are green. CLS of `/inbox` is under 0.1; `inbox_item_opened` is stored. From here on every scenario of these has at least one test: R-027, R-029, R-030 |
-| M7 Trust and settings (14 tasks, first T-099, last T-154) | The owner sees how fresh the data is, can refresh it, and controls the instance. R-003, R-005, R-007, R-008, R-009, R-028, R-032, R-034, R-035, R-036, R-037, R-038, R-039, R-041, R-044, R-045, R-046, NR-001, NR-008, NR-009, NR-016, NR-023 | The commands of constitution §2 that apply from this milestone are green. Refresh, stale banner, settings and error pages work; unknown results are never guessed. From here on every scenario of these has at least one test: R-005, R-008, R-009, R-028, R-032, R-034, R-035, R-036, R-038, R-044, R-045, R-046, NR-016 |
+| M7 Trust and settings (14 tasks, first T-099, last T-154) | The owner sees how fresh the data is, can refresh it, and controls the instance. R-003, R-005, R-007, R-008, R-009, R-028, R-032, R-034, R-035, R-036, R-037, R-038, R-039, R-041, R-044, R-045, R-046, NR-001, NR-008, NR-009, NR-014, NR-016, NR-023 | The commands of constitution §2 that apply from this milestone are green. Refresh, stale banner, settings and error pages work; unknown results are never guessed. From here on every scenario of these has at least one test: R-005, R-008, R-009, R-028, R-032, R-034, R-035, R-036, R-038, R-044, R-045, R-046, NR-009, NR-016 |
 | M8 Data lifecycle (9 tasks, first T-109, last T-121) | Everything can be deleted, and nothing stays behind. R-006, R-008, R-039, R-040, R-042, R-043, NR-004, NR-008, NR-009, NR-013, NR-022, NR-023, NR-024 | The commands of constitution §2 that apply from this milestone are green. Leak test finds nothing; full-size deletion under 30 s; restore works. From here on every scenario of these has at least one test: R-039, R-040, NR-013, NR-022 |
-| M9 Hardening and release readiness (20 tasks, first T-119, last T-137) | Every non-functional requirement has evidence. R-001, R-002, R-003, R-004, R-005, R-007, R-008, R-010, R-012, R-013, R-014, R-016, R-017, R-018, R-019, R-021, R-023, R-024, R-025, R-026, R-027, R-028, R-030, R-031, R-032, R-034, R-035, R-036, R-037, R-038, R-039, R-041, R-042, R-043, R-044, R-045, R-046, NR-001, NR-002, NR-003, NR-004, NR-005, NR-006, NR-007, NR-010, NR-012, NR-014, NR-015, NR-018, NR-019, NR-020, NR-021, NR-022, NR-023, NR-025 | The commands of constitution §2 that apply from this milestone are green. Every NR has evidence; the nine events are stored by J1 to J5. T-136 and T-137 are done, or reported as not run. From here on every scenario of these has at least one test: R-042, R-043, NR-001, NR-002, NR-003, NR-004, NR-006, NR-014, NR-015, NR-018, NR-019, NR-020, NR-023, NR-025 |
+| M9 Hardening and release readiness (21 tasks, first T-119, last T-137) | Every non-functional requirement has evidence. R-001, R-002, R-003, R-004, R-005, R-007, R-008, R-010, R-012, R-013, R-014, R-016, R-017, R-018, R-019, R-021, R-023, R-024, R-025, R-026, R-027, R-028, R-030, R-031, R-032, R-034, R-035, R-036, R-037, R-038, R-039, R-041, R-042, R-043, R-044, R-045, R-046, NR-001, NR-002, NR-003, NR-004, NR-005, NR-006, NR-007, NR-010, NR-012, NR-014, NR-015, NR-018, NR-019, NR-020, NR-021, NR-022, NR-023, NR-025 | The commands of constitution §2 that apply from this milestone are green. Every NR has evidence; the nine events are stored by J1 to J5. T-136 and T-137 are done, or reported as not run. From here on every scenario of these has at least one test: R-042, R-043, NR-001, NR-002, NR-003, NR-004, NR-006, NR-014, NR-015, NR-018, NR-019, NR-020, NR-023, NR-025 |
 
 M0 to M2 are strictly in order. `specs/tasks.md` gives the order of the groups inside a milestone. M4, M5 and M6 can overlap once M3 is done. M9 needs everything else.
 
@@ -51,7 +51,7 @@ M0 to M2 are strictly in order. `specs/tasks.md` gives the order of the groups i
 
 ## 4. Data & migrations
 - **Schema:** architecture §6. Drizzle holds the typed schema; the migrations are SQL files in `db/migrations/<n>_<name>/{up,down}.sql`.
-- **Order:** T-018 brings the runner and the two roles. T-025 creates the tables of identity, apps and sync; T-026 those of content, trends and usage. T-156 adds two columns if RF-1 is accepted, and T-114 one metric name if RF-2 is accepted, each in its own small migration with the next free number. Later changes follow expand, migrate, contract.
+- **Order:** T-018 brings the runner and the two roles. T-025 creates the tables of identity, apps and sync; T-026 those of content, trends and usage. T-156 adds two columns to `apps`, T-162 two columns to `releases`, and T-114 one metric name, each in its own small migration with the next free number. Later changes follow expand, migrate, contract.
 - **pg-boss** creates its own schema in the `migrate` step with the owner role. Warnings, statistics and dead-letter queues are off (ADR-0004).
 - **Privacy at table creation:** `SET STATISTICS 0` on every column and index expression with outside text (ADR-0007). A test compares the list with the catalogue, so a new text column without it fails.
 - **Seed data:** `pnpm dev` uses the fake GitHub. Nothing writes test rows directly, except the load fixture of T-027.
@@ -62,9 +62,10 @@ M0 to M2 are strictly in order. `specs/tasks.md` gives the order of the groups i
   |---|---|---|---|
   | `sync_pauses.kind` also accepts `outage_partial` | A partial outage is stored separately | T-025 | Decided by the user in substance on 2026-12-24; wording to be reviewed |
   | `usage_daily_stats.metric` also accepts `freshness_checks_in_limit` and `freshness_healthy_passed` | G3 with the 10% rule | T-026 | The same |
-  | `apps.last_attempt_at`, a new column | Order of the scheduled sync | T-156 | Proposed, RF-1; blocked |
-  | `apps.last_full_sync_at`, a new column | ADR-0005 asks for a full pass every 24 hours, but no table says when the last one was | T-156 | Proposed with RF-1; blocked. Needed even if RF-1 is rejected |
-  | `usage_daily_stats.metric` also accepts `totals_done` | A finished day | T-114 | Proposed, RF-2; blocked |
+  | `apps.last_attempt_at`, a new column | Order of the scheduled sync | T-156 | Accepted, RF-1; in architecture §6 now |
+  | `apps.last_full_sync_at`, a new column | ADR-0005 asks for a full pass every 24 hours, but no table says when the last one was | T-156 | Accepted with RF-1; in architecture §6 now |
+  | `usage_daily_stats.metric` also accepts `totals_done` | A finished day | T-114 | Accepted, RF-2; in architecture §6 now |
+  | `releases.renderer_version` and `releases.warning_code`, new columns | Release notes are rendered again, and say why they are missing | T-162 | Accepted, E-2; in architecture §6 now |
 - **Transport:** every connection to PostgreSQL uses TLS with a checked certificate (NR-024). PostgreSQL accepts no other connection in the Compose stack. The integration tests with Testcontainers are the only exception, and production refuses such an address.
 
 ### 4.1 Where each value that a rule reads is stored
@@ -75,7 +76,7 @@ A script compared this table with architecture §6 (every column exists or is li
 | Last attempt | R-032 rules 7, 8 | `apps.last_attempt_at` **(new)** | T-157 | T-047 | T-157: "a counted failure stores the failure count, the code, last_attempt_at and next_sync_at, and leaves last_synced_at alone" |
 | Failures in a row, healthy or not | R-032 rules 1, 2, 7; R-043 | `apps.consecutive_failures` | T-157 | T-153, T-047, T-115, T-071 | T-157: "a success sets the count to 0 and stores last_attempt_at and next_sync_at" |
 | Next attempt | R-031, R-032 rule 7 | `apps.next_sync_at` | T-157, T-047, T-064 | T-047 | T-157: "failures 1 to 6 give 1, 2, 4 and 8 minutes, then the slot" |
-| Last success, displayed age | R-031, R-036 | `apps.last_synced_at` | T-052 | T-047, T-115, T-071, T-099 | T-053: "last_synced_at is the start time" |
+| Last success, displayed age, limit for reading issues and pull requests | R-031, R-036, NR-016 | `apps.last_synced_at` | T-052 | T-047, T-115, T-071, T-099 | T-053: "last_synced_at is the start time" |
 | Error code | R-036 | `apps.last_error_code` | T-157 | T-071, T-099 | T-157: "a counted failure stores the failure count, the code, last_attempt_at and next_sync_at, and leaves last_synced_at alone" |
 | Last daily full pass | R-031 | `apps.last_full_sync_at` **(new)** | T-157 | T-053 | T-053: "24 hours after last_full_sync_at the next scheduled sync is a full pass" |
 | Slot | R-031 | `apps.sync_slot`, `instance_state.next_slot_number` | T-060 | T-047 | T-060: "each imported app gets the next slot number" |
@@ -96,6 +97,8 @@ A script compared this table with architecture §6 (every column exists or is li
 | Star history progress and check | R-025 | `star_backfills.status`, `star_backfills.next_page`, `star_backfills.compared_at` | T-089 | T-089, T-090 | T-089: "stop and resume over a new week" |
 | Package versions | R-022, R-023 | `packages.latest_version`, `packages.lookup_status`, `packages.checked_at` | T-086 | T-071, T-087 | T-086: "a real app-enrich job stores the version" |
 | Documents | R-018 to R-020 | `repo_documents.blob_sha`, `repo_documents.renderer_version` | T-051 | T-051, T-081 | T-051: "an unchanged SHA is not fetched" |
+| Release notes: version of the pipeline, reason for a missing text | R-021, NR-010 | `releases.renderer_version`, `releases.warning_code` **(new)** | T-052, T-051 | T-051, T-084 | T-051: "a new renderer_version renders stored release notes again without a request" |
+| Too much access of the App | R-003 | `github_connection.permissions`, `github_connection.status` | T-058 | T-042, T-047, T-059 | T-058: "a write permission of the installation stops before the listing" |
 | `.devboard.yml` | R-012 | `apps.config_status`, `apps.config_links` | T-080 | T-071, T-078 | T-071: "the status of .devboard.yml comes through its port" |
 | Waiting time, answer, first-timer | R-027, R-030 | `activity_items.ready_at`, `activity_items.first_owner_response_at`, `activity_items.is_first_time` | T-092 | T-094, T-096 | T-092: "a sync of the fake stores the waiting state through its port" |
 | Dismissed items | R-029 | `inbox_dismissals.activity_marker` | T-097 | T-094 | T-097: "new activity brings it back" |
@@ -111,7 +114,7 @@ A script compared this table with architecture §6 (every column exists or is li
 |---|---|---|---|---|---|---|
 | web | Sign-in: `sessions`, `owner_profile`, the status | T-029 | `FOR KEY SHARE` | none, by ADR-0007 | Every other insert | "a sign-in that has the lock first leaves nothing after a deletion" |
 | web | Any usage event: `usage_events` (own transaction, after the action) | T-113 | `FOR KEY SHARE` | status and generation | Every other insert | "a usage event that waits for a deletion is discarded, and so is one of a deleted app" |
-| web | Ended sessions: deletes all `sessions` | T-155 | `FOR UPDATE` | none | Proposal §2 | "a sign-in that has the lock first: its session ends too" |
+| web | Ended sessions: deletes all `sessions` | T-155 | table lock, then `FOR UPDATE` | none | Delete all data; Sign out everywhere | "a sign-in that has the lock first: its session ends too" |
 | web | Return from GitHub: `github_connection`, a job | T-059 | `FOR KEY SHARE` | status and generation | Every other insert | "a connection that waits for a deletion is not stored" |
 | web | Import: `sync_runs`, `apps` with their slot, `metric_snapshots`, the first `star_backfills` row, the status, jobs | T-060 | `FOR NO KEY UPDATE` | status and generation; not excluded | Every other insert; stronger, because it changes the row itself (proposal §2) | "an import that waits for a deletion writes nothing" |
 | web | Hide and unhide: `apps`, a job | T-064 | `FOR KEY SHARE` | status and generation | Before any app row | "an unhide that waits for a deletion queues nothing" |
@@ -121,7 +124,8 @@ A script compared this table with architecture §6 (every column exists or is li
 | web | Refresh: `sync_runs`, `sync_run_items`, jobs | T-100 | `FOR KEY SHARE` | status and generation | Every other insert | "a refresh that waits for a deletion writes nothing" |
 | web | Webhook: `webhook_deliveries`, a job | T-102 | `FOR KEY SHARE` | status and generation | Every other insert | "a delivery that waits for a deletion stores nothing" |
 | web | Interval: `instance_state`, due times of all `apps` | T-103 | `FOR NO KEY UPDATE` | status and generation | Proposal §2 | "a change that waits for a deletion is refused, and the default interval stays" |
-| web | Delete all data: every table | T-109 | `FOR UPDATE` | deadline | Delete all data | "one test per kind of running work of plan.md section 4.2, among them a sign-in and a usage event" |
+| web | Delete all data: every table | T-109 | table lock, then `FOR UPDATE` | deadline | Delete all data; Sign out everywhere | "one test per kind of running work of plan.md section 4.2, among them a sign-in and a usage event" |
+| web | Result of a deletion, reads only | T-110 | `FOR KEY SHARE`, waits 1 second | no check | Deadline | "running after 1 second while a deletion waits, and not_completed after the deadline" |
 | worker | Job rows, from every task that queues a job | T-037 | `FOR KEY SHARE` | made by the caller | Every other insert | "a job is queued only in a transaction that holds the lock" |
 | worker | Heartbeat: `worker_state`, end of `sync_pauses` | T-158 | `FOR KEY SHARE` | status and generation | Every other insert | "a heartbeat that waits for a deletion writes nothing" |
 | worker | Worker stop: `sync_pauses` | T-039 | `FOR KEY SHARE` | status and generation | Every other insert | "a stop that waits for a deletion is not recorded" |
@@ -144,13 +148,13 @@ A script compared this table with architecture §6 (every column exists or is li
 "Status and generation" means: the status is not `unconfigured` and `data_generation` is the one the work started with; otherwise the result is discarded.
 
 **Rules for the order, so that the writers of this table do not deadlock with each other:**
-1. First the row of `instance_state`, with the strongest mode the transaction needs. This holds for transactions that only update rows, too: "Delete all data" deletes children first, while a sync result changes the app first.
+1. First the row of `instance_state`, with the strongest mode the transaction needs. The two deletions lock the table before it. This holds for transactions that only update rows, too: "Delete all data" deletes children first, while a sync result changes the app first.
 2. Then the app rows, in the order of their ID.
 3. Then `sync_runs`, `sync_run_items`, `github_users` in the order of their ID, and all other children.
 4. Job rows last. A transaction that queues jobs for several apps does it queue by queue, and in each queue in the order of the app ID, because two inserts with the same key wait for each other. "Refresh all" and a tick would deadlock otherwise. `app-sync-scheduled` is the exception: only the tick fills it, so it keeps the order of R-032.
 5. No request to GitHub and no wait for another transaction while a lock is held.
 
-"Delete all data" and "Sign out everywhere" take `FOR UPDATE`, so no other writer is active when they start to delete. Purge and reconcile exclude each other and lock the app row before its children.
+"Delete all data" and "Sign out everywhere" lock the table `instance_state` and then its row with `FOR UPDATE`. So no other writer is active when they start to delete, and new writers queue behind them, also while they wait. T-159 adds the table lock; until then the code has only the lock on the row. Purge and reconcile exclude each other and lock the app row before its children.
 
 **No lock is needed for:** one statement that changes or deletes the row of one session (last use, sign-out), because an ended session has no row left to change; the clean-up of `github_users`, which skips locked rows in its own step (ADR-0007); pg-boss changing the state of its own job rows; and migrations, which run before the app starts. pg-boss may queue the next run of a schedule at any time, also right after a deletion. Such a job has no payload, and its handler does nothing while the status is `unconfigured`.
 
@@ -193,6 +197,7 @@ A script compared this table with architecture §6 (every column exists or is li
 ## 7. Risks & spikes
 | Risk / unknown | Spike task | Timebox |
 |---|---|---|
+| How long the largest sync transaction takes. If it is more than about 4 seconds, "Sign out everywhere" needs a limit above 5 seconds | T-052 (measure) | — |
 | Next.js 16 with nonce CSP, console guard and `Host` check in one `proxy.ts` | T-147 | ½ day |
 | pg-boss 12 with `defineJob`, no stored errors, and its queue policies | T-148 | ½ day |
 | The outage rules (RF-1) were tried in a model, not yet in code | T-150 (harness), T-055 (limits, with stop and report) | 1 day each |
@@ -203,33 +208,29 @@ A script compared this table with architecture §6 (every column exists or is li
 | Full deletion in 30 seconds on the reference host | T-118 | ½ day, with the fallback of ADR-0007 |
 | Overview rows that grow inside a virtualised native table | T-149 | ½ day |
 
-**Decisions that need the user, and what happens without them.** The tasks in this list **must not start before the user's decision on their item is recorded in the proposal, §9**; everything that depends on them waits too. `specs/tasks.md` marks them `blocked` and lists the tasks that can start now.
-
-| Item | Tasks that must not start |
-|---|---|
-| RF-1 | T-044, T-046, T-047, T-053, T-055, T-150, T-153, T-156, T-157 |
-| RF-2 | T-114 |
-| RF-3 | T-039, T-056 |
-| RF-4 | T-109, T-110 |
+**Decisions that need the user, and what happens without them.** The user accepted RF-1 to RF-4 on 2026-12-29, so no task is blocked any more. `specs/tasks.md` lists the tasks that can start now.
 
 | Item | Default used | Cost of the other choice |
 |---|---|---|
-| Proposal `outage-and-lifecycle-rules` (RF-1 to RF-4) | The specification follows the proposed rules | See the proposal, §5. Without RF-1, the model passes 15 minutes with 20 of 200 apps failing, and a partial outage is not recognised on small instances |
+| "Gaps closed in any case" (`outage-and-lifecycle-rules` §2, six rows) | The tasks use the rules of the six rows | Small for each row. They were not put to the user and are not in the ADRs |
+| Q-1 to Q-6 of `implementation-findings-m0` | The working assumptions there | Small: a text, a link, or which permissions stop the sync |
 | A-SP9 to A-SP11: how "10%", "failing" and the G3 value are read | As in `requirements.md` | Small: only the two new counters of T-115 change |
 | Other unconfirmed items (`requirements.md`, "Not confirmed by the user") | As written there | Small, except A-AR4 and A-AR5, which change behaviour |
 | RR-1 to RR-7 | Open, not accepted | The deployment gate needs an answer |
 | GitHub App, host, domain, backup location | Fake GitHub, local Compose | Needed for T-136 and the deployment stage |
 
 ## 8. Proposed changes and settled details
-RF-1 to RF-4 change sentences of approved ADRs. **They are proposed, not decided.** The full text, with old and new wording, evidence and limits, is in `openspec/changes/outage-and-lifecycle-rules/proposal.md`. The ADRs are unchanged and stay the approved texts. The requirements and tasks named below follow the proposed rules, so that they are consistent with each other. If the user rejects an item, its requirement and tasks go back to the ADR text before they are implemented (proposal, §5).
+RF-1 to RF-4 change sentences of approved ADRs. **The user accepted them on 2026-12-29** (proposal, §9), and ADR-0004, ADR-0005, ADR-0007 and architecture §6 hold the new texts. The old and new wording, the evidence and the limits are in `openspec/changes/outage-and-lifecycle-rules/proposal.md`.
+
+**Accepted on the same day:** IF-1 to IF-8 (`openspec/changes/implementation-findings-m0/proposal.md` §8), and rows A, B, E and F with DG-1 to DG-6 (`openspec/changes/document-gaps-m0/proposal.md` §8). Their texts are in the approved documents, and T-159 to T-168 build what no open task covered.
 
 **Already decided by the user on 2026-12-24, in substance:** the 15 minutes hold with up to 10% failing apps, a partial outage is left out and stored separately, and "Sign out everywhere". These also change sentences of ADR-0003 and architecture §6 and §7; the proposal lists them in §2 under "Decided part". They block no task.
 
-| Item | In one sentence | Specified in | Tasks (all of them blocked, §7) |
+| Item | In one sentence | Specified in | Tasks |
 |---|---|---|---|
 | RF-1 | A failed request is tested on 2, then on 3 more healthy apps before sync pauses, quick retries use the shared budget, and the app with the oldest attempt goes first. In the model, healthy apps stay within 15 minutes with up to 10% of the apps failing, also when the same apps fail again and again | R-032 | T-044, T-046, T-047, T-053, T-055, T-150, T-153, T-156, T-157 |
 | RF-2 | A day counts as added up only when its row `totals_done` exists | R-042 | T-114 |
-| RF-3 | Every worker gap of more than 10 seconds is recorded | R-033 | T-039, T-056. T-158 does not depend on RF-3: only the holder of the lock writes the heartbeat, and the next worker ends pause rows of a killed one |
+| RF-3 | Every worker gap of more than 10 seconds is recorded | R-033 | T-039, T-056. T-158 is done: only the holder of the lock writes the heartbeat, and the next worker ends pause rows of a killed one |
 | RF-4 | The deletion deadline is read with `clock_timestamp()` | R-039, R-040 | T-109, T-110 |
 
 RF-1 rests on a model, not on product code. T-055 repeats its cases with the real code and enforces the 15 minutes within the 10%, before any feature depends on sync. If a run passes the limit, the task stops and reports. Cases beyond 10% are printed without a limit.
@@ -243,32 +244,32 @@ RF-5 and RF-6 change no ADR.
 **Source:** design gate, finding 1; constraint 1. It changes no ADR, only the "56 px row / 2-line card" of the design system. The heights are 160 px below 768 px and 96 px from there up, taken from the reviewer's measurements (148 to 186 px, and 96 to 116 px). T-093 measures the built item and corrects both numbers in one constant. **Specified in:** R-028. **Tasks:** T-093, T-128.
 
 ## 9. Contradictions and gaps found in the frozen documents
-None of these documents was changed. Each point has a rule that applies until the document is updated.
+Each point has a rule that applies until the document is updated. C-3 to C-6 and C-13 were settled on 2026-12-29 and are in the documents now. The others are unchanged there.
 
 | # | Where | Problem | Rule used |
 |---|---|---|---|
 | C-1 | `ux-spec.md` S4, `design-system.md` §7 | Inbox item given as 56 px or a 2-line card; measured 96 to 186 px | RF-6 |
 | C-2 | PRD FR-8 and `ux-spec.md` S2 | "Tooltip" against popover | Popover, A-UX13, unconfirmed |
-| C-3 | ADR-0004 | A takeover is "recorded as a worker stop", but a gap under 30 seconds is not | RF-3, proposed |
-| C-4 | ADR-0005 | Worst case 13.85 against 14.1; partial outages not modelled; 12.2 minutes with 20 broken repositories, where the current model passes 15 minutes with the ADR's rules (proposal §3) | RF-1, proposed |
-| C-13 | ADR-0005, architecture §6 | A full pass every 24 hours, but no column for the last one | `apps.last_full_sync_at`, T-156 |
-| C-14 | ADR-0004, ADR-0005 | Nothing ends a pause row that a killed worker left open. An open row counts until now, so it would hide old data | The row ends at the last heartbeat (R-033, T-158), also if RF-3 is rejected |
-| C-19 | ADR-0004, "Heartbeat and pauses" | Does not say that a waiting worker must not write `worker_state` | Only the holder of the lock writes it (T-038, T-158), also if RF-3 is rejected |
+| C-3 | ADR-0004 | A takeover is "recorded as a worker stop", but a gap under 30 seconds is not | RF-3, accepted; ADR-0004 is updated |
+| C-4 | ADR-0005 | Worst case 13.85 against 14.1; partial outages not modelled; 12.2 minutes with 20 broken repositories, where the current model passes 15 minutes with the ADR's rules (proposal §3) | RF-1, accepted; ADR-0005 is updated |
+| C-13 | ADR-0005, architecture §6 | A full pass every 24 hours, but no column for the last one | `apps.last_full_sync_at`, T-156; architecture §6 is updated |
+| C-14 | ADR-0004, ADR-0005 | Nothing ends a pause row that a killed worker left open. An open row counts until now, so it would hide old data | The row ends at the last heartbeat (R-033, T-158) |
+| C-19 | ADR-0004, "Heartbeat and pauses" | Does not say that a waiting worker must not write `worker_state` | Only the holder of the lock writes it (T-038, T-158) |
 | C-20 | ADR-0007, table of locks | An import takes `FOR KEY SHARE`, but it changes the row of `instance_state` itself (next slot, status) | `FOR NO KEY UPDATE`; an import and a purge then wait for each other for a moment (§4.2, T-060) |
-| C-15 | ADR-0007, table of locks | "Sign out everywhere" is newer than the table | `FOR UPDATE` on `instance_state` (R-046, T-155) |
+| C-15 | ADR-0007, table of locks | "Sign out everywhere" is newer than the table | The table lock, then `FOR UPDATE` on `instance_state` (R-046, T-155, T-159); ADR-0007 is updated (DG-6) |
 | C-16 | ADR-0007, table of locks | The table names inserts only. A change of the interval updates the row of `instance_state` itself, and without a check a change that waits for "Delete all data" writes the old interval back | `FOR NO KEY UPDATE` and the check of status and generation (§4.2, T-103) |
 | C-17 | ADR-0007, "Every transaction takes this lock before any app row" | It does not order several app rows. Two transactions that change several apps in a different order deadlock | Several app rows are locked in the order of their ID (§4.2, T-047) |
 | C-18 | Architecture §6, `instance_state.status` | No document says who changes the status | The first sign-in sets `onboarding` (T-029), the first import `active` (T-060), "Delete all data" `unconfigured` (T-109) |
 | C-12 | PRD §6 against architecture §6 | The PRD now leaves out checks with more than 10% failing apps; the architecture counts every visible app in every check | Both are stored: two new counters for the PRD, the old ones unchanged (R-043) |
-| C-5 | Architecture §6 | Totals are written for days "without totals", but freshness rows are already there | RF-2, proposed |
-| C-6 | ADR-0007 | Deadline check with the start time of the transaction | RF-4, proposed |
+| C-5 | Architecture §6 | Totals are written for days "without totals", but freshness rows are already there | RF-2, accepted; architecture §6 is updated |
+| C-6 | ADR-0007 | Deadline check with the start time of the transaction | RF-4, accepted; ADR-0007 is updated |
 | C-7 | `ux-spec.md` S2 | "When the app's last sync failed" | Sync error state, constraint 9 |
 | C-8 | `ux-spec.md` S1 | The choice "All / Only selected" looks like a control | It explains and links (R-004) |
 | C-9 | `ux-spec.md`, untrusted content | Mentions rendering a README, but no requirement reads README files | No README is read or shown |
 | C-10 | `templates/plan.md` | Inter through `next/font` | `@fontsource-variable/inter`, ADR-0001 |
 | C-11 | Architecture §6 and ADR-0008 | The data table says "Disk encryption + TLS" for the tables, and NFR-8 asks for TLS 1.2 or higher, but no document says how PostgreSQL gets it | TLS is required: NR-024, with tests in T-018, T-152, T-141 and T-121. This implements the approved table and changes no decision |
 
-**Documentation follow-up.** The user confirmed several wordings on 2026-12-23 (`requirements.md`, "Confirmed by the user"). Frozen files still call them pending or unconfirmed: the change records in `docs/product/prd.md`, `docs/architecture/architecture.md` (§6, §8, and §10 with A-AR6, A-AR8, Q-1 and Q-2), ADR-0005, and the two proposals under `openspec/changes/`. They need an update through a change proposal. The decision on RF-1 to RF-4 is separate. The decisions of 2026-12-24 add ADR-0003 and architecture §6 and §7.
+**Documentation follow-up.** The user confirmed several wordings on 2026-12-23 (`requirements.md`, "Confirmed by the user"). Frozen files still call them pending or unconfirmed: the change records in `docs/product/prd.md`, `docs/architecture/architecture.md` (§6, §8, and §10 with A-AR6, A-AR8, Q-1 and Q-2), ADR-0005, and the two proposals under `openspec/changes/`. They need an update through a change proposal. The decisions of 2026-12-24 add ADR-0003 and architecture §6 and §7.
 
 ## 10. Out of this plan
 No task deploys anything, buys anything or uses real credentials by default. The deployment stage chooses the host, the domain and the backup location, and needs the user.

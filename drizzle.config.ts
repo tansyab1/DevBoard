@@ -1,8 +1,10 @@
 import { defineConfig } from "drizzle-kit";
 
 /**
- * Only for `drizzle-kit generate`. It compares the schema with the snapshots in `db/migrations/meta/`
- * and writes SQL. It connects to no database, so no address is read here.
+ * Only for `drizzle-kit generate`, which drafts SQL from the schema. Snapshots are not kept in the
+ * repository, so it has nothing to compare with and drafts every table. The finished SQL file is what
+ * counts, and a test compares it with the Drizzle schema (ADR-0007). It connects to no database, so no
+ * address is read here.
  *
  *   NODE_OPTIONS=--conditions=react-server pnpm exec drizzle-kit generate --name <name>
  *

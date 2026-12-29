@@ -1,5 +1,6 @@
-import { eq } from "drizzle-orm";
-import { describe, expect, test } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
+import { recordFreshnessCheck } from "@/features/usage/application";
 import { storeFreshnessCheck } from "@/features/usage/infrastructure/freshness";
 import {
   apps,
@@ -8,8 +9,12 @@ import {
   syncPauses,
   usageDailyStats,
 } from "@/platform/db/schema";
+import { writeWithLock } from "@/platform/db/instance-lock";
+import { logger } from "@/platform/logging";
 import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
-import { activeInstance, LOCK } from "./support/jobs";
+import type { WorkerContext } from "@/worker/context";
+import { tick } from "@/worker/handlers/tick";
+import { activeInstance, LOCK, start } from "./support/jobs";
 import { setupPostgres } from "./support/postgres";
 import { newApp } from "./support/schema";
 
@@ -258,6 +263,49 @@ describe("the totals of a day", () => {
       freshness_checks_in_limit: 2,
       freshness_healthy_passed: 2,
     });
+  });
+});
+
+describe("the check of a tick", () => {
+  test("each tick writes all five totals", async () => {
+    const world = await setUp([]);
+    const { app } = world.database;
+    const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE);
+    // In no slot and not due, so the ticks change nothing. Late by hours, except for the pause.
+    const nextSyncAt = ago(-60);
+    await app.insert(apps).values(newApp({ lastSyncedAt: ago(500), nextSyncAt }));
+    await app.insert(syncPauses).values({ kind: "outage", startedAt: ago(499) });
+    const { jobs } = await start(world.database, "web");
+    const context = { database: app, jobs, ticks: { finished: vi.fn() } };
+    const { run } = tick(context as unknown as WorkerContext);
+    const { signal } = new AbortController();
+    await run(null, { jobId: "", signal, write: writeWithLock });
+    await run(null, { jobId: "", signal, write: writeWithLock });
+
+    const rows = await app.select().from(usageDailyStats);
+    const sum = (wanted: string) =>
+      rows.filter(({ metric }) => metric === wanted).reduce((all, { value }) => all + value, 0);
+    // Added up, because midnight may lie between the two.
+    expect(Object.fromEntries(Object.keys(ALL).map((metric) => [metric, sum(metric)]))).toEqual({
+      freshness_checks: 2,
+      freshness_passed: 2,
+      freshness_passed_raw: 0,
+      freshness_checks_in_limit: 2,
+      freshness_healthy_passed: 2,
+    });
+  });
+
+  test("a failure of the database is logged and does not stop the tick", async () => {
+    const world = await setUp([synced(1)]);
+    const { app: database, owner } = world.database;
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    await owner.execute(sql`alter table usage_daily_stats rename to elsewhere`);
+    expect(await recordFreshnessCheck({ database, generation, now: NOW })).toBe(false);
+    expect(warn.mock.calls).toEqual([["A freshness check was not stored.", {}, expect.any(Error)]]);
+    await owner.execute(sql`alter table elsewhere rename to usage_daily_stats`);
+    expect(await recordFreshnessCheck({ database, generation, now: NOW })).toBe(true);
+    expect(await world.totals()).toEqual(ALL);
   });
 });
 

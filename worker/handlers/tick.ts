@@ -134,7 +134,7 @@ export function tick(
       log.error("the reconcile keeps its old interval", {}, error);
     }
     await storeSamples(limits, generation);
-    await recordFreshnessCheck({ now });
+    await recordFreshnessCheck({ database, generation, now });
     // Also with too many permissions. Last, so that a failure stops nothing else.
     await createSyncRuns(runStore).endFinished(database, generation);
   });

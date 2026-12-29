@@ -21,7 +21,6 @@ export const createNonce = (): string =>
 /** The policy of ADR-0006. `appUrl` is the checked `APP_URL`. */
 export function contentSecurityPolicy(nonce: string, appUrl: string): string {
   // Next.js replaces the variable at build time. React needs `eval()` in a development build only.
-  // eslint-disable-next-line devboard/no-process-env -- ADR-0006 names NODE_ENV, the kind of the build
   const isDevelopmentBuild = process.env.NODE_ENV === "development";
   return [
     "default-src 'none'",

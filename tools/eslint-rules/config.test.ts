@@ -54,6 +54,7 @@ const REPORTED: Case[] = [
   ["devboard/no-raw-sql", "worker/sql.ts", SQL],
   ["devboard/no-process-env", "app/env.ts", ENV],
   ["devboard/no-process-env", "platform/db/env.ts", ENV],
+  ["devboard/no-process-env", "platform/http/security-headers.ts", ENV],
   ["devboard/no-process-env", "worker/env.ts", ENV],
   ["devboard/no-process-env", "db/env.ts", ENV],
   ["devboard/no-process-env", "instrumentation.ts", ENV],
@@ -168,6 +169,7 @@ beforeAll(async () => {
       "app/theme.css": ":root {}\n",
       "app/layout.tsx": SCRIPT,
       "instrumentation.ts": `export const isNode = process.env.NEXT_RUNTIME === "nodejs";\n`,
+      "platform/http/security-headers.ts": `export const isBuilt = process.env.NODE_ENV === "production";\n`,
     }),
   ]);
 }, LINT_TIMEOUT);
@@ -182,7 +184,11 @@ describe("eslint.config.mjs", () => {
   });
 
   test("leaves files that are not code alone", () => {
-    expect([...layout.keys()].sort()).toEqual(["app/layout.tsx", "instrumentation.ts"]);
+    expect([...layout.keys()].sort()).toEqual([
+      "app/layout.tsx",
+      "instrumentation.ts",
+      "platform/http/security-headers.ts",
+    ]);
   });
 
   test("app/layout.tsx may hold the inline theme script", () => {
@@ -191,5 +197,9 @@ describe("eslint.config.mjs", () => {
 
   test("instrumentation.ts may read NEXT_RUNTIME, which Next.js replaces at build time", () => {
     expect(layout.get("instrumentation.ts")).toEqual([]);
+  });
+
+  test("the security headers may read NODE_ENV, the kind of the build", () => {
+    expect(layout.get("platform/http/security-headers.ts")).toEqual([]);
   });
 });

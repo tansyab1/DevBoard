@@ -134,6 +134,27 @@ test("Undo after a hide shows the app in a list of 200", async ({ page, stack })
   await expect(link).toBeInViewport();
 });
 
+test("Back after a hide does not lead to the app again", async ({ page, stack }) => {
+  await storeApps(stack, 4);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/settings/general");
+  await page.getByRole("link", { name: "Overview" }).first().click();
+  await main(page)
+    .getByRole("link", { name: /^app-2 / })
+    .click();
+  await page.getByRole("button", { name: "Actions for octo-labs/app-2" }).click();
+  await page.getByRole("menuitem", { name: "Hide app" }).click();
+  await expect(heading(page, "Overview")).toBeFocused();
+
+  await page.goBack();
+
+  await expect(page).toHaveURL(/\/$/);
+  await expect(heading(page, "Overview")).toBeVisible();
+  await expect(main(page).getByText("3 apps", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/settings\/general$/);
+});
+
 test("a hide whose answer comes before an older overview does not bring the app back", async ({
   page,
   stack,

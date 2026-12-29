@@ -31,6 +31,7 @@ import {
 } from "@/platform/github/graphql";
 import {
   readDefaultBranch,
+  requireRepository,
   type DefaultBranch,
   type KnownPath,
 } from "@/platform/github/graphql/repository";
@@ -271,10 +272,6 @@ async function readChanges(source: Source, start: Start, plan: ReadPlan) {
   const newest = await readNewestItem(gateway, { ...options, validator: known.issues });
   const isChanged = probe.isChanged || newest.isChanged;
   const branch = isChanged ? await readDefaultBranch(gateway, options) : null;
-  const changedSince = limitOf(start, isFullPass);
-  const changes = newest.isChanged
-    ? await readItems(source, start, { ...options, owner }, changedSince)
-    : { items: [], gone: [] };
   const releases = await readReleases(gateway, { ...options, validator: known.releases });
   // A closed issue or a push changes the milestones too, so "not changed" would not be believed then.
   const milestones = (await hasRoadmapFile(database, appId, branch))
@@ -283,6 +280,15 @@ async function readChanges(source: Source, start: Start, plan: ReadPlan) {
         ...options,
         validator: isChanged ? undefined : known.milestones,
       });
+  // REST answers do not say whose they are, and another repository can have got the name meanwhile. The reads
+  // of the items check the ID. So they come last, and only without them it needs a query of its own.
+  const changedSince = limitOf(start, isFullPass);
+  const changes = newest.isChanged
+    ? await readItems(source, start, { ...options, owner }, changedSince)
+    : { items: [], gone: [] };
+  if (!newest.isChanged && (releases.isChanged || milestones?.isChanged)) {
+    await requireRepository(gateway, options);
+  }
 
   const result: Result = {
     repository: withoutLatePush(probe, branch),
@@ -483,7 +489,9 @@ function isFullPassDue({ lastFullSyncAt, startedAt }: Start): boolean {
  * - If the worker dies after the result and before `endItems()`, the tick starts an item of the owner again. That
  *   is a second sync with its own requests, so its failure counts as a second one.
  * - An app can have one sync in each queue at the same time. An older failure can then overwrite a newer end
- *   that wrote no `last_attempt_at` (`no_token`, `no_room`), and adds one to the count, as it would alone.
+ *   that wrote no `last_attempt_at` (`no_token`, `no_room`). If one incident ends both, and the one that began
+ *   first ends first, it counts as two failures. That can happen after an unhide, which makes the app due and
+ *   queues a sync too. The next sync that succeeds sets the count to 0.
  */
 async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob): Promise<void> {
   const { database, clock, log, store, results, runs } = deps;

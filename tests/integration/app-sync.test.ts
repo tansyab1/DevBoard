@@ -242,6 +242,32 @@ describe("what is read again", () => {
     expect((await world.row()).commits).toBe(4);
   });
 
+  test("only a sync without a changed issue asks once more whose answers it has", async () => {
+    const items = [{ title: "Bug", number: 1, createdAt: at(HOUR), updatedAt: at(HOUR) }];
+    const versions = [{ tag: "v1", createdAt: at(HOUR) }];
+    world.content({ items, commits: 1, releases: versions, milestones: [{ title: "Beta" }] });
+    await syncOnce();
+    const queries = async () => {
+      await world.run();
+      const sent = world.requests().filter((name) => !PROBES.includes(String(name)));
+      await world.makeDue();
+      return sent;
+    };
+    expect(await queries()).toEqual([]);
+
+    world.content({ releases: [...versions, { tag: "v2" }] });
+    expect(await queries()).toEqual(["Repository"]);
+
+    push({ "README.md": "# New" });
+    const afterPush = await queries();
+    expect(afterPush.filter((name) => name === "Repository")).toHaveLength(1);
+
+    world.content({ items: [{ title: "Bug 2", number: 1, updatedAt: at(0) }] });
+    const afterIssue = await queries();
+    expect(afterIssue).toContain("Issues");
+    expect(afterIssue).not.toContain("Repository");
+  });
+
   test("a sync in which every answer was 304 prepares and stores the documents too", async () => {
     world.content({ files: ROADMAP, commits: 1 });
     await syncOnce();

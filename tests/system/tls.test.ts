@@ -1,6 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
+import { connect as connectHttp2 } from "node:http2";
 import { get } from "node:https";
 import type { AddressInfo } from "node:net";
 import { connect, createServer, type ConnectionOptions, type SecureVersion } from "node:tls";
@@ -544,18 +545,20 @@ describe("what the proxy lets through", () => {
     await second;
   });
 
+  /** Sends to the second Caddy, or with the port of the first one to the real `web`. */
   async function probe<Name extends string>(
     requests: Record<Name, ProbeRequest>,
+    port = PROBE_PORT,
   ): Promise<Record<Name, ProbeResult>> {
     const withHost = Object.fromEntries(
       Object.entries<ProbeRequest>(requests).map(([name, one]) => [
         name,
-        { host: OWN_HOST, ...one },
+        { host: `localhost:${port}`, ...one },
       ]),
     );
     const settings = {
       requests: withHost,
-      port: PROBE_PORT,
+      port,
       upstreamPort: UPSTREAM_PORT,
       ca: await stack.proxyAuthority(),
     };
@@ -609,6 +612,68 @@ describe("what the proxy lets through", () => {
     expect(control).toMatchObject({ status: 200, received: { url: "/x", isComplete: true } });
   });
 
+  test("CONNECT to the own host gives 405, also over HTTP/2", async () => {
+    const { host, path } = await probe({
+      host: { line: `CONNECT ${OWN_HOST}` },
+      path: { line: "CONNECT /x" },
+    });
+    expect(host).toMatchObject({ status: 405, received: null });
+    expect(path).toMatchObject({ status: 405, received: null });
+
+    const session = connectHttp2(stack.appUrl, { ca: await stack.proxyAuthority() });
+    try {
+      await once(session, "remoteSettings");
+      // So no client may ask for a WebSocket over HTTP/2.
+      expect(session.remoteSettings.enableConnectProtocol ?? false).toBe(false);
+      const { host: authority } = new URL(stack.appUrl);
+      const stream = session.request({ ":method": "CONNECT", ":authority": authority });
+      const [headers] = (await once(stream, "response")) as [Record<string, unknown>];
+      expect(headers[":status"]).toBe(405);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  test("web answers a request for an upgrade like any other, and keeps no connection", async () => {
+    // Open, or closed only by the other side. `web` listens on port 3000, which is 0BB8.
+    const heldByWeb = async () => {
+      const sockets = await stack.exec("web", ["sh", "-c", "cat /proc/net/tcp /proc/net/tcp6"]);
+      return sockets.split("\n").filter((line) => /^ *\d+: \S+:0BB8 \S+ 0[18] /.test(line)).length;
+    };
+    const upgrade = (protocol: string) => ["Connection: Upgrade", `Upgrade: ${protocol}`];
+    const targets = {
+      unknown: "GET /nowhere",
+      health: "GET /healthz",
+      page: "GET /",
+      unknownPost: "POST /nowhere",
+      webhook: "POST /api/webhooks/github",
+    };
+    const port = Number(new URL(stack.appUrl).port);
+    const withHeaders = (headers: string[]) =>
+      Object.fromEntries(
+        Object.entries(targets).map(([name, line]) => {
+          const signature = name === "webhook" ? ["X-Hub-Signature-256: sha256=0"] : [];
+          return [name, { line, headers: [...headers, ...signature, "Content-Length: 0"] }];
+        }),
+      );
+
+    const ordinary = await probe(withHeaders([]), port);
+    const answers = {
+      websocket: await probe(withHeaders(upgrade("websocket")), port),
+      h2c: await probe(withHeaders(upgrade("h2c")), port),
+    };
+
+    for (const [protocol, results] of Object.entries(answers)) {
+      for (const [name, { status, head, seconds }] of Object.entries(results)) {
+        expect(status, `${protocol} ${name}`).toBe(ordinary[name]?.status);
+        expect(head, `${protocol} ${name}`).toMatch(/^Via: .*Caddy/im);
+        expect(seconds, `${protocol} ${name}`).toBeLessThan(9);
+      }
+    }
+    expect(ordinary).toMatchObject({ unknown: { status: 404 }, health: { status: 200 } });
+    await vi.waitFor(async () => expect(await heldByWeb()).toBe(0), WAIT);
+  });
+
   test("the proxy ends a body that stops", async () => {
     const unfinished = (path: string, length: number) => ({
       line: `POST ${path}`,
@@ -659,6 +724,35 @@ describe("what the proxy lets through", () => {
     expect(results.largeWithoutLength.status).toBe(413);
     expect(results.largeWithoutLength.received).toMatchObject({ isComplete: false });
     expect(results.largeWithoutLength.received?.bytes).toBeLessThan(aboveLimit);
+  });
+
+  test("only the exact path of the webhook has its limit, with or without a query", async () => {
+    const post = (path: string) => ({
+      line: `POST ${path}`,
+      headers: ["Content-Length: 100000"],
+      bytes: 100_000,
+    });
+    const refused = await probe({
+      upperCase: post("/API/Webhooks/GitHub"),
+      doubleSlash: post("//api/webhooks/github"),
+      innerDoubleSlash: post("/api//webhooks/github"),
+      encodedLetter: post("/api/webhooks/%67ithub"),
+      encodedSlash: post("/api/webhooks%2Fgithub"),
+      dot: post("/./api/webhooks/github"),
+      twoDots: post("/x/../api/webhooks/github"),
+      trailingSlash: post("/api/webhooks/github/"),
+      inQuery: post("/x?/api/webhooks/github"),
+    });
+    for (const [name, { status, received }] of Object.entries(refused)) {
+      expect({ status, received }, name).toEqual({ status: 413, received: null });
+    }
+
+    const { exact, query } = await probe({
+      exact: post("/api/webhooks/github"),
+      query: post("/api/webhooks/github?x=1"),
+    });
+    expect(exact).toMatchObject({ status: 200, received: { bytes: 100_000, isComplete: true } });
+    expect(query).toMatchObject({ status: 200, received: { bytes: 100_000, isComplete: true } });
   });
 });
 

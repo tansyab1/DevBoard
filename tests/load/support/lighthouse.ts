@@ -3,10 +3,15 @@ import { createSecureServer } from "node:http2";
 import { request } from "@playwright/test";
 import { listenLocally, signedInFront } from "./front";
 import { LoadStack } from "./load-stack";
+import { expectApps } from "./shown-apps";
 
 /*
  * What Lighthouse measures: a production build in a stack of its own, behind a front that adds the session
  * of the owner. Runs until the standard input closes, and then removes the stack.
+ *
+ * It measures the overview (S2) with 50 apps, as NR-002 asks. App detail (S3) and the inbox (S4), which
+ * NR-002 names too, come with T-129; until then `/` is the only page. To see another number of apps without
+ * the limits: `LIGHTHOUSE_APPS=200 pnpm exec lhci collect`.
  *
  * Chromium runs on this machine and drops what it is loading when a container starts or stops. Without a
  * script the page even gets full marks, so lighthouserc.json also asserts `errors-in-console`, for the worst
@@ -17,6 +22,7 @@ import { LoadStack } from "./load-stack";
 /** lighthouserc.json can hold only a fixed address. A second run at the same time fails to start. */
 const PORT = 43_480;
 const FRONT_URL = `https://localhost:${PORT}`;
+const APPS = Number(process.env.LIGHTHOUSE_APPS ?? 50);
 const SESSION_COOKIE = "__Host-devboard_session";
 /** Where Caddy keeps the certificate that it made for `localhost`. */
 const CERTIFICATE = "/data/caddy/certificates/local/localhost/localhost";
@@ -44,6 +50,7 @@ async function serve(): Promise<void> {
   // First, so that a taken port is known before the stack starts.
   await listenLocally(front, PORT);
   await stack.start();
+  await stack.loadFixture(APPS);
   const [cert, key, ca, session] = await Promise.all([
     stack.exec("proxy", ["cat", `${CERTIFICATE}.crt`]),
     stack.exec("proxy", ["cat", `${CERTIFICATE}.key`]),
@@ -53,6 +60,7 @@ async function serve(): Promise<void> {
   front.setSecureContext({ cert, key });
   const { appUrl } = stack;
   front.on("request", signedInFront({ appUrl, frontUrl: FRONT_URL, session, ca }));
+  await expectApps(FRONT_URL, APPS);
   process.stdout.write(`${stack.project} is ready for Lighthouse\n`);
 }
 

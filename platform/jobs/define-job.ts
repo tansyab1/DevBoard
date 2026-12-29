@@ -28,6 +28,8 @@ export interface JobSettings {
   /** The payload field whose ID is the singleton key. Without it, the queue has one key for all jobs. */
   readonly key: string | undefined;
   readonly retryLimit: number;
+  /** Between two tries. */
+  readonly retryDelaySeconds: number;
   /** pg-boss closes a job that is still open then. */
   readonly expireInSeconds: number;
   /** The signal of the handler ends its work after this time. */
@@ -61,6 +63,7 @@ interface JobOptions<F extends Fields> {
   readonly payload: F;
   readonly key?: IdFields<F>;
   readonly retryLimit?: number;
+  readonly retryDelaySeconds?: number;
   readonly expireInSeconds?: number;
   readonly deadlineSeconds?: number;
   readonly workers?: number;
@@ -74,7 +77,8 @@ const SECONDS_BEFORE_EXPIRY = 30;
 export function defineJob<const F extends Fields>(
   options: JobOptions<F>,
 ): JobDefinition<Payload<F>> {
-  const { queue, policy, payload, key, retryLimit = 0, workers = 1 } = options;
+  const { queue, policy, payload, key, workers = 1 } = options;
+  const { retryLimit = 0, retryDelaySeconds = 0 } = options;
   const { expireInSeconds = EXPIRE_SECONDS } = options;
   const { deadlineSeconds = expireInSeconds - SECONDS_BEFORE_EXPIRY } = options;
   if (deadlineSeconds <= 0 || deadlineSeconds >= expireInSeconds) {
@@ -89,7 +93,8 @@ export function defineJob<const F extends Fields>(
     if (!result.success) throw new JobPayloadError(queue);
     return result.data;
   };
-  const settings = { queue, policy, key, retryLimit, expireInSeconds, deadlineSeconds, workers };
+  const retries = { retryLimit, retryDelaySeconds };
+  const settings = { queue, policy, key, ...retries, expireInSeconds, deadlineSeconds, workers };
   const job: JobSettings = { ...settings, fields: Object.keys(payload) };
   return {
     ...job,

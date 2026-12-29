@@ -233,6 +233,21 @@ describe("where it listens", () => {
   });
 });
 
+test("an overview without its apps is never measured", () => {
+  const code = readFileSync(join(import.meta.dirname, "lighthouse.ts"), "utf8");
+  const steps = [
+    "stack.loadFixture(APPS)",
+    "signIn(stack)",
+    "expectApps(FRONT_URL, APPS)",
+    "ready for",
+  ];
+  const places = steps.map((step) => code.lastIndexOf(step));
+  expect(places.every((place) => place > 0)).toBe(true);
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  // NR-002: "a production build with 50 apps and the mobile profile".
+  expect(code).toContain("?? 50)");
+});
+
 test("a measurement in which the page lost a file fails, also if only one of the runs did", () => {
   const { ci } = JSON.parse(readFileSync("lighthouserc.json", "utf8")) as {
     ci: {

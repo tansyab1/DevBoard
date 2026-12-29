@@ -36,6 +36,7 @@ vi.mock("@/lib/leave-owner-pages");
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/",
+  useRouter: () => ({ push: () => undefined }),
 }));
 vi.mock("@/platform/config", () => ({ getConfig: () => ({ appUrl: mocks.appUrl() }) }));
 

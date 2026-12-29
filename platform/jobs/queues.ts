@@ -8,6 +8,12 @@ import { internalId } from "./fields";
 const oneApp = { policy: "stately", payload: { appId: internalId() }, key: "appId" } as const;
 const oneSync = { ...oneApp, expireInSeconds: 300, deadlineSeconds: 270, workers: 4 } as const;
 
+/**
+ * A missed day cannot be read later (ADR-0004). The text gives no numbers, so both are assumptions: 3 tries, a
+ * minute apart, are more than a restart of the database takes.
+ */
+const SNAPSHOT_RETRIES = { retryLimit: 3, retryDelaySeconds: 60 } as const;
+
 export const JOBS = {
   scheduleTick: defineJob({ queue: "schedule-tick", policy: "exclusive", payload: {} }),
   installationReconcile: defineJob({
@@ -19,7 +25,12 @@ export const JOBS = {
   appSync: defineJob({ queue: "app-sync", ...oneSync }),
   appEnrich: defineJob({ queue: "app-enrich", ...oneApp }),
   starBackfill: defineJob({ queue: "star-backfill", ...oneApp }),
-  dailySnapshot: defineJob({ queue: "daily-snapshot", policy: "exclusive", payload: {} }),
+  dailySnapshot: defineJob({
+    queue: "daily-snapshot",
+    policy: "exclusive",
+    payload: {},
+    ...SNAPSHOT_RETRIES,
+  }),
   maintenance: defineJob({ queue: "maintenance", policy: "exclusive", payload: {} }),
 } as const;
 

@@ -1,9 +1,10 @@
-import { removeApps, storeApps } from "@/tests/e2e/support/apps";
+import { answerVisits, removeApps, storeApps } from "@/tests/e2e/support/apps";
 import { expect, test } from "@/tests/e2e/support/test";
 import { setTheme, THEMES } from "@/tests/e2e/support/theme";
 import { expectNoAxeViolations } from "./support/axe";
 
 test.use({ app: "signed-in" });
+test.beforeEach(({ page }) => answerVisits(page));
 
 /** accessibility.md §2: a control below 768 px, and the least at any width. */
 const TOUCH_TARGET = 44;
@@ -47,6 +48,8 @@ test("the toolbar: the keyboard reaches each control once and changes the list",
   const all = main.getByRole("radio", { name: /^All/ });
   await expect(all).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  // The group moves the focus in a step of its own after the key.
+  await expect(main.getByRole("radio", { name: /^Idea/ })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   const building = main.getByRole("radio", { name: /^Building/ });
   await expect(building).toBeFocused();

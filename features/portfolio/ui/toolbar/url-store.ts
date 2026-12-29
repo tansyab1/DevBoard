@@ -7,6 +7,9 @@ const WRITE_PAUSE_MS = 400;
  * The state of the toolbar. The address holds it too, but typed text reaches the address only after a
  * pause, so the list follows this store. It uses the history of the browser and not the router: every app
  * is in the page already, so nothing is asked from the server.
+ *
+ * Limits: Back within the pause drops the last typed text, and Forward does not bring it back. Text that is
+ * typed before the scripts of the page have started is lost.
  */
 export function createUrlStore(search: string) {
   let state = parseUrlState(search);

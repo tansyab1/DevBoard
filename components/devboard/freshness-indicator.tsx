@@ -37,6 +37,11 @@ export type FreshnessIndicatorProps = {
   syncedAt?: Date | null;
   /** Of a running import. */
   progress?: { done: number; total: number };
+  /**
+   * In the top bar only the icon is seen where the text has no room, with large text on a phone. The text stays
+   * for screen readers.
+   */
+  isInTopBar?: boolean;
   className?: string;
 } & (
   | {
@@ -71,7 +76,7 @@ function useSignal({ state, syncedAt, progress }: FreshnessIndicatorProps) {
 
 /** How old the data is, for all apps or for one. The age grows by itself and is not announced. */
 export function FreshnessIndicator(props: FreshnessIndicatorProps) {
-  const { state, progress, onOpen, iconOnly, className } = props;
+  const { state, progress, onOpen, iconOnly, isInTopBar, className } = props;
   const { look, text } = useSignal(props);
   const isIconOnly = Boolean(iconOnly) && !(state === "syncing" && progress);
 
@@ -82,6 +87,7 @@ export function FreshnessIndicator(props: FreshnessIndicatorProps) {
         "tabular-nums",
         look.className,
         isIconOnly && "size-7 px-0",
+        isInTopBar && "@max-2xs:size-7 @max-2xs:px-0 @max-2xs:[&_svg]:size-4",
         !onOpen && className,
       )}
     >
@@ -89,7 +95,7 @@ export function FreshnessIndicator(props: FreshnessIndicatorProps) {
         aria-hidden="true"
         className={cn(isIconOnly && "size-4", state === "syncing" && "animate-spin")}
       />
-      {!isIconOnly && text}
+      {!isIconOnly && (isInTopBar ? <span className="@max-2xs:sr-only">{text}</span> : text)}
     </Badge>
   );
 

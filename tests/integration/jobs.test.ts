@@ -641,7 +641,7 @@ describe("the order of the jobs of one transaction", () => {
 describe("queues and the worker", () => {
   const queueRow = async (db: Database, name: string) => {
     const { rows } = await db.execute(sql`
-      select policy, retry_limit as retries, expire_seconds as expiry, deletion_seconds as deletion,
+      select policy, retry_limit as retries, retry_delay as delay, expire_seconds as expiry, deletion_seconds as deletion,
         retention_seconds as retention from pgboss.queue where name = ${name}`);
     return rows[0];
   };
@@ -650,10 +650,12 @@ describe("queues and the worker", () => {
     const database = await activeInstance();
     await start(database);
     const day = { deletion: 86_400, retention: 86_400 };
-    for (const { queue: name, policy, expireInSeconds } of Object.values(JOBS)) {
+    for (const job of Object.values(JOBS)) {
+      const { queue: name, policy, retryLimit, retryDelaySeconds, expireInSeconds } = job;
       expect(await queueRow(database.app, name)).toEqual({
         policy,
-        retries: 0,
+        retries: retryLimit,
+        delay: retryDelaySeconds,
         expiry: expireInSeconds,
         ...day,
       });

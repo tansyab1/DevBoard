@@ -4,6 +4,8 @@ import { readInstanceState, writeWithLock } from "@/platform/db/instance-lock";
 import { JOBS, type JobContext, type JobHandler, type Jobs } from "@/platform/jobs";
 import type { Logger } from "@/platform/logging";
 import type { WorkerContext } from "./context";
+import { isSnapshotDue } from "./handlers/daily-snapshot";
+import type * as SnapshotModule from "./handlers/daily-snapshot";
 import { isMaintenanceDue } from "./handlers/maintenance";
 import type * as MaintenanceModule from "./handlers/maintenance";
 import { queueTick, registerQueues } from "./register";
@@ -19,6 +21,11 @@ vi.mock("@/platform/db/instance-lock", () => ({
 vi.mock("./handlers/maintenance", async (importOriginal) => ({
   ...(await importOriginal<typeof MaintenanceModule>()),
   isMaintenanceDue: vi.fn(),
+}));
+
+vi.mock("./handlers/daily-snapshot", async (importOriginal) => ({
+  ...(await importOriginal<typeof SnapshotModule>()),
+  isSnapshotDue: vi.fn(),
 }));
 
 /** The table of ADR-0004, and the workers of each queue. */
@@ -41,6 +48,7 @@ beforeEach(() => {
   [handlers, schedules, now] = [[], {}, 0];
   vi.mocked(readInstanceState).mockResolvedValue({ status: "active", dataGeneration: 7 });
   vi.mocked(isMaintenanceDue).mockResolvedValue(false);
+  vi.mocked(isSnapshotDue).mockResolvedValue(false);
   vi.mocked(writeWithLock).mockImplementation(async (_db, _options, write) => ({
     outcome: "written",
     value: await write("transaction" as never, { status: "active", dataGeneration: 7 }),
@@ -106,12 +114,13 @@ test("each stub ends its job without work", async () => {
     "installation-reconcile",
     "app-sync-scheduled",
     "app-sync",
+    "app-enrich",
+    "daily-snapshot",
     "maintenance",
   ];
   const stubs = handlers.filter(({ job }) => !finished.includes(job.queue));
   for (const { job, run } of stubs) {
-    const payload = job.key === undefined ? null : { appId: randomUUID() };
-    await expect(run(payload, context), job.queue).resolves.toBeUndefined();
+    await expect(run({ appId: randomUUID() }, context), job.queue).resolves.toBeUndefined();
   }
   expect(stubs).toHaveLength(QUEUES.length - finished.length);
   expect(write).not.toHaveBeenCalled();
@@ -126,9 +135,13 @@ test("only a tick that has ended keeps /healthz from failing", async () => {
   const run = (queue: string) =>
     handlers
       .find(({ job }) => job.queue === queue)
-      ?.run(null, { jobId: "", signal: new AbortController().signal, write });
+      ?.run(queue === "star-backfill" ? { appId: randomUUID() } : null, {
+        jobId: "",
+        signal: new AbortController().signal,
+        write,
+      });
   now = 180_000;
-  await run("daily-snapshot");
+  await run("star-backfill");
   expect(ticks.isLate()).toBe(true);
   await run("schedule-tick");
   expect(ticks.isLate()).toBe(false);
@@ -167,16 +180,22 @@ test("a tick can be queued at any other time in the same way", async () => {
   expect(send.mock.calls).toEqual([["transaction", JOBS.scheduleTick, null]]);
 });
 
-test("a missed run of maintenance is queued at once, with the lock and the generation", async () => {
-  vi.mocked(isMaintenanceDue).mockResolvedValue(true);
-  const { send, context } = await register();
-  expect(vi.mocked(writeWithLock).mock.calls[1]).toEqual([
-    context.database,
-    { lock: "key share", generation: 7 },
-    expect.any(Function),
-  ]);
-  expect(send.mock.calls[1]).toEqual(["transaction", JOBS.maintenance, null]);
-});
+test.each([
+  ["maintenance", isMaintenanceDue, JOBS.maintenance],
+  ["daily-snapshot", isSnapshotDue, JOBS.dailySnapshot],
+])(
+  "a missed run of %s is queued at once, with the lock and the generation",
+  async (_, isDue, job) => {
+    vi.mocked(isDue).mockResolvedValue(true);
+    const { send, context } = await register();
+    expect(vi.mocked(writeWithLock).mock.calls[1]).toEqual([
+      context.database,
+      { lock: "key share", generation: 7 },
+      expect.any(Function),
+    ]);
+    expect(send.mock.calls[1]).toEqual(["transaction", job, null]);
+  },
+);
 
 test("the worker starts also when nobody can say whether a run was missed", async () => {
   const failure = new Error("no answer");

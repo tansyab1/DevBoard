@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { syncPeriodMs } from "@/features/sync/domain/slots";
 import { docker } from "@/tests/system/support/stack";
 import type { World } from "@/tools/fake-github/app";
@@ -112,12 +113,38 @@ export async function closePullRequest(stack: RunningStack, number: number): Pro
 }
 
 export async function removeApp(stack: RunningStack, number: number): Promise<void> {
-  await runSql(stack, `delete from apps where github_repo_id = ${FIRST_ID + number}`);
+  await deleteApps(stack, `github_repo_id = ${FIRST_ID + number}`);
+}
+
+/**
+ * DevBoard takes 60 writes a minute from all tests together, and each visit of the overview reports itself with
+ * one. A test that is not about the report answers it here, so that hiding an app is not refused with 429.
+ */
+export async function answerVisits(page: Page): Promise<void> {
+  await page.route("**/api/v1/usage-events", (route) => route.fulfill({ status: 204 }));
 }
 
 /** Removes what `storeApps()` has stored. The tests of a run share one database. */
 export async function removeApps(stack: RunningStack): Promise<void> {
-  await runSql(stack, `delete from apps where github_repo_id > ${FIRST_ID}`);
+  await deleteApps(stack, `github_repo_id > ${FIRST_ID}`);
+}
+
+/**
+ * Deletes apps with the runs and the events of their syncs. "Undo" starts a sync, and without a connection it
+ * fails. DevBoard shows that error until a sync succeeds, also when the app is gone, so it would stay for the
+ * next test. What belongs to other apps too, or to none, is kept.
+ */
+async function deleteApps(stack: RunningStack, which: string): Promise<void> {
+  const ids = `select id from apps where ${which}`;
+  await runSql(
+    stack,
+    // The lock comes first. A sync that ends now cannot add an event between the statements.
+    `do $$ begin perform id from apps where ${which} order by id for update; end $$;
+     delete from usage_events where app_id in (${ids});
+     delete from sync_runs where id in (select run_id from sync_run_items where app_id in (${ids}))
+       and id not in (select run_id from sync_run_items where app_id not in (${ids}));
+     delete from apps where ${which};`,
+  );
 }
 
 /** Takes back an import that has ended: its apps, runs and events, and what it stored about the instance. */
@@ -148,6 +175,18 @@ export const readStoredApps = (stack: RunningStack): Promise<StoredApp[]> =>
        sync_interval_minutes as "intervalMinutes"
      from apps, instance_state where github_repo_id > ${FIRST_ID} order by github_repo_id`,
   );
+
+/** How many runs and how many events of a sync are stored, also of apps that are gone. */
+export async function readSyncTraces(
+  stack: RunningStack,
+): Promise<{ readonly runs: number; readonly events: number }> {
+  const [counts = { runs: 0, events: 0 }] = await readRows<{ runs: number; events: number }>(
+    stack,
+    `select (select count(*) from sync_runs) as runs,
+       (select count(*) from usage_events where event in ('sync_completed', 'sync_failed')) as events`,
+  );
+  return counts;
+}
 
 /** How many comparisons with GitHub have ended, and how many wait or run. */
 export async function readReconciles(

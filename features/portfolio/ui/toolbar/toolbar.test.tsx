@@ -264,6 +264,15 @@ describe("status and sort", () => {
     expect(names()).toEqual(order);
   });
 
+  it("sorts names without regard to upper and lower case, and equal ones by attention", () => {
+    const named = ["beta", "Zulu", "alpha", "Beta", "Alpha"];
+    show(
+      "/?sort=name",
+      named.map((name, index) => appOf(index + 1, { name })),
+    );
+    expect(names()).toEqual(["alpha", "Alpha", "beta", "Beta", "Zulu"]);
+  });
+
   it("offers every sort in the menu", async () => {
     show("/");
     await waitFor(() =>

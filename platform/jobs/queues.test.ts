@@ -30,12 +30,17 @@ test("the sync queues end after 5 minutes, and no queue retries", () => {
     deadlineSeconds: 870,
     workers: 1,
   });
-  expect(jobs.map(({ retryLimit }) => retryLimit)).toEqual(Array(8).fill(0));
+  // Only a missed day cannot be read later.
+  const retried = jobs.filter((job) => job.retryLimit > 0 || job.retryDelaySeconds > 0);
+  expect(retried.map((job) => [job.queue, job.retryLimit, job.retryDelaySeconds])).toEqual([
+    ["daily-snapshot", 3, 60],
+  ]);
 });
 
 test("jobs leave after one day, and no queue has a dead-letter queue", () => {
   expect(queueSettings(JOBS.appSync)).toEqual({
     retryLimit: 0,
+    retryDelay: 0,
     expireInSeconds: 300,
     deleteAfterSeconds: DAY,
     retentionSeconds: DAY,

@@ -5,6 +5,13 @@ export type { JobContext, JobDefinition, JobHandler, JobSettings } from "./defin
 export { JobFailure, JobNotQueuedError, JobPayloadError } from "./errors";
 export type { JobErrorCode } from "./errors";
 export { code, count, internalId } from "./fields";
-export { JOBS, PRIORITIES, SCHEDULES, type JobPriority } from "./queues";
+export {
+  JOBS,
+  PRIORITIES,
+  purposeOf,
+  SCHEDULES,
+  type JobPriority,
+  type SharedPurpose,
+} from "./queues";
 export type { SendOptions, SendResult } from "./send";
 export { startJobs, type Jobs, type JobsOptions } from "./start";

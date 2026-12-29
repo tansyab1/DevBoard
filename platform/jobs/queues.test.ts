@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { QUEUES } from "@/platform/metrics";
-import { JOBS, PRIORITIES, SCHEDULES } from ".";
+import { JOBS, PRIORITIES, purposeOf, SCHEDULES } from ".";
 import { bossSettings, queueSettings } from "./settings";
 
 const DAY = 86_400;
@@ -67,4 +67,14 @@ test("priorities and schedules are those of ADR-0004", () => {
     "daily-snapshot": "10 0 * * *",
     maintenance: "30 3 * * *",
   });
+});
+
+test("each priority has a purpose, which decides the share of the budget that pays", () => {
+  const purposes = Object.fromEntries(
+    Object.entries(PRIORITIES).map(([name, rank]) => [name, purposeOf(rank)]),
+  );
+  expect(purposes).toEqual({ manual: "manual", webhook: "webhook", import: "import" });
+  // Without a priority, a job gets no more than one that DevBoard started itself.
+  expect(purposeOf(0)).toBe("webhook");
+  expect(new Set(Object.values(PRIORITIES)).size).toBe(Object.keys(PRIORITIES).length);
 });

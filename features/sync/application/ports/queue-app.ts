@@ -1,15 +1,21 @@
 import "server-only";
-import type { TablesRelationalConfig } from "drizzle-orm";
-import type { PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
-
-/** Any Drizzle transaction. The task that replaces this file narrows it to the type of platform/db. */
-type Transaction = PgTransaction<PgQueryResultHKT, Record<string, unknown>, TablesRelationalConfig>;
+import type { LockedTransaction } from "@/platform/db/instance-lock";
+import { JOBS, type Jobs } from "@/platform/jobs";
 
 /**
- * Queues a sync of an app that became visible again, inside the caller's transaction. `true` only
- * if a job was queued.
+ * Queues a sync of an app that became visible again, inside the caller's transaction. `true` only if
+ * a job was queued; `false` if one already waits, which then serves this request too.
+ *
+ * It has the priority of a manual refresh (ADR-0007), and so it also pays like one. To queue it together with
+ * the change of the visibility, write that change in `writeWithLock()` and call this with the same
+ * transaction, after the change, because job rows are locked last (plan.md §4.2). `send()` uses no connection
+ * of its own, so an undone change leaves no job. `jobs` comes from `startJobs()`, in `web` with
+ * `process: "web"`.
  */
-type QueueAppSync = (tx: Transaction, input: { readonly appId: string }) => Promise<boolean>;
+type QueueAppSync = (
+  tx: LockedTransaction,
+  input: { readonly appId: string; readonly jobs: Pick<Jobs, "send"> },
+) => Promise<boolean>;
 
-/** @stub T-053 queues nothing and says so. */
-export const queueAppSync: QueueAppSync = () => Promise.resolve(false);
+export const queueAppSync: QueueAppSync = async (tx, { appId, jobs }) =>
+  (await jobs.send(tx, JOBS.appSync, { appId }, { priority: "manual" })) === "queued";

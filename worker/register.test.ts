@@ -6,7 +6,7 @@ import type { Logger } from "@/platform/logging";
 import type { WorkerContext } from "./context";
 import { isMaintenanceDue } from "./handlers/maintenance";
 import type * as MaintenanceModule from "./handlers/maintenance";
-import { registerQueues } from "./register";
+import { queueTick, registerQueues } from "./register";
 import { createTickClock } from "./tick-clock";
 
 /* The real queues and the database are in tests/integration/worker-queues.test.ts. */
@@ -101,22 +101,26 @@ test("each stub ends its job without work", async () => {
     write: write as never,
   };
   vi.mocked(writeWithLock).mockClear();
-  const stubs = handlers.filter(({ job }) => job.queue !== "maintenance");
+  const finished = ["schedule-tick", "maintenance"];
+  const stubs = handlers.filter(({ job }) => !finished.includes(job.queue));
   for (const { job, run } of stubs) {
     const payload = job.key === undefined ? null : { appId: randomUUID() };
     await expect(run(payload, context), job.queue).resolves.toBeUndefined();
   }
-  expect(stubs).toHaveLength(QUEUES.length - 1);
+  expect(stubs).toHaveLength(QUEUES.length - finished.length);
   expect(write).not.toHaveBeenCalled();
   expect(writeWithLock).not.toHaveBeenCalled();
 });
 
 test("only a tick that has ended keeps /healthz from failing", async () => {
   const { ticks } = await register();
+  // What the tick does otherwise is in tests/integration/tick.test.ts.
+  const write: JobContext["write"] = () =>
+    Promise.resolve({ outcome: "refused", reason: "unconfigured" });
   const run = (queue: string) =>
     handlers
       .find(({ job }) => job.queue === queue)
-      ?.run(null, { jobId: "", signal: new AbortController().signal, write: writeWithLock });
+      ?.run(null, { jobId: "", signal: new AbortController().signal, write });
   now = 180_000;
   await run("daily-snapshot");
   expect(ticks.isLate()).toBe(true);
@@ -141,6 +145,18 @@ test("a tick is queued at once, with the lock and the generation", async () => {
   const { send, context } = await register();
   expect(vi.mocked(writeWithLock).mock.calls).toEqual([
     [context.database, { lock: "key share", generation: 7 }, expect.any(Function)],
+  ]);
+  expect(send.mock.calls).toEqual([["transaction", JOBS.scheduleTick, null]]);
+});
+
+test("a tick can be queued at any other time in the same way", async () => {
+  const { send, context } = await register();
+  send.mockClear();
+  vi.mocked(writeWithLock).mockClear();
+  vi.mocked(readInstanceState).mockResolvedValue({ status: "active", dataGeneration: 8 });
+  await queueTick(context);
+  expect(vi.mocked(writeWithLock).mock.calls).toEqual([
+    [context.database, { lock: "key share", generation: 8 }, expect.any(Function)],
   ]);
   expect(send.mock.calls).toEqual([["transaction", JOBS.scheduleTick, null]]);
 });

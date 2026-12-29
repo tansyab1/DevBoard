@@ -35,13 +35,25 @@ export const registerQueues: StartPart = async (context) => {
   await scheduleReconcile(context);
 
   // ADR-0004: at once when the worker starts. While the instance is unconfigured, nothing can be due.
+  await queueTick(context);
   const { dataGeneration } = await readInstanceState(database);
-  await writeWithLock(database, { lock: "key share", generation: dataGeneration }, (transaction) =>
-    jobs.send(transaction, JOBS.scheduleTick, null),
-  );
   await queueIfMissed(context, dataGeneration, JOBS.maintenance, isMaintenanceDue);
   return () => {};
 };
+
+/** Queues a tick beside the ones of the schedule. One that waits already serves this request too. */
+export async function queueTick({
+  jobs,
+  database,
+}: {
+  readonly jobs: Pick<WorkerContext["jobs"], "send">;
+  readonly database: WorkerContext["database"];
+}): Promise<void> {
+  const { dataGeneration: generation } = await readInstanceState(database);
+  await writeWithLock(database, { lock: "key share", generation }, (transaction) =>
+    jobs.send(transaction, JOBS.scheduleTick, null),
+  );
+}
 
 /**
  * pg-boss does not make up for a scheduled time without a worker, so ADR-0004 asks for a run at the start.

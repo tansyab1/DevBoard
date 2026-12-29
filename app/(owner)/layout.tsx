@@ -46,7 +46,7 @@ export default async function OwnerLayout({ children }: { children: ReactNode })
   const [serverTime, isOpen] = await Promise.all([readServerTime(), readSidebarState()]);
 
   return (
-    <ClientMessages namespaces={["common", "shell", "sync", "time"]}>
+    <ClientMessages namespaces={["app", "common", "shell", "sync", "time"]}>
       <OwnerProviders serverTime={serverTime.toISOString()}>
         <AppShell defaultSidebarOpen={isOpen} slots={SLOTS}>
           {children}

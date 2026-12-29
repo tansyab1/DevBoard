@@ -63,6 +63,18 @@ describe("SignIn", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("the page shows the logo, and its heading stays the h1", () => {
+    renderInTheme("light", page());
+
+    const logo = screen.getByRole("img", { name: "DevBoard" });
+    expect(logo).toHaveAttribute("viewBox", "0 0 1117 256");
+    expect(logo.closest("a, h1, h2")).toBeNull();
+    const heading = screen.getByRole("heading");
+    expect(heading).toHaveAccessibleName(HEADLINE);
+    expect(heading.tagName).toBe("H1");
+    expect(logo.compareDocumentPosition(heading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it("the preview is hidden from assistive technology and has nothing to focus", () => {
     const { container } = renderInTheme("light", page());
 

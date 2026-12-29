@@ -8,8 +8,8 @@ import { expectNoOverflow } from "./support/widths";
 test.use({ app: "signed-in" });
 
 const HEIGHT = 900;
-/** The part of the page that Next.js asks for when it moves with the server. */
-const isAsked = (url: string) => !/\/_next\/static\/|\/api\/client-metrics/.test(url);
+/** Everything but the scripts and styles that load on demand. */
+const isAsked = (url: string) => !url.includes("/_next/static/");
 
 test.afterEach(({ stack }) => removeApps(stack));
 
@@ -77,7 +77,10 @@ test("typing asks the server for nothing, and no log and no event holds the text
   stack,
 }) => {
   await storeApps(stack, 60);
+  // The page reports each visit once, some time after the table shows. That is not the work of a key.
+  const visit = page.waitForResponse(/\/api\/v1\/usage-events$/);
   await page.goto("/", { waitUntil: "networkidle" });
+  await visit;
   const sent: string[] = [];
   page.on("request", (request) => {
     sent.push(`${request.url()} ${request.postData() ?? ""}`);

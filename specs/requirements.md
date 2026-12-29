@@ -50,6 +50,7 @@ Source: a question dialog with the answer "Accept all". The coordinator passed i
 | Gaps closed in any case, and the wording of the decided part (`outage-and-lifecycle-rules` §2) | Six rules on pauses, locks and statuses; the wording for `outage_partial`, the two freshness counters and "Sign out everywhere"; the totals of a day are complete when `totals_done` exists | R-032, R-033, R-039, R-042, R-043, R-045, R-046 |
 | Page for other accounts (`decisions-2026-12-29`) | No link besides the button; the button makes GitHub show its account picker | R-002 |
 | Tokens and the full pass (`decisions-2026-12-29`) | A token with wrong permissions: nothing is stored, the connection error of the last sync shows, no new status, no failure of the app. "Delete all data" during a pause: the token is dropped and not revoked. `last_full_sync_at` is the start of the pass | R-003, R-031, R-039 |
+| Questions H to P and R to X (`open-questions-2026-12-29`) | 16 rules for rare cases of outages, tokens, budget and links, the logo, and one text of the architecture. H is settled only in part (R-032, notes). Source: the question "Do you accept my recommendations for all 16?", answer "ok" | R-006, R-021, R-024, R-027, R-032, R-036 |
 
 ### Not confirmed by the user
 These are assumptions or open risks. Work continues on them, and the user can change any of them. **None of them is approved or accepted.**
@@ -164,16 +165,16 @@ Every PRD requirement and its tasks:
 
 | PRD | Requirements | Tasks |
 |---|---|---|
-| FR-1 | R-001, R-002 | T-020, T-029, T-030, T-122, T-136, T-171 |
+| FR-1 | R-001, R-002 | T-020, T-029, T-030, T-122, T-136, T-171, T-173 |
 | FR-2 | R-003, R-004 | T-042, T-047, T-053, T-058, T-059, T-060, T-061, T-062, T-099, T-101, T-122, T-133, T-134, T-136, T-154, T-157, T-167 |
 | FR-3 | R-004, R-005, R-006 | T-054, T-058, T-060, T-061, T-062, T-063, T-065, T-067, T-068, T-099, T-117, T-122, T-133, T-136, T-167 |
-| FR-4 | R-006, R-007, R-008, R-009, R-044 | T-034, T-052, T-058, T-060, T-064, T-066, T-067, T-068, T-074, T-077, T-078, T-089, T-105, T-106, T-107, T-108, T-117, T-122, T-124 |
+| FR-4 | R-006, R-007, R-008, R-009, R-044 | T-034, T-052, T-058, T-060, T-064, T-066, T-067, T-068, T-074, T-077, T-078, T-089, T-105, T-106, T-107, T-108, T-117, T-122, T-124, T-173 |
 | FR-5 | R-010 | T-048, T-071, T-073, T-074, T-075, T-123, T-149, T-172 |
 | FR-6 | R-011 | T-036, T-069, T-172 |
 | FR-7 | R-012 | T-053, T-080, T-123 |
-| FR-8 | R-013, R-014, R-044 | T-034, T-070, T-071, T-072, T-076, T-106, T-107, T-108, T-123, T-124 |
+| FR-8 | R-013, R-014, R-044 | T-034, T-070, T-071, T-072, T-076, T-106, T-107, T-108, T-123, T-124, T-173 |
 | FR-9 | R-015 | T-036, T-070, T-074 |
-| FR-10 | R-016, R-044 | T-034, T-076, T-106, T-107, T-108, T-123, T-124 |
+| FR-10 | R-016, R-044 | T-034, T-076, T-106, T-107, T-108, T-123, T-124, T-173 |
 | FR-11 | R-017 | T-078, T-079, T-142 |
 | FR-12 | R-018 | T-048, T-051, T-053, T-081, T-142, T-163, T-167, T-172 |
 | FR-13 | R-019 | T-051, T-082, T-142, T-167 |
@@ -186,26 +187,26 @@ Every PRD requirement and its tasks:
 | FR-20 | R-028 | T-093, T-094, T-095, T-098, T-124, T-128 |
 | FR-21 | R-029 | T-097 |
 | FR-22 | R-030 | T-049, T-096, T-124 |
-| FR-23 | R-031, R-032, R-033, R-045 | T-021, T-035, T-038, T-039, T-040, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-056, T-057, T-071, T-099, T-100, T-103, T-104, T-124, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-158 |
+| FR-23 | R-031, R-032, R-033, R-045 | T-021, T-035, T-038, T-039, T-040, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-056, T-057, T-058, T-071, T-099, T-100, T-103, T-104, T-124, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-158 |
 | FR-24 | R-034 | T-053, T-054, T-078, T-099, T-100, T-101, T-124, T-167 |
 | FR-25 | R-035, R-045 | T-035, T-047, T-102, T-103, T-104, T-124, T-136 |
-| FR-26 | R-036 | T-017, T-036, T-046, T-078, T-099, T-101, T-124, T-131 |
+| FR-26 | R-036 | T-017, T-036, T-046, T-053, T-071, T-078, T-099, T-101, T-124, T-131 |
 | FR-27 | R-025, R-037, R-045 | T-035, T-045, T-047, T-089, T-091, T-103, T-104, T-124, T-130, T-136, T-150, T-153 |
 | FR-28 | R-038, R-039, R-040, R-046 | T-028, T-029, T-030, T-031, T-103, T-109, T-110, T-111, T-112, T-113, T-117, T-118, T-122, T-154, T-155, T-159, T-169 |
 | FR-29 | R-041, R-045 | T-004, T-035, T-047, T-103, T-104, T-124, T-126 |
 | FR-30 | R-042, R-043 | T-029, T-045, T-047, T-053, T-054, T-058, T-060, T-073, T-095, T-113, T-114, T-115, T-116, T-122, T-123, T-124, T-125, T-133 |
-| NFR-1 | R-028, NR-002, NR-003 | T-024, T-030, T-093, T-094, T-095, T-098, T-124, T-128, T-129, T-171 |
+| NFR-1 | R-028, NR-002, NR-003 | T-024, T-030, T-093, T-094, T-095, T-098, T-124, T-128, T-129, T-171, T-173 |
 | NFR-2 | R-010, R-039, R-040, NR-004 | T-024, T-027, T-029, T-031, T-048, T-066, T-071, T-073, T-074, T-075, T-094, T-103, T-109, T-110, T-111, T-113, T-117, T-118, T-122, T-123, T-129, T-131, T-149, T-159, T-169, T-172 |
-| NFR-3 | R-031, R-032, R-037, NR-005 | T-021, T-032, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-057, T-065, T-071, T-099, T-100, T-103, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-169 |
-| NFR-4 | R-014, R-026, R-041, R-044, NR-001, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-035, T-036, T-072, T-073, T-088, T-091, T-104, T-106, T-107, T-108, T-123, T-124, T-126, T-128, T-137, T-142, T-143, T-144, T-145, T-146, T-164, T-170 |
+| NFR-3 | R-031, R-032, R-037, NR-005 | T-021, T-032, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-057, T-058, T-065, T-071, T-099, T-100, T-103, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-169 |
+| NFR-4 | R-014, R-026, R-041, R-044, NR-001, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-035, T-036, T-072, T-073, T-088, T-091, T-104, T-106, T-107, T-108, T-123, T-124, T-126, T-128, T-137, T-142, T-143, T-144, T-145, T-146, T-164, T-170, T-173 |
 | NFR-5 | NR-006, NR-024 | T-002, T-018, T-022, T-121, T-135, T-141, T-152 |
 | NFR-6 | R-038, R-046, NR-007, NR-008, NR-009, NR-014 | T-010, T-011, T-012, T-014, T-015, T-022, T-028, T-029, T-030, T-041, T-042, T-059, T-102, T-108, T-110, T-112, T-120, T-122, T-134, T-154, T-155, T-159, T-160, T-161 |
 | NFR-7 | R-043, NR-010, NR-011, NR-012 | T-011, T-029, T-032, T-036, T-050, T-051, T-080, T-085, T-115, T-116, T-125, T-133, T-142, T-147, T-152, T-160, T-162, T-163, T-164 |
 | NFR-8 | R-006, R-008, R-009, R-023, R-039, R-042, R-043, NR-011, NR-013, NR-014, NR-022, NR-024 | T-002, T-011, T-012, T-018, T-022, T-025, T-026, T-029, T-031, T-037, T-045, T-047, T-052, T-053, T-054, T-058, T-060, T-066, T-067, T-068, T-073, T-086, T-087, T-089, T-095, T-103, T-105, T-108, T-109, T-111, T-113, T-114, T-115, T-116, T-117, T-118, T-120, T-121, T-122, T-123, T-124, T-125, T-133, T-141, T-147, T-148, T-152, T-159, T-160, T-169 |
-| NFR-9 | R-010, R-032, R-036, NR-015 | T-017, T-019, T-021, T-036, T-044, T-045, T-046, T-047, T-048, T-053, T-055, T-071, T-073, T-074, T-075, T-078, T-099, T-100, T-101, T-123, T-124, T-131, T-149, T-150, T-153, T-156, T-157, T-172 |
+| NFR-9 | R-010, R-032, R-036, NR-015 | T-017, T-019, T-021, T-036, T-044, T-045, T-046, T-047, T-048, T-053, T-055, T-058, T-071, T-073, T-074, T-075, T-078, T-099, T-100, T-101, T-123, T-124, T-131, T-149, T-150, T-153, T-156, T-157, T-172 |
 | NFR-10 | R-033, NR-016, NR-017, NR-022 | T-018, T-025, T-026, T-031, T-037, T-038, T-039, T-040, T-043, T-049, T-052, T-053, T-056, T-057, T-103, T-121, T-133, T-140, T-150, T-156, T-157, T-158, T-159, T-162, T-165 |
-| NFR-11 | R-036, NR-018 | T-002, T-016, T-017, T-036, T-046, T-050, T-078, T-099, T-101, T-124, T-127, T-131, T-167 |
-| NFR-12 | NR-019, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-036, T-075, T-127, T-128, T-137, T-143, T-144, T-145, T-146, T-164, T-170 |
+| NFR-11 | R-036, NR-018 | T-002, T-016, T-017, T-036, T-046, T-050, T-053, T-071, T-078, T-099, T-101, T-124, T-127, T-131, T-167 |
+| NFR-12 | NR-019, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-036, T-075, T-127, T-128, T-137, T-143, T-144, T-145, T-146, T-164, T-170, T-173 |
 | NFR-13 | NR-020, NR-023 | T-010, T-012, T-014, T-015, T-019, T-022, T-028, T-029, T-033, T-038, T-066, T-102, T-109, T-112, T-119, T-120, T-132, T-133, T-155, T-165, T-166 |
 | NFR-14 | NR-021 | T-001, T-002, T-003, T-013, T-020, T-021, T-027, T-122, T-123, T-124, T-138, T-139, T-140, T-142, T-151, T-168 |
 
@@ -498,7 +499,8 @@ Scenario: A renamed repository
   Given GitHub answers 301 and the returned ID matches
   When the app syncs
   Then the new name is stored
-  And if the ID differs, the answer is discarded and a reconcile runs
+  And if the ID differs, the answer is discarded, the sync counts as a failure of the app, and a reconcile runs
+  And the reason shown for it does not say that access was revoked
 ```
 
 **UI states:** n/a (the results appear on S2 and S5)
@@ -1097,6 +1099,17 @@ Scenario: More than ten releases
   Then the 10 newest published ones show, newest first, and the first has a "Latest" badge
   And each has its tag, relative and absolute date and "View on GitHub"
 
+Scenario Outline: A link that does not lead to github.com
+  Given GitHub gives <item> of `owner/repo` with a link to another host
+  Then the sync succeeds, and the stored link is <link>
+
+  Examples:
+    | item              | link                                          |
+    | the release `v1`  | https://github.com/owner/repo/releases/tag/v1 |
+    | the milestone 2   | https://github.com/owner/repo/milestone/2     |
+    | the issue 3       | https://github.com/owner/repo/issues/3        |
+    | the pull request 4 | https://github.com/owner/repo/pull/4         |
+
 Scenario: Hostile notes
   Given notes with a script, an `onerror` handler and a `javascript:` link
   Then nothing runs, no request leaves the page, and the text stays readable
@@ -1222,7 +1235,7 @@ Scenario: An unknown author
 ```
 
 **UI states:** default · loading · empty · error
-**Notes:** Order and state follow A-SP7 (unconfirmed). Contributor counts read at most 5 pages; above that the tab shows "500+". The empty state has one more sentence under its heading (`ux-spec.md` S3 and §6).
+**Notes:** Order and state follow A-SP7 (unconfirmed). Contributor counts read at most 5 pages; above that the tab shows "500+". GitHub links only the first 500 addresses of authors to accounts, so this may never show; T-136 looks at the real answer. The empty state has one more sentence under its heading (`ux-spec.md` S3 and §6).
 
 ### R-025 — Star history backfill
 **Trace:** FR-18, FR-27 / J3 · S3 · Should · integration + E2E
@@ -1359,6 +1372,7 @@ Scenario Outline: First-time contributor
     | one unmerged PR      | shown   |
     | one merged PR        | absent  |
     | one issue            | absent  |
+    | refused by GitHub    | absent  |
 
 Scenario: The owner's answer is the 60th comment
   Then the item is still recognised as answered, because further comment pages are read
@@ -1551,17 +1565,17 @@ Scenario: The age starts at the start of the sync
 - **Failing or recovering:** the app is visible and `consecutive_failures` is 1 or more. So it lasts from a failed sync that counts until the next successful sync (A-SP10, unconfirmed). "10%" means of all visible apps, rounded down, and at least 1 app (A-SP9, unconfirmed). An app that was never synced yet is neither.
 
 **Rules**
-1. **Test before a pause.** An outage-type failure of a sync request starts a test in two steps, without retries. Step 1: the same kind of request goes to 2 other healthy apps at the same time. Step 2, only if neither answers: it goes to 3 more, at the same time. The apps are chosen **at random** among the healthy apps, and none is asked twice in one test; if there are fewer, all are asked. The sync waits for the result. The choice is a function that gets its random numbers as a parameter: production passes a real source, tests pass a seeded one, so every test and simulation can be repeated exactly.
-2. **What counts.** An answer to another kind of request says nothing about the one that failed. If one test request gets an answer, the breaker stays closed and the sync fails: this counts as one failure of the app. If none does, the breaker opens and all sync pauses. Syncs that a pause ends store nothing, count as no failure and no attempt, and stay due.
-3. **No other healthy app.** `GET /rate_limit` is the test.
-4. **While open.** The test repeats every 30 seconds, each time with up to 5 apps at once and a new random choice among all healthy apps, also the one whose request opened the breaker, if it is healthy. The 30 seconds start when a test has failed, so a test that ends with timeouts makes the time between two tests longer. The first answer closes the breaker, and the tick runs at once. If fewer than 2 healthy apps are left, an answer of `GET /rate_limit` closes it too, because the one app may be broken itself.
+1. **Test before a pause.** An outage-type failure of a sync request starts a test in two steps, without retries. Step 1: the same kind of request goes to 2 other healthy apps at the same time. Step 2, only if neither answers: it goes to 3 more, at the same time. The apps are chosen **at random** among the healthy apps, and none is asked twice in one test; if there are fewer, all are asked. The sync waits for the result. Failures of the same kind of request that arrive while such a test runs share it; an app that waits for the result itself is not asked. The choice is a function that gets its random numbers as a parameter: production passes a real source, tests pass a seeded one, so every test and simulation can be repeated exactly.
+2. **What counts.** An answer to another kind of request says nothing about the one that failed. If one test request gets an answer, the breaker stays closed and the sync fails: this counts as one failure of the app. If none does, the breaker opens and all sync pauses. Syncs that a pause ends store nothing, count as no failure and no attempt, and stay due. If no test request gets an answer and one of them could not be sent, or the healthy apps cannot be read, the test has no result: nothing was learned about GitHub, so there is no pause, and the sync ends like one that a pause ends.
+3. **Fewer than 2 healthy apps.** With no other healthy app, `GET /rate_limit` is the test. It also decides if the app that failed already has a failure in a row, and the only healthy app does not answer: an answer of `GET /rate_limit` then means no pause.
+4. **While open.** The test repeats every 30 seconds, each time with up to 5 apps at once and a new random choice among all healthy apps, also the one whose request opened the breaker, if it is healthy. The 30 seconds start when a test has failed, so a test that ends with timeouts makes the time between two tests longer. The first answer closes the breaker, and the tick runs at once. If fewer than 2 healthy apps are left, an answer of `GET /rate_limit` closes it too, because the one app may be broken itself. This does not apply to a pause that a request without a repository opened (rule 10). If all 50% of the budget are used during an outage, no test request can leave until GitHub's hour resets, so the pause lasts at least until then.
 5. **Full or partial.** Each failed test also asks `GET /rate_limit`. If it answers, the pause is stored as `outage_partial`, otherwise as `outage`. A row can change from `outage` to `outage_partial`, never back. The row runs from the first failed attempt of the sync that opened the breaker to the first answer of a test. A failure that opens nothing leaves no row.
-6. **A long partial outage.** Once a row of the kind `outage_partial` is 30 minutes old, every visible app is in the sync error state with the reason `github_unavailable`, until its next successful sync. This is not stored: it holds for every app whose `last_synced_at` is before that 30th minute. Sync still pauses, and the test goes on. `consecutive_failures` does not change, so the apps stay healthy for the test.
+6. **A long partial outage.** Once a row of the kind `outage_partial` is 30 minutes old, every visible app is in the sync error state with the reason `github_unavailable`, until its next successful sync. This is not stored: it holds for every app whose `last_synced_at` is before that 30th minute. Sync still pauses, and the test goes on. `consecutive_failures` does not change, so the apps stay healthy for the test. An app that was never synced is in this state only while the pause lasts.
 7. **Next attempt.** After failure 1, 2, 3 and 4 in a row: 1, 2, 4 and 8 minutes later, never later than the app's next slot, then once per slot (ADR-0004, unchanged). The attempts after failures 1 to 4 run like a webhook sync: queue `app-sync`, its own workers, the shared budget with the 47% cap. Without room there, the app waits for its slot and then runs as a normal scheduled sync. A successful sync sets the failure count to 0.
-8. **Order of scheduled sync.** The app whose last attempt started longest ago goes first (`apps.last_attempt_at`, a new column), whether that attempt succeeded or failed. An app without a value goes first.
+8. **Order of scheduled sync.** The app whose last attempt started longest ago goes first (`apps.last_attempt_at`, a new column), whether that attempt succeeded or failed. An app without a value goes first. A sync that found no room in the budget is no attempt: the value stays, and the app keeps its place.
 9. **Budget of the tests.** Test requests use the shared budget with the 50% cap, and scheduled tokens if there is no room, like `installation-reconcile`. `GET /rate_limit` costs nothing.
-10. **Requests without a repository** (installation, token, repository list): the same request is repeated once as the test. They never count as a failure of an app.
-11. **Background reads** (contributors, star history) and calls to npm and PyPI are not sync requests. They start no test and pause nothing. An open breaker pauses only sync, so they, the test requests and the revocation of a token go on.
+10. **Requests without a repository** (installation, token, repository list): the same request is repeated once as the test. Only an answer to the same request ends the pause; an answer of `GET /rate_limit` does not. They never count as a failure of an app. If GitHub refuses the token of DevBoard with `401`, this does not count as a failure of an app either, whichever request it was.
+11. **Background reads** (contributors, star history) and calls to npm and PyPI are not sync requests. They start no test and pause nothing. An open breaker pauses only sync, so they, the test requests and the revocation of a token go on. `installation-reconcile` also goes on, because it is the only job that can find the permissions correct again (R-003). A pause that GitHub asked for (`rate_limit`) still stops every request.
 
 **Unchanged and only made clear:** a timeout is not in the ADR's list of failures that are retried inside a sync, so it is not retried. An app with 3 or more failures in a row gets no retries inside a sync.
 
@@ -1648,6 +1662,37 @@ Scenario: No other healthy app
   Given one app whose issues request always fails, and `GET /rate_limit` answers
   Then no pause is recorded, and after 3 failed syncs the app is in the sync error state with a reason
 
+Scenario: One failing and one healthy app
+  Given 2 apps, of which one has a failure in a row, and the other does not answer the test
+  When `GET /rate_limit` answers
+  Then no pause is recorded, and the failure counts for the app
+
+Scenario: The test cannot be made
+  Given an app's issues request fails after its retries
+  When no test request gets an answer and one of them could not be sent
+  Then no pause is recorded, no failure counts, and the other syncs go on
+
+Scenario: Several apps fail at the same moment
+  Given 3 apps whose issues requests fail while the first test runs
+  Then one test decides for all 3
+
+Scenario: An outage with the budget used up
+  Given an open breaker and all 50% of the budget used
+  Then no test request leaves until GitHub's hour resets, and the first answer after that ends the pause
+
+Scenario: Too many permissions during a pause
+  Given an open breaker and the status `excess_permissions`
+  When the owner sets the permissions back to read-only and `installation-reconcile` runs
+  Then the status is `connected`, a test request can leave again, and its first answer ends the pause
+
+Scenario: GitHub refuses the token
+  When GitHub answers the request for a token, or a request of a sync, with 401
+  Then the sync stores nothing of what it read, and no app's failure count changes
+
+Scenario: No room is no attempt
+  Given an app whose sync found no room in the budget
+  Then its `last_attempt_at` stays, and it keeps its place in the order
+
 Scenario: Every app of a small instance is broken
   Given 3 apps that all start to fail, and `GET /rate_limit` answers
   When the pause has lasted 30 minutes
@@ -1657,6 +1702,7 @@ Scenario: Every app of a small instance is broken
 Scenario: Requests without a repository
   When the token request fails twice in a row with `503`
   Then the breaker opens and no app's failure count changes
+  And an answer of `GET /rate_limit` does not close it, but the first answer to a token request does
 
 Scenario: A background read fails
   When every star-history request answers `502`
@@ -1724,6 +1770,7 @@ Scenario: One app that is broken while GitHub is out
 **UI states:** S6 shows waiting and failed apps (R-034, R-036)
 **Notes:** Figures, and what they do not cover, are in the proposal, §3. Known limits:
 - With 1 app, or with 2 apps of which one is failing, DevBoard cannot tell a partial outage from a broken repository. The app then counts as failing, and no pause is recorded.
+- With 2 apps that are both healthy when one of them fails, the other one is asked. If it does not answer, the breaker opens, also when `GET /rate_limit` answers. This is what is built; whether it stays is open (question H in section 6 of the implementation report).
 - If all apps of a small instance are broken, it looks like a partial outage. The time is then left out of the G3 value, but the raw value still counts it.
 - With 60 of 200 apps failing the worst value seen was 16 minutes, with 100 of 200 it was 20.
 - With 200 apps, an average answer of GitHub slower than about 2.4 seconds can pass 15 minutes when a GitHub outage happens at the same time. Without an outage the limit is about 3 seconds. It is the limit of 4 workers (ADR-0004), with or without failing apps.
@@ -1918,6 +1965,22 @@ Scenario: The sync error state
   When a third sync fails, or one sync fails with an access error
   Then S2, S3, S4 and S6 show it, and S6 gives the reason and "Retry"
 
+Scenario Outline: What is an access error
+  Given an app without a failure in a row
+  When its sync gets <answer>
+  Then it is in the sync error state <when>
+
+  Examples:
+    | answer                                                | when             |
+    | 404 for the repository                                | at once          |
+    | 403 for the repository                                | after 3 in a row |
+    | 404 for something else in the repository              | after 3 in a row |
+    | another repository that has the name of the app now   | after 3 in a row |
+
+Scenario: A new app during a long partial outage
+  Given an app that was never synced, and a partial outage of more than 30 minutes
+  Then it is in the sync error state while the pause lasts, and not after its end
+
 Scenario: The global age
   Then the top bar uses the oldest visible app
 
@@ -1941,7 +2004,7 @@ Scenario: The status cannot be read
 ```
 
 **UI states:** fresh · syncing · stale · error · unavailable
-**Notes:** Design gate, finding 2: the page prints the date with the shared `DateTimeText` helper, and `FreshnessIndicator` keeps its approved API (A-SP4, unconfirmed). A partial outage of 30 minutes also leads to the sync error state (R-032, rule 6). A date in the future shows as "just now". Relative texts update every 60 seconds without an announcement.
+**Notes:** Design gate, finding 2: the page prints the date with the shared `DateTimeText` helper, and `FreshnessIndicator` keeps its approved API (A-SP4, unconfirmed). A partial outage of 30 minutes also leads to the sync error state (R-032, rule 6). An access error is only a `404` for the repository itself (`GET /repos/{owner}/{repo}`). A date in the future shows as "just now". Relative texts update every 60 seconds without an announcement.
 
 ### R-037 — Rate-limit budget and backoff
 **Trace:** FR-27, NFR-3 / J5 · S5, S6 · Must · unit + integration + simulation

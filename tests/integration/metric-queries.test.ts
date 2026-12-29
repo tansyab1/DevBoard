@@ -242,15 +242,13 @@ test("Maintainer responsiveness: the median of the last 30 days and of the 30 da
     .values([newApp(), newApp({ visibility: "hidden", hiddenAt: NOW })])
     .returning({ id: apps.id });
   const [owner, visitor, bot] = [1, 2, 3];
-  await world.app
-    .insert(githubUsers)
-    .values(
-      [owner, visitor, bot].map((id) => ({
-        githubUserId: id,
-        login: `u-${id}`,
-        isBot: id === bot,
-      })),
-    );
+  await world.app.insert(githubUsers).values(
+    [owner, visitor, bot].map((id) => ({
+      githubUserId: id,
+      login: `u-${id}`,
+      isBot: id === bot,
+    })),
+  );
   await world.app.insert(ownerProfile).values({ githubUserId: owner, login: "u-1" });
   let number = 0;
   const answered = (hours: number, answeredAt: Date | null, more: Item = {}) => ({

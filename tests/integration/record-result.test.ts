@@ -234,6 +234,13 @@ describe("two syncs of one app", () => {
     },
   );
 
+  test("a result that is written twice counts once", async () => {
+    const { app, start, row } = await oneApp();
+    expect(await recordResult(app, start, FAILURE)).toEqual(STORED);
+    expect(await recordResult(app, start, FAILURE)).toEqual(NEWER);
+    expect((await row()).consecutiveFailures).toBe(2);
+  });
+
   test("of two results at the same time the one of the later start stays", async () => {
     const { app, owner, start: older, row } = await oneApp();
     let waiting: Tracked<unknown> | undefined;

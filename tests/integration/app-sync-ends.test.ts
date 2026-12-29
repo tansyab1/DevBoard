@@ -13,6 +13,7 @@ import {
   type SyncWorld,
 } from "./support/app-sync";
 import { startSyncRun } from "@/features/sync/application";
+import { syncPeriodMs } from "@/features/sync/domain/slots";
 import { syncErrorState } from "@/features/sync/domain/error-state";
 import {
   deleteWithLock,
@@ -666,6 +667,9 @@ describe("with the real queues", () => {
   test("a failed sync stores its result through the real handler, and the next tick after 1 minute queues the app again", async () => {
     const [handler] = world.handlers.filter(({ job }) => job.queue === SCHEDULED);
     const appId = world.appIdOf();
+    // The slot is far away, because the app would not wait longer than until then.
+    const period = syncPeriodMs(15);
+    await world.setApp({ syncSlot: ((Date.now() + 6 * MINUTE) % period) / period });
     world.fail({ kind: "repository" }, 403);
     await world.jobs.work(present(handler));
     await writeWithLock(world.app, LOCK, (transaction) =>

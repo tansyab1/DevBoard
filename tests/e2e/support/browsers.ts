@@ -47,13 +47,14 @@ const RUN_SERVER = `
 
 /**
  * Ends with its standard input, so it also ends when the test run is killed, and with the server, so a server
- * that does not start is not waited for. The shell gives a program in the background an empty input.
+ * that does not start is not waited for. The shell gives a program in the background an empty input. The
+ * server is killed at once, because it would wait for a browser that is still open.
  */
 const SERVE = `
 node -e "$RUN_SERVER" &
 server=$!
 exec 3<&0
-{ cat <&3 > /dev/null; kill $server; } &
+{ cat <&3 > /dev/null; kill -KILL $server; } &
 wait $server`;
 
 /** Also removes the folder of the socket when the test run is killed, because the container ends then. */

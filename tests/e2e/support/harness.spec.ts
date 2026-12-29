@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { chromium, type Page } from "@playwright/test";
 import { expect, test } from "./test";
 import { BROWSERS_START_MS, startBrowsers } from "./browsers";
 import { runNested } from "./nested/run";
@@ -526,6 +527,18 @@ test("a container whose browsers do not start is not waited for, and its output 
   await expect(startBrowsers('throw new Error("The planted server fails.");')).rejects.toThrow(
     /did not start:[^]*The planted server fails\./,
   );
+});
+
+test("the container ends when it is told to, also with a browser that is still open", async ({
+  browserName,
+  browsersFrom,
+}) => {
+  test.skip(browsersFrom !== "container" || browserName !== "chromium", "There is one container.");
+  test.setTimeout(BROWSERS_START_MS);
+  const { endpoint, stop } = await startBrowsers();
+  await chromium.connect(endpoint).then((browser) => browser.newPage());
+  const ended = stop().then(() => "ended");
+  expect(await Promise.race([ended, sleep(30_000, "still runs")])).toBe("ended");
 });
 
 test("finds a page that is wider than the window", async ({ page }) => {

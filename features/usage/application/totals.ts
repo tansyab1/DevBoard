@@ -20,8 +20,13 @@ export interface TotalsStore {
   addUp(transaction: LockedTransaction, day: string): Promise<DayTotals>;
   /** Stores them and never lowers a number that is already there. */
   storeTotals(transaction: LockedTransaction, day: string, totals: DayTotals): Promise<void>;
+  /** Deletes one batch and adds up the day as it was before, in one statement. */
+  deleteRawEvents(
+    transaction: LockedTransaction,
+    day: string,
+    limit: Date,
+  ): Promise<{ readonly totals: DayTotals; readonly deleted: number }>;
   /** Each of these deletes one batch and says how many rows are gone. */
-  deleteRawEvents(transaction: LockedTransaction, day: string, limit: Date): Promise<number>;
   deleteLowVolumeEvents(transaction: LockedTransaction, limit: Date): Promise<number>;
   deleteTotals(transaction: LockedTransaction, limit: Date): Promise<number>;
 }
@@ -65,18 +70,14 @@ const NO_EVENTS: DayTotals = {
   budget_share_peak: 0,
 };
 
-const totalsOf = async (store: TotalsStore, transaction: LockedTransaction, day: string) => ({
-  ...NO_EVENTS,
-  ...(await store.addUp(transaction, day)),
-  totals_done: 1,
-});
+const finished = (totals: DayTotals): DayTotals => ({ ...NO_EVENTS, ...totals, totals_done: 1 });
 
 /** A day whose totals fail stays without `totals_done`, and the other days get theirs. */
 export async function addUpFinishedDays(store: TotalsStore, steps: Steps, now: Date) {
   for (const day of await store.daysWithoutTotals(now)) {
     await steps.attempt(`totals of ${day}`, () =>
       steps.write(async (transaction) =>
-        store.storeTotals(transaction, day, await totalsOf(store, transaction, day)),
+        store.storeTotals(transaction, day, finished(await store.addUp(transaction, day))),
       ),
     );
   }
@@ -96,9 +97,8 @@ export async function deleteOldUsage(store: TotalsStore, steps: Steps, now: Date
   for (const day of await store.daysToClear(rawLimit)) {
     await steps.attempt(`raw events of ${day}`, () =>
       steps.inBatches(async (transaction) => {
-        const totals = await totalsOf(store, transaction, day);
-        const deleted = await store.deleteRawEvents(transaction, day, rawLimit);
-        await store.storeTotals(transaction, day, totals);
+        const { totals, deleted } = await store.deleteRawEvents(transaction, day, rawLimit);
+        await store.storeTotals(transaction, day, finished(totals));
         return deleted;
       }),
     );

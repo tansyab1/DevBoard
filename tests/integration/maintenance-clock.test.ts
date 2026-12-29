@@ -5,7 +5,8 @@ import type { Database } from "@/platform/db";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import * as schema from "@/platform/db/schema";
 import { createLogger } from "@/platform/logging";
-import { track } from "@/tests/support/deletion-race";
+import { createFactories } from "@/tests/factories";
+import { backendOf, track, waitBehind } from "@/tests/support/deletion-race";
 import { runMaintenance, type MaintenanceRun } from "@/worker/handlers/maintenance";
 import { activeInstance } from "./support/jobs";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
@@ -180,6 +181,26 @@ describe("a day that was marked as finished too early", () => {
 
     await run();
     expect((await stats())[OLD]).toEqual({ totals_done: 1, sync_completed_scheduled: 5_001 });
+    expect(await count(usageEvents, isSync)).toBe(0);
+  });
+
+  test("an event that comes while a batch waits is in the totals too", async () => {
+    await activeOn(YESTERDAY);
+    await addStats(stat(OLD, "totals_done"));
+    await add(sync(at(OLD)), sync(at(OLD)));
+    await insert(schema.apps, createFactories({ now: NOW }).app());
+
+    // A purge holds the app, and the first batch waits for it.
+    const running = await database.owner.transaction(async (purge) => {
+      await purge.select().from(schema.apps).for("update");
+      const started = track(run());
+      await waitBehind(database.owner, await backendOf(purge), started, "wait for the purge");
+      await add(sync(at(OLD)));
+      return started;
+    });
+
+    expect(await running.settled).toEqual({ status: "fulfilled", value: undefined });
+    expect((await stats())[OLD]).toEqual({ totals_done: 1, sync_completed_scheduled: 3 });
     expect(await count(usageEvents, isSync)).toBe(0);
   });
 

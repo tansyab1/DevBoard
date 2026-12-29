@@ -10,14 +10,17 @@ export const VISIBILITY = ["app-visibility"];
 export interface VisibilityChange {
   readonly app: OverviewApp;
   readonly visibility: OverviewApp["visibility"];
-  /** The IDs before the app, to put it back in its place until the server gives the right one. */
-  readonly before: readonly string[];
+  /**
+   * The IDs before the app, to put it back in its place until the server gives the right one. Without them
+   * nobody knows the place, and the app comes back with the next list of the server.
+   */
+  readonly before: readonly string[] | undefined;
 }
 
 export function changed(list: AppList, { app, visibility, before }: VisibilityChange): AppList {
   const others = list.apps.filter(({ id }) => id !== app.id);
   if (visibility === "hidden") return { ...list, apps: others };
-  if (others.length < list.apps.length) return list;
+  if (others.length < list.apps.length || !before) return list;
   const place = others.findLastIndex(({ id }) => before.includes(id)) + 1;
   return { ...list, apps: others.toSpliced(place, 0, app) };
 }

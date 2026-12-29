@@ -700,6 +700,26 @@ describe("a request that fails says only what the server has", () => {
     if (list) expect(list.apps.some(({ id }) => id === "id-1")).toBe(isStored);
   });
 
+  it("Undo in an overview that opened after the hide waits for the place in the list of the server", async () => {
+    server.apps = appsOf(4);
+    server.hidden.add("id-2");
+    const { client } = await show(visible());
+    server.apps = appsOf(4);
+    renderInTheme("light", hiderIn(client));
+    act(() => hideApp(appOf(2)));
+    await screen.findByText(/^octo\/app-2 hidden/);
+    const { open: answer } = gate();
+    await press("Undo");
+    expect(names()).toEqual(["app-0", "app-1", "app-3"]);
+    await act(() => client.refetchQueries({ queryKey: APP_LIST }));
+    expect(names()).toEqual(["app-0", "app-1", "app-3"]);
+
+    await answer();
+
+    await waitFor(() => expect(names()).toEqual(["app-0", "app-1", "app-2", "app-3"]));
+    await waitFor(() => expect(link("app-2")).toHaveFocus());
+  });
+
   it("claims nothing if a list was asked for and never came", async () => {
     const client = await open("an app page that was opened directly");
     const never = () => Promise.reject(noAnswer);

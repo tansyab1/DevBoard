@@ -114,6 +114,26 @@ test("Hide app by keyboard goes to the overview, with the focus on its heading, 
   await expect(heading(page, "app-4")).toBeVisible();
 });
 
+test("Undo after a hide shows the app in a list of 200", async ({ page, stack }) => {
+  await storeApps(stack, 200);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/apps/octo-labs/app-151");
+  await page.getByRole("button", { name: "Actions for octo-labs/app-151" }).click();
+  await page.getByRole("menuitem", { name: "Hide app" }).click();
+  await expect(heading(page, "Overview")).toBeFocused();
+
+  await page.getByRole("button", { name: "Undo" }).click();
+
+  const link = page.getByRole("link", { name: /^app-151 / });
+  // Where the server has it, not where the browser would put it for now.
+  await expect(page.getByRole("row").filter({ has: link })).toHaveAttribute(
+    "aria-rowindex",
+    /^1\d\d$/,
+  );
+  await expect(link).toBeFocused();
+  await expect(link).toBeInViewport();
+});
+
 test("a hide whose answer comes before an older overview does not bring the app back", async ({
   page,
   stack,

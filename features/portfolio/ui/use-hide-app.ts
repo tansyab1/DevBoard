@@ -83,7 +83,8 @@ export function useHideApp(): (app: OverviewApp) => void {
       };
 
       const ids = client.getQueryData<AppList>(APP_LIST)?.apps.map(({ id }) => id) ?? [];
-      const before = ids.slice(0, Math.max(0, ids.indexOf(app.id)));
+      const place = ids.indexOf(app.id);
+      const before = place < 0 ? undefined : ids.slice(0, place);
       void run({ app, visibility: "hidden", before });
     },
     [client, t, common],

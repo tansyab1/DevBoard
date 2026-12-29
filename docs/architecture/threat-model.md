@@ -5,7 +5,7 @@ Method: STRIDE per trust boundary. Baseline: `standards/security.md` (ASVS L2, r
 | Field | Value |
 |---|---|
 | Date | 2026-12-23 |
-| Amended | 2026-12-29: T8, T11, T13, T19, SR-7, SR-12 and SR-19, as accepted by the user (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`). Then accepted with the answer "ok": T19 (P) (`openspec/changes/open-questions-2026-12-29`) |
+| Amended | 2026-12-29: T8, T11, T13, T19, SR-7, SR-12 and SR-19, as accepted by the user (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`). Then accepted with the answer "ok": T19 (P) (`openspec/changes/open-questions-2026-12-29`). Then accepted with the answer "yes": T13 (`openspec/changes/open-questions-2026-12-29`) |
 | Author | Architecture stage (BMAD architect role, autopilot) |
 | Scope | The system in `docs/architecture/architecture.md`. Nothing is built yet, so every control below is planned, not tested |
 
@@ -104,7 +104,7 @@ Likelihood and impact are before mitigation. The last column names the requireme
 | T10 | B2 | Tampering | A captured delivery is replayed | L | L | Delivery ID is a primary key. A payload only says what to sync; the data comes from the API | SR-6 |
 | T11 | B2 | Denial of service | Huge or very frequent deliveries | M | M | 5 MB cap while reading, 10 s for a body, 8 at a time, rate limit, queue holds at most one waiting job per app | SR-5, SR-6 |
 | T12 | B3 | Spoofing | A fake GitHub endpoint receives tokens | L | H | TLS verification always on, fixed hosts, override variables refused in production, redirects only to `api.github.com` | SR-12, SR-19 |
-| T13 | B3 parsers | Tampering | Hostile Markdown, YAML, JSON or TOML exploits a parser or plants a bad link | H | H | Size limits, strict schemas, no custom YAML tags or aliases, scheme allow-list. Each Markdown parse runs in a process of its own, with a heap limit of 512 MB and no environment variables, and is ended with `SIGKILL` after 5 seconds | SR-9, SR-11, SR-13 |
+| T13 | B3 parsers | Tampering | Hostile Markdown, YAML, JSON or TOML exploits a parser or plants a bad link | H | H | Size limits, strict schemas, no custom YAML tags or aliases, scheme allow-list. Each Markdown parse runs in a process of its own, with a heap limit of 512 MB and no environment variables, and is ended with `SIGKILL` after 5 seconds. The built process runs with Node's permission model and may read only the files that it loads (`dist/worker/*`, `node_modules/*`, `package.json`). It can use at most 20 s of processor time (`ulimit`). The worker runs with `--disable-sigusr1`. Node does not call its permission model a protection against malicious code. Hostile code in the process could still use the network and send signals to the worker. Outside a container a parse can outlive a killed worker by up to 20 s of processor time. | SR-9, SR-11, SR-13 |
 | T14 | B3 setup | Tampering | A forged `installation_id` links someone else's installation | M | H | The parameter is ignored. The installation's `account.id` must equal the owner's | SR-1, SR-7 |
 | T15 | B3 credentials | Information disclosure | The App private key leaks through `web`, a file copy or a backup | M | H | Sealed with AES-256-GCM, only in `worker`, never in the database | SR-7, SR-16 |
 | T16 | B3 tokens | Information disclosure | A token reaches logs, errors or the database | M | H | Memory only, one-hour life, log redaction, a test that scans logs and tables | SR-7, SR-8 |

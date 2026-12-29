@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Takes effect when the `architecture_approved` gate passes |
 | Date | 2026-12-23 |
-| Amended | 2026-12-29, accepted by the user: IF-6 with F-20, F-23 to F-25 (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`) |
+| Amended | 2026-12-29, accepted by the user: IF-6 with F-20, F-23 to F-25 (`openspec/changes/implementation-findings-m0`, `openspec/changes/document-gaps-m0`). Then accepted with the answer "yes": the added protections of the parse process (`openspec/changes/open-questions-2026-12-29`) |
 | Deciders | Architecture stage (BMAD architect role, autopilot). The DevBoard maintainer can revise it |
 
 ## Context
@@ -49,7 +49,7 @@ DevBoard shows Markdown, titles, links and avatars that other people wrote. NFR-
 
 `rehype-sanitize` fills the role that `standards/security.md` §2 gives to DOMPurify. It works on the syntax tree on the server, so no DOM is needed.
 
-**Limits.** Files and release notes over 1 MB are not downloaded or stored; the UI says so. 1 MB is the limit for the download. Large files can reach the 5 seconds earlier. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 seconds. Any end without an answer gives a code, and the sync goes on. More than 5 MB of HTML gives `failed`.
+**Limits.** Files and release notes over 1 MB are not downloaded or stored; the UI says so. 1 MB is the limit for the download. Large files can reach the 5 seconds earlier. Each parse runs in a process of its own, with a heap limit of 512 MB and no environment variables. The worker ends it with `SIGKILL` after 5 seconds. The built process runs with Node's permission model and may read only the files that it loads (`dist/worker/*`, `node_modules/*`, `package.json`). It can use at most 20 s of processor time (`ulimit`). The worker runs with `--disable-sigusr1`. Node does not call its permission model a protection against malicious code. Hostile code in the process could still use the network and send signals to the worker. Outside a container a parse can outlive a killed worker by up to 20 s of processor time. Any end without an answer gives a code, and the sync goes on. More than 5 MB of HTML gives `failed`.
 
 **Display.** Stored HTML is inserted in one component only, `Prose`. ESLint forbids `dangerouslySetInnerHTML` elsewhere, except in one place that holds only our own fixed text: the nonced theme script in `app/layout.tsx`, where only `<script>` may use it. Titles, names and descriptions are plain React text.
 

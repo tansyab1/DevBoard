@@ -50,7 +50,7 @@ Source: a question dialog with the answer "Accept all". The coordinator passed i
 | Gaps closed in any case, and the wording of the decided part (`outage-and-lifecycle-rules` §2) | Six rules on pauses, locks and statuses; the wording for `outage_partial`, the two freshness counters and "Sign out everywhere"; the totals of a day are complete when `totals_done` exists | R-032, R-033, R-039, R-042, R-043, R-045, R-046 |
 | Page for other accounts (`decisions-2026-12-29`) | No link besides the button; the button makes GitHub show its account picker | R-002 |
 | Tokens and the full pass (`decisions-2026-12-29`) | A token with wrong permissions: nothing is stored, the connection error of the last sync shows, no new status, no failure of the app. "Delete all data" during a pause: the token is dropped and not revoked. `last_full_sync_at` is the start of the pass | R-003, R-031, R-039 |
-| Questions H to P and R to X (`open-questions-2026-12-29`) | 16 rules for rare cases of outages, tokens, budget and links, the logo, and one text of the architecture. H is settled only in part (R-032, notes). Source: the question "Do you accept my recommendations for all 16?", answer "ok" | R-006, R-021, R-024, R-027, R-032, R-036 |
+| Questions H to P and R to X (`open-questions-2026-12-29`) | 16 rules for rare cases of outages, tokens, budget and links, the logo, and one text of the architecture. Source: the question "Do you accept my recommendations for all 16?", answer "ok". H was asked again and corrected, together with the protections of the parse process and the first response of the owner: "Do you accept all three?", answer "yes" | R-006, R-021, R-024, R-027, R-030, R-032, R-036, NR-010 |
 
 ### Not confirmed by the user
 These are assumptions or open risks. Work continues on them, and the user can change any of them. **None of them is approved or accepted.**
@@ -1484,6 +1484,10 @@ Scenario: The window uses the time of the answer
   Given an issue opened 100 days ago and answered 10 days ago
   Then it counts in both windows
 
+Scenario: A comment before a review
+  Given an owner comment that is the 30th comment of a PR, and a later review by the owner
+  Then the time of the comment counts
+
 Scenario: What does not count
   Then items by the owner or bots, and items without an answer, are left out
 
@@ -1567,8 +1571,8 @@ Scenario: The age starts at the start of the sync
 **Rules**
 1. **Test before a pause.** An outage-type failure of a sync request starts a test in two steps, without retries. Step 1: the same kind of request goes to 2 other healthy apps at the same time. Step 2, only if neither answers: it goes to 3 more, at the same time. The apps are chosen **at random** among the healthy apps, and none is asked twice in one test; if there are fewer, all are asked. The sync waits for the result. Failures of the same kind of request that arrive while such a test runs share it; an app that waits for the result itself is not asked. The choice is a function that gets its random numbers as a parameter: production passes a real source, tests pass a seeded one, so every test and simulation can be repeated exactly.
 2. **What counts.** An answer to another kind of request says nothing about the one that failed. If one test request gets an answer, the breaker stays closed and the sync fails: this counts as one failure of the app. If none does, the breaker opens and all sync pauses. Syncs that a pause ends store nothing, count as no failure and no attempt, and stay due. If no test request gets an answer and one of them could not be sent, or the healthy apps cannot be read, the test has no result: nothing was learned about GitHub, so there is no pause, and the sync ends like one that a pause ends.
-3. **Fewer than 2 healthy apps.** With no other healthy app, `GET /rate_limit` is the test. It also decides if the app that failed already has a failure in a row, and the only healthy app does not answer: an answer of `GET /rate_limit` then means no pause.
-4. **While open.** The test repeats every 30 seconds, each time with up to 5 apps at once and a new random choice among all healthy apps, also the one whose request opened the breaker, if it is healthy. The 30 seconds start when a test has failed, so a test that ends with timeouts makes the time between two tests longer. The first answer closes the breaker, and the tick runs at once. If fewer than 2 healthy apps are left, an answer of `GET /rate_limit` closes it too, because the one app may be broken itself. This does not apply to a pause that a request without a repository opened (rule 10). If all 50% of the budget are used during an outage, no test request can leave until GitHub's hour resets, so the pause lasts at least until then.
+3. **Fewer than 3 healthy apps.** With no other healthy app, `GET /rate_limit` is the test. It also decides if there are only two healthy apps, the one that failed counted if it was healthy until then, and no test request gets an answer: an answer of `GET /rate_limit` then means no pause, and each app counts its own failures.
+4. **While open.** The test repeats every 30 seconds, each time with up to 5 apps at once and a new random choice among all healthy apps, also the one whose request opened the breaker, if it is healthy. The 30 seconds start when a test has failed, so a test that ends with timeouts makes the time between two tests longer. The first answer closes the breaker, and the tick runs at once. If fewer than 3 healthy apps are left, an answer of `GET /rate_limit` closes it too, because these apps may be broken themselves. This does not apply to a pause that a request without a repository opened (rule 10). If all 50% of the budget are used during an outage, no test request can leave until GitHub's hour resets, so the pause lasts at least until then.
 5. **Full or partial.** Each failed test also asks `GET /rate_limit`. If it answers, the pause is stored as `outage_partial`, otherwise as `outage`. A row can change from `outage` to `outage_partial`, never back. The row runs from the first failed attempt of the sync that opened the breaker to the first answer of a test. A failure that opens nothing leaves no row.
 6. **A long partial outage.** Once a row of the kind `outage_partial` is 30 minutes old, every visible app is in the sync error state with the reason `github_unavailable`, until its next successful sync. This is not stored: it holds for every app whose `last_synced_at` is before that 30th minute. Sync still pauses, and the test goes on. `consecutive_failures` does not change, so the apps stay healthy for the test. An app that was never synced is in this state only while the pause lasts.
 7. **Next attempt.** After failure 1, 2, 3 and 4 in a row: 1, 2, 4 and 8 minutes later, never later than the app's next slot, then once per slot (ADR-0004, unchanged). The attempts after failures 1 to 4 run like a webhook sync: queue `app-sync`, its own workers, the shared budget with the 47% cap. Without room there, the app waits for its slot and then runs as a normal scheduled sync. A successful sync sets the failure count to 0.
@@ -1666,6 +1670,12 @@ Scenario: One failing and one healthy app
   Given 2 apps, of which one has a failure in a row, and the other does not answer the test
   When `GET /rate_limit` answers
   Then no pause is recorded, and the failure counts for the app
+
+Scenario: Only two working apps
+  Given 2 apps that were both healthy until now
+  When one of them fails, the other does not answer the test, and `GET /rate_limit` answers
+  Then no pause is recorded, and the failure counts for the app that failed
+  And if the sync of the other one fails too, that one counts its own failure
 
 Scenario: The test cannot be made
   Given an app's issues request fails after its retries
@@ -1769,8 +1779,7 @@ Scenario: One app that is broken while GitHub is out
 
 **UI states:** S6 shows waiting and failed apps (R-034, R-036)
 **Notes:** Figures, and what they do not cover, are in the proposal, §3. Known limits:
-- With 1 app, or with 2 apps of which one is failing, DevBoard cannot tell a partial outage from a broken repository. The app then counts as failing, and no pause is recorded.
-- With 2 apps that are both healthy when one of them fails, the other one is asked. If it does not answer, the breaker opens, also when `GET /rate_limit` answers. This is what is built; whether it stays is open (question H in section 6 of the implementation report).
+- With 1 or 2 healthy apps, DevBoard cannot tell a partial outage from broken repositories. The apps then count as failing, and no pause is recorded.
 - If all apps of a small instance are broken, it looks like a partial outage. The time is then left out of the G3 value, but the raw value still counts it.
 - With 60 of 200 apps failing the worst value seen was 16 minutes, with 100 of 200 it was 20.
 - With 200 apps, an average answer of GitHub slower than about 2.4 seconds can pass 15 minutes when a GitHub outage happens at the same time. Without an outage the limit is about 3 seconds. It is the limit of 4 workers (ADR-0004), with or without failing apps.

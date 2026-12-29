@@ -2313,15 +2313,15 @@ Scenario: A day without events
 Scenario: Retention
   Then raw high-volume events older than 14 days with totals are gone, and manual refreshes, low-volume events and totals stay for 13 months
 
-Scenario: No activity for 14 days
-  Given nothing was recorded in the last 14 days, because DevBoard was idle or its clock is far ahead
+Scenario: No record of the last 14 days
+  Given no usage event and no daily total exists for the 14 UTC days before today, because the worker did not run for more than 14 days or the clock is wrong
   When `maintenance` runs
   Then it adds up no day and deletes no old data, but removes expired sign-ins
   And once DevBoard has recorded something again, the next run adds up and deletes as usual
 ```
 
 **UI states:** n/a — no UI by design
-**Notes:** "Done" is decided by the metric row `totals_done` of a day, never by the presence of other rows. Retention periods are A-AR7, unconfirmed. The guard of 14 days helps for one night only: if the clock is far ahead, the second night can delete old data.
+**Notes:** "Done" is decided by the metric row `totals_done` of a day, never by the presence of other rows. Retention periods are A-AR7, unconfirmed. The guard of 14 days helps for one night only: if the clock is far ahead, the second night can delete old data. The totals of each night count as records, so an idle instance whose worker runs goes on cleaning up.
 
 ### R-043 — Metrics by query, and no data leaves the instance
 **Trace:** FR-30, NFR-7, NFR-8 / J1–J5 · n/a · Should · integration + E2E capture
@@ -2799,7 +2799,7 @@ Scenario: Shared contributors
   Given two apps with the same contributors that sync during the purge of one
   Then the other app keeps its contributors
 Scenario: Retention
-  Then every period of architecture §6 is applied by the daily `maintenance` run, except that jobs are cleaned up by pg-boss, and that old data stays while nothing was recorded for 14 days (R-042)
+  Then every period of architecture §6 is applied by the daily `maintenance` run, except that jobs are cleaned up by pg-boss, and that old data stays without a record of the last 14 days (R-042)
 Scenario: pg-boss cannot save the end of a job
   When its own statement fails, or the deadline of a job passes and the handler obeys
   Then the job table holds only a code

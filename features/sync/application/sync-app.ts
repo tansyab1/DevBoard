@@ -52,7 +52,7 @@ import { JobFailure, JOBS, type Jobs, type SharedPurpose } from "@/platform/jobs
 import type { Logger } from "@/platform/logging";
 import { metrics } from "@/platform/metrics";
 import type { SyncErrorCode } from "../domain/error-state";
-import { isDue } from "../domain/slots";
+import { isDue, isFullPassDue } from "../domain/slots";
 import type { FinishedSync, ResultWriter } from "./record-result";
 import type { createSyncRuns, RunItemEnd, RunningItems, Trigger } from "./runs";
 
@@ -72,6 +72,7 @@ interface Start {
   readonly startedAt: Date;
   readonly lastSyncedAt: Date | null;
   readonly lastFullSyncAt: Date | null;
+  readonly lastAttemptAt: Date | null;
   readonly dataGeneration: number;
   readonly validators: Readonly<
     Partial<Record<"repository" | "issues" | "releases" | "milestones", Validator>>
@@ -135,7 +136,6 @@ export interface SyncJob {
 // --- What is known before the first request ------------------------------------------------------
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 /** ADR-0005, "Up to where issues and pull requests are read". */
 const OVERLAP_MS = 10 * MINUTE_MS;
 /** From this number of failures in a row on, each request has one attempt (ADR-0005). */
@@ -475,23 +475,17 @@ async function tell(
   });
 }
 
-/** Whether a scheduled sync has to read everything. A time in the future is from before a clock was set back. */
-function isFullPassDue({ lastFullSyncAt, startedAt }: Start): boolean {
-  if (!lastFullSyncAt || lastFullSyncAt > startedAt) return true;
-  return startedAt.getTime() - lastFullSyncAt.getTime() >= DAY_MS;
-}
-
 /**
  * Fails only if the result could not be stored, or if the signal has ended the work. A failed sync is no failed
  * job: its result is stored with the app.
  *
- * Limits, both without harm that lasts:
+ * Limits:
  * - If the worker dies after the result and before `endItems()`, the tick starts an item of the owner again. That
  *   is a second sync with its own requests, so its failure counts as a second one.
  * - An app can have one sync in each queue at the same time. An older failure can then overwrite a newer end
- *   that wrote no `last_attempt_at` (`no_token`, `no_room`). If one incident ends both, and the one that began
- *   first ends first, it counts as two failures. That can happen after an unhide, which makes the app due and
- *   queues a sync too. The next sync that succeeds sets the count to 0.
+ *   that wrote no `last_attempt_at` (`no_token`, `no_room`).
+ * - A failure that does not count (R-032) leaves the app due, so it is tried every minute while that lasts.
+ * - A sync that kills the worker is never counted, because nothing is left to record it.
  */
 async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob): Promise<void> {
   const { database, clock, log, store, results, runs } = deps;
@@ -512,7 +506,7 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
     owner: plan.owner,
     purpose: purposeOfSync(job.purpose, running.trigger),
     mayRetry: plan.consecutiveFailures < FAILURES_WITHOUT_RETRY,
-    isFullPass: isScheduled && isFullPassDue(start),
+    isFullPass: isScheduled && isFullPassDue(start.lastFullSyncAt, start.startedAt),
     signal,
   }).catch((error: unknown) => {
     // The error of a statement holds its parameters. The logger leaves them out, and nothing else gets it.
@@ -520,8 +514,12 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
     return endOfError(error, signal, running.trigger);
   });
   const durationMs = Math.round(clock.now() - startedAt);
+  let isDiscarded = false;
   try {
-    if (ending.sync) await results.recordResult(database, start, ending.sync);
+    if (ending.sync) {
+      const recorded = await results.recordResult(database, start, ending.sync);
+      isDiscarded = recorded.outcome === "discarded";
+    }
   } finally {
     // Otherwise the tick would start an item of the owner again every minute.
     await runs.endItems(database, running, { ...ending.item, durationMs } as RunItemEnd);
@@ -531,7 +529,8 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
       deps.jobs.send(transaction, JOBS.installationReconcile, null),
     );
   }
-  await tell(database, running, ending, durationMs);
+  // Nothing of the app shows such an end: a newer sync has stored its own, or the app is hidden or gone.
+  if (!isDiscarded) await tell(database, running, ending, durationMs);
   signal.throwIfAborted();
 }
 

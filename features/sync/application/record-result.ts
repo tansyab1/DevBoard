@@ -33,6 +33,8 @@ export type RecordOutcome =
 interface Start {
   readonly appId: string;
   readonly startedAt: Date;
+  /** Of the app when this sync began. */
+  readonly lastAttemptAt: Date | null;
   readonly dataGeneration: number;
 }
 
@@ -63,13 +65,19 @@ export function createResultWriter<S extends Start>(lockApp: LockApp<S>): Result
     const reason = await lockApp(transaction, start, "lastAttemptAt");
     if (reason) return { outcome: "discarded", reason };
 
-    const { consecutiveFailures, endedAt, ...slot } = await readSchedule(transaction, start.appId);
+    const { lastAttemptAt, endedAt, ...app } = await readSchedule(transaction, start.appId);
     const { startedAt } = start;
+    // Another sync of the app has failed while this one ran. One incident ended both, so it counts once. After
+    // a success the count is 0, and this failure is the first.
+    const isCounted =
+      sync.kind === "failed" &&
+      app.consecutiveFailures > 0 &&
+      lastAttemptAt?.getTime() !== start.lastAttemptAt?.getTime();
     const next = nextAttempt({
-      consecutiveFailures,
+      consecutiveFailures: app.consecutiveFailures - (isCounted ? 1 : 0),
       end: sync,
       endedAt,
-      nextSlot: nextSlot({ ...slot, startedAt, endedAt }),
+      nextSlot: nextSlot({ ...app, startedAt, endedAt }),
     });
     if (!next) return { outcome: "unchanged" };
     await transaction
@@ -101,6 +109,7 @@ async function readSchedule(transaction: Transaction, appId: string) {
   const [found] = await transaction
     .select({
       consecutiveFailures: apps.consecutiveFailures,
+      lastAttemptAt: apps.lastAttemptAt,
       syncSlot: apps.syncSlot,
       intervalMinutes: instanceState.syncIntervalMinutes,
       endedAt: sql`clock_timestamp()`.mapWith(apps.nextSyncAt),

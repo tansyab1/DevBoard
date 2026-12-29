@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   ago,
+  DAY,
   expectNoTrace,
   HOUR,
   MINUTE,
@@ -12,6 +13,7 @@ import {
   type SyncWorld,
 } from "./support/app-sync";
 import { startSyncRun } from "@/features/sync/application";
+import { syncPeriodMs } from "@/features/sync/domain/slots";
 import { syncErrorState } from "@/features/sync/domain/error-state";
 import {
   deleteWithLock,
@@ -223,6 +225,28 @@ describe("another repository gets the old name during the sync", () => {
   });
 });
 
+test.each([
+  ["has an item of the number", [{ title: "Other" }]],
+  ["has none", []],
+])(
+  "an open item that is missing in the list is not gone if another repository has got the name and %s",
+  async (_case, items) => {
+    world.content({ items: [{ title: "Bug", number: 1 }] });
+    await world.run();
+    await world.makeDue({ lastFullSyncAt: ago(2 * DAY) });
+    world.content({ items: [] });
+    const { name } = await world.row();
+    const gateway = world.interruptedAt("PullRequests", () => {
+      world.control.updateRepository({ id: world.repositoryOf(), name: "moved" });
+      const { id } = world.control.putRepository({ name, owner: OWNER.login });
+      world.control.putContent({ repository: id, items });
+    });
+    await world.run(SCHEDULED, { gateway });
+    expect(await world.items()).toMatchObject([{ title: "Bug", state: "open" }]);
+    expect(await world.row()).toMatchObject({ lastErrorCode: "github_error" });
+  },
+);
+
 describe("how an error ends the sync", () => {
   const LATER = new Date("2030-01-01T10:00:00Z");
   const DEFERRED = { status: "deferred", errorCode: null, expectedAt: LATER };
@@ -281,13 +305,26 @@ describe("how an error ends the sync", () => {
     expect(await world.runItems()).toMatchObject([REFUSED]);
   });
 
-  test("an error with isAppFailure false counts no failure", async () => {
+  test.each([
+    ...["network", "timeout", "invalid_response", "invalid_request", "not_found"],
+    ...["server_error", "refused"],
+  ] as const)("an error with isAppFailure false counts no failure: %s", async (code) => {
     const before = await world.row();
-    const error = new GatewayError("network", { isAppFailure: false });
+    const error = new GatewayError(code, { isAppFailure: false });
     await startRun();
     await world.run(SHARED, { gateway: failing(error) });
     expect(await world.row()).toEqual(before);
-    expect(await world.runItems()).toMatchObject([{ errorCode: "github_error" }]);
+    expect(await world.runItems()).toMatchObject([{ status: "failed" }]);
+    expect(await world.events()).toMatchObject([{ event: "sync_failed" }]);
+  });
+
+  test("a lasting error reaches the error state after 3 syncs", async () => {
+    world.fail({ kind: "repository" }, 502);
+    for (const isError of [false, false, true]) {
+      await Promise.all([world.run(SHARED), world.run(SCHEDULED)]);
+      expect((await errorStateOf()) !== null).toBe(isError);
+      await world.makeDue();
+    }
   });
 
   test("a sync whose test of the breaker could not be made counts no failure", async () => {
@@ -433,6 +470,27 @@ describe("what is told about a sync", () => {
       await world.run(SHARED, { gateway: failing(new GatewayError(code)) });
     }
     expect(await world.events()).toEqual([]);
+  });
+
+  test("a failure whose result is discarded, because a newer sync has stored, is not told", async () => {
+    fill();
+    const failures = async () => {
+      const text = await metrics.registry.metrics();
+      return text.split("\n").filter((line) => line.startsWith("sync_failures_total"));
+    };
+    const before = await failures();
+    const gateway = world.watched({
+      answered: async (name, answer) => {
+        if (name !== ISSUES) return answer;
+        await world.run(SCHEDULED);
+        throw new GatewayError("server_error", { status: 502 });
+      },
+    });
+    await startRun();
+    await world.run(SHARED, { gateway });
+    expect(await world.row()).toMatchObject({ consecutiveFailures: 0, lastErrorCode: null });
+    expect((await world.events()).map(({ event }) => event)).toEqual(["sync_completed"]);
+    expect(await failures()).toEqual(before);
   });
 
   test("duration and failures reach the metrics", async () => {
@@ -609,6 +667,9 @@ describe("with the real queues", () => {
   test("a failed sync stores its result through the real handler, and the next tick after 1 minute queues the app again", async () => {
     const [handler] = world.handlers.filter(({ job }) => job.queue === SCHEDULED);
     const appId = world.appIdOf();
+    // The slot is far away, because the app would not wait longer than until then.
+    const period = syncPeriodMs(15);
+    await world.setApp({ syncSlot: ((Date.now() + 6 * MINUTE) % period) / period });
     world.fail({ kind: "repository" }, 403);
     await world.jobs.work(present(handler));
     await writeWithLock(world.app, LOCK, (transaction) =>

@@ -1,8 +1,16 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
+import { startSyncRun } from "@/features/sync/application";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import type { apps as Apps } from "@/platform/db/schema";
-import { githubConnection, instanceState, rateLimitState, usageEvents } from "@/platform/db/schema";
+import {
+  githubConnection,
+  instanceState,
+  rateLimitState,
+  syncRunItems,
+  syncRuns,
+  usageEvents,
+} from "@/platform/db/schema";
 import { createBudget } from "@/platform/github/budget";
 import type { Jobs } from "@/platform/jobs";
 import { createLogger } from "@/platform/logging";
@@ -10,7 +18,7 @@ import type { WorkerContext } from "@/worker/context";
 import { tick } from "@/worker/handlers/tick";
 import { registerQueues } from "@/worker/register";
 import { createTickClock } from "@/worker/tick-clock";
-import { activeInstance, jobRows, start } from "./support/jobs";
+import { activeInstance, jobRows, LOCK, start } from "./support/jobs";
 import { setupPostgres } from "./support/postgres";
 import { insertApp, present } from "./support/schema";
 
@@ -70,10 +78,8 @@ async function setUp() {
         lastSyncedAt: inMinutes(-12),
         ...values,
       }),
-    queued: async () =>
-      (await jobRows(app, "app-sync-scheduled")).map(
-        ({ data }) => (data as { appId: string }).appId,
-      ),
+    queued: async (queue = "app-sync-scheduled") =>
+      (await jobRows(app, queue)).map(({ data }) => (data as { appId: string }).appId),
     limits: () => app.select().from(rateLimitState),
     setLimits: async (row: Partial<LimitRow>) => {
       const hour = { resetAt: inMinutes(60), refilledAt: new Date() };
@@ -256,4 +262,73 @@ test("the same numbers are stored again for the data after a deletion", async ()
   await world.owner.update(instanceState).set({ dataGeneration: 9 });
   await world.tick();
   expect(await world.samples()).toBe(1);
+});
+
+describe("an app that is due and has an item that waits", () => {
+  const SHARED = "app-sync";
+  /** The app was read as a whole an hour ago. Its item has no job, as after a wait for the budget. */
+  async function withItem(
+    values: Partial<AppRow> = {},
+    kind: "refresh_app" | "import" = "refresh_app",
+  ) {
+    const world = await setUp();
+    await world.setLimits({ scheduledTokens: 60 });
+    const appId = await world.insert({ lastFullSyncAt: inMinutes(-60), ...values });
+    await writeWithLock(world.app, LOCK, (tx) => startSyncRun(tx, { kind, appIds: [appId] }));
+    const endJobs = () =>
+      world.owner.execute(sql`update pgboss.job set state = 'completed' where name = ${SHARED}`);
+    return { ...world, appId, endJobs };
+  }
+
+  test.each(["refresh_app", "import"] as const)("gets one sync, in app-sync: %s", async (kind) => {
+    const world = await withItem({}, kind);
+    const other = await world.insert({ lastFullSyncAt: inMinutes(-60) });
+    await world.tick();
+    expect(await world.queued(SHARED)).toEqual([world.appId]);
+    expect(await world.queued()).toEqual([other]);
+  });
+
+  test.each([
+    ["was never made", null],
+    ["is a day old", inMinutes(-24 * 60)],
+    ["is from before the clock was set back", inMinutes(60)],
+  ])("gets its full pass too if the last one %s", async (_when, lastFullSyncAt) => {
+    const world = await withItem({ lastFullSyncAt });
+    await world.tick();
+    expect(await world.queued(SHARED)).toEqual([world.appId]);
+    expect(await world.queued()).toEqual([world.appId]);
+  });
+
+  test("gets its scheduled sync if the shared budget has no room for the item", async () => {
+    const world = await withItem();
+    await world.setLimits({ scheduledTokens: 60, used: 2_350 });
+    await world.tick();
+    expect(await world.queued(SHARED)).toEqual([]);
+    expect(await world.queued()).toEqual([world.appId]);
+  });
+
+  test("gets a sync at each tick while a pause ends them", async () => {
+    const world = await withItem();
+    await world.tick();
+    // GitHub's limit was reached: the item waits for its end, and the app stays due.
+    await world.endJobs();
+    await world.owner
+      .update(syncRunItems)
+      .set({ status: "deferred", deferredReason: "rate_limit", expectedAt: inMinutes(5) });
+    await world.tick();
+    const rows = await jobRows(world.app, SHARED);
+    expect(rows.map(({ state }) => state).toSorted()).toEqual(["completed", "created"]);
+    expect(await world.queued()).toEqual([]);
+  });
+
+  test("gets its scheduled sync at the next tick if the item ends without a sync", async () => {
+    const world = await withItem();
+    await world.tick();
+    expect(await world.queued()).toEqual([]);
+    await world.endJobs();
+    await world.owner.update(syncRunItems).set({ status: "failed", errorCode: "github_error" });
+    await world.owner.update(syncRuns).set({ status: "completed", finishedAt: new Date() });
+    await world.tick();
+    expect(await world.queued()).toEqual([world.appId]);
+  });
 });

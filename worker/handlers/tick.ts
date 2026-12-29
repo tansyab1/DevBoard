@@ -2,7 +2,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { createSyncRuns } from "@/features/sync/application/runs";
 import { readWaitingItems, type WaitingItem } from "@/features/sync/application/waiting-items";
 import { queueFor } from "@/features/sync/domain/retry";
-import { isDue, isSlotReached, nextSlot } from "@/features/sync/domain/slots";
+import { isDue, isFullPassDue, isSlotReached, nextSlot } from "@/features/sync/domain/slots";
 import { runStore } from "@/features/sync/infrastructure/runs";
 import {
   recordFreshnessCheck,
@@ -31,6 +31,7 @@ const APP = {
   syncSlot: apps.syncSlot,
   nextSyncAt: apps.nextSyncAt,
   lastAttemptAt: apps.lastAttemptAt,
+  lastFullSyncAt: apps.lastFullSyncAt,
   consecutiveFailures: apps.consecutiveFailures,
 };
 type App = Pick<typeof apps.$inferSelect, keyof typeof APP>;
@@ -92,8 +93,14 @@ export function planTick({ waiting, takeRoom, ...input }: TickInput): TickPlan {
   // An app that is in both has paid already. Its job gets the higher priority.
   const isPaid = ({ appId }: WaitingItem) => failed.some((other) => other.appId === appId);
   const started = waiting.filter((item) => isPaid(item) || takeRoom(item.priority));
+  // The sync of its item serves the app too, but only a scheduled one makes the full pass. If this tick does not
+  // start the item, the app keeps its scheduled sync, so none waits for a sync that does not come.
+  const isServed = ({ id, lastFullSyncAt }: App) =>
+    !isFullPassDue(lastFullSyncAt, now) && started.some(({ appId }) => appId === id);
   return {
-    scheduled: appsOf("scheduled").map(({ id }) => id),
+    scheduled: appsOf("scheduled")
+      .filter((app) => !isServed(app))
+      .map(({ id }) => id),
     shared: [...failed, ...started].toSorted((a, b) => (a.appId < b.appId ? -1 : 1)),
     postponed: appsOf("postponed"),
   };

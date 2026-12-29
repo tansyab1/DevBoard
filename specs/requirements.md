@@ -162,7 +162,7 @@ Every PRD requirement and its tasks:
 | PRD | Requirements | Tasks |
 |---|---|---|
 | FR-1 | R-001, R-002 | T-020, T-029, T-030, T-122, T-136 |
-| FR-2 | R-003, R-004 | T-042, T-047, T-053, T-058, T-059, T-060, T-061, T-062, T-122, T-133, T-134, T-136, T-154, T-167 |
+| FR-2 | R-003, R-004 | T-042, T-047, T-053, T-058, T-059, T-060, T-061, T-062, T-101, T-122, T-133, T-134, T-136, T-154, T-167 |
 | FR-3 | R-004, R-005, R-006 | T-054, T-058, T-060, T-061, T-062, T-063, T-065, T-067, T-068, T-099, T-117, T-122, T-133, T-136, T-167 |
 | FR-4 | R-006, R-007, R-008, R-009, R-044 | T-034, T-052, T-058, T-060, T-064, T-066, T-067, T-068, T-074, T-077, T-078, T-089, T-105, T-106, T-107, T-108, T-117, T-122, T-124 |
 | FR-5 | R-010 | T-048, T-071, T-073, T-074, T-075, T-123, T-149 |
@@ -183,7 +183,7 @@ Every PRD requirement and its tasks:
 | FR-20 | R-028 | T-093, T-094, T-095, T-098, T-124, T-128 |
 | FR-21 | R-029 | T-097 |
 | FR-22 | R-030 | T-049, T-096, T-124 |
-| FR-23 | R-031, R-032, R-033, R-045 | T-021, T-035, T-038, T-039, T-040, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-056, T-057, T-100, T-103, T-104, T-124, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-158 |
+| FR-23 | R-031, R-032, R-033, R-045 | T-021, T-035, T-038, T-039, T-040, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-056, T-057, T-071, T-099, T-100, T-103, T-104, T-124, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-158 |
 | FR-24 | R-034 | T-053, T-054, T-078, T-099, T-100, T-101, T-124, T-167 |
 | FR-25 | R-035, R-045 | T-035, T-047, T-102, T-103, T-104, T-124, T-136 |
 | FR-26 | R-036 | T-017, T-036, T-046, T-078, T-099, T-101, T-124, T-131 |
@@ -193,7 +193,7 @@ Every PRD requirement and its tasks:
 | FR-30 | R-042, R-043 | T-029, T-045, T-047, T-053, T-054, T-058, T-060, T-073, T-095, T-113, T-114, T-115, T-116, T-122, T-123, T-124, T-125, T-133 |
 | NFR-1 | R-028, NR-002, NR-003 | T-024, T-030, T-093, T-094, T-095, T-098, T-124, T-128, T-129 |
 | NFR-2 | R-010, R-039, R-040, NR-004 | T-024, T-027, T-029, T-031, T-048, T-066, T-071, T-073, T-074, T-075, T-094, T-103, T-109, T-110, T-111, T-113, T-117, T-118, T-122, T-123, T-129, T-131, T-149, T-159 |
-| NFR-3 | R-031, R-032, R-037, NR-005 | T-021, T-032, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-057, T-065, T-100, T-103, T-130, T-131, T-136, T-150, T-153, T-156, T-157 |
+| NFR-3 | R-031, R-032, R-037, NR-005 | T-021, T-032, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-057, T-065, T-071, T-099, T-100, T-103, T-130, T-131, T-136, T-150, T-153, T-156, T-157 |
 | NFR-4 | R-014, R-026, R-041, R-044, NR-001, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-035, T-036, T-072, T-073, T-088, T-091, T-104, T-106, T-107, T-108, T-123, T-124, T-126, T-128, T-137, T-142, T-143, T-144, T-145, T-146, T-164 |
 | NFR-5 | NR-006, NR-024 | T-002, T-018, T-022, T-121, T-135, T-141, T-152 |
 | NFR-6 | R-038, R-046, NR-007, NR-008, NR-009, NR-014 | T-010, T-011, T-012, T-014, T-015, T-022, T-028, T-029, T-030, T-041, T-042, T-059, T-102, T-108, T-110, T-112, T-120, T-122, T-134, T-154, T-155, T-159, T-160, T-161 |
@@ -315,6 +315,16 @@ Scenario: The permission check fails
   Given a connected instance
   When GitHub answers the check with an error, or without readable permissions
   Then the status stays, and the next run checks again
+
+Scenario: The first connection cannot be checked
+  Given an instance that was never connected
+  When GitHub answers the check with an error, or without readable permissions
+  Then the status is not `connected`, and the next run checks again
+
+Scenario: A sync is running when the access is found
+  Given a running sync of an app
+  When the connection gets the status `excess_permissions`
+  Then this sync ends without storing anything, and the failure count of the app stays
 
 Scenario: A change waits for the owner
   Given the App asks for write access and the owner has not accepted it on GitHub

@@ -64,6 +64,15 @@ describe("the bars of the shell", () => {
     });
   });
 
+  it("leave room for the header row of the overview from 768 px, where the table shows", () => {
+    const table = ':root:has([data-slot="overview-table"])';
+
+    expect(styles(table, "(width >= 768px)")).toEqual({
+      "--sticky-extra": "var(--table-header-height)",
+    });
+    expect(styles(table)).toEqual({});
+  });
+
   it("move with the page at a height of 400 px or less, and need no room there", () => {
     const LOW = "(max-height: calc(0.25rem * 100))";
 

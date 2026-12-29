@@ -1,19 +1,11 @@
-import { createCn } from "cn/config";
+import { createCn } from "cn/engine";
+import tables from "./cn-tables.gen";
 
 /**
  * Joins class names; of two classes that set the same property, the last one wins.
- * Components import it from here and not from "cn", which does not know the token names below:
- * it takes `text-display` for a colour and drops it beside `text-foreground`.
+ * Components import it from here and not from "cn", which does not know the token names of
+ * `cn.config.mjs`: it takes `text-display` for a colour and drops it beside `text-foreground`.
+ *
+ * The tables are built before (`pnpm cn:build`). `cn/config` would build them in every browser.
  */
-export const cn = createCn({
-  extend: {
-    theme: {
-      text: ["2xs", "display"],
-      "font-weight": ["regular"],
-      leading: ["body", "prose"],
-      tracking: ["display", "heading", "body", "caps"],
-      shadow: ["0", "1", "2", "3"],
-      ease: ["standard", "out-expo", "in"],
-    },
-  },
-});
+export const cn = createCn(tables);

@@ -2,8 +2,11 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
-/** Minimum row heights; a row grows with its content. */
-const tableVariants = cva("w-full caption-bottom text-sm", {
+/**
+ * Minimum row heights; a row grows with its content. The borders do not collapse: a row beside the spacer
+ * of a long list would be lower than others (docs/spikes/overview-table.md). So the cells draw the lines.
+ */
+const tableVariants = cva("w-full caption-bottom border-separate border-spacing-0 text-sm", {
   variants: {
     density: { compact: "", comfortable: "" },
     /** `two` is for the rows of the Overview. */
@@ -70,7 +73,10 @@ function TableHeader({
     <thead
       data-slot="table-header"
       className={cn(
-        sticky && "sticky top-(--shell-top-bar-height) z-(--z-sticky) bg-background",
+        // Below the line of the top bar, which its height does not count.
+        // The cells are painted too: only they are found at a point, so without it no check sees that the header covers.
+        sticky &&
+          "sticky top-[calc(var(--shell-top-bar-height)+var(--border-width-hairline))] z-(--z-sticky) bg-background **:[th]:bg-background",
         className,
       )}
       {...props}
@@ -86,7 +92,7 @@ function TableFooter({ className, ...props }: ComponentProps<"tfoot">) {
   return (
     <tfoot
       data-slot="table-footer"
-      className={cn("border-t bg-muted font-medium", className)}
+      className={cn("bg-muted font-medium [&>tr:first-child>*]:border-t", className)}
       {...props}
     />
   );
@@ -102,11 +108,11 @@ function TableRow({
     <tr
       data-slot="table-row"
       className={cn(
-        "transition-colors duration-(--motion-duration-instant) in-[tbody]:h-(--row-height) in-[tbody]:border-b in-[tbody]:last:border-b-0 in-[tbody]:hover:bg-table-row-hover",
+        "transition-colors duration-(--motion-duration-instant) in-[tbody]:h-(--row-height) in-[tbody]:not-last:*:border-b in-[tbody]:hover:bg-table-row-hover",
         // Inside the row, so that a scrolling wrapper cannot cut it off.
         "in-[tbody]:has-focus-visible:rounded-md in-[tbody]:has-focus-visible:outline-2 in-[tbody]:has-focus-visible:-outline-offset-2 in-[tbody]:has-focus-visible:outline-ring",
         flagged &&
-          "*:first:relative *:first:before:absolute *:first:before:inset-y-0 *:first:before:start-0 *:first:before:w-(--border-width-indicator) *:first:before:bg-table-row-attention-indicator",
+          "*:first:relative *:first:before:absolute *:first:before:inset-y-0 *:first:before:start-0 *:first:before:w-(--border-width-indicator) *:first:before:bg-table-row-attention-indicator forced-colors:*:first:before:bg-[CanvasText]",
         className,
       )}
       {...props}
@@ -126,9 +132,8 @@ function TableHead({ className, scope = "col", ...props }: ComponentProps<"th">)
       className={cn(
         CELL,
         "font-medium",
-        // A shadow and not a border: collapsed borders do not move with a sticky header.
         !isRowHeader &&
-          "h-(--table-header-height) py-0 whitespace-nowrap text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]",
+          "h-(--table-header-height) py-0 whitespace-nowrap border-b text-muted-foreground",
         className,
       )}
       {...props}

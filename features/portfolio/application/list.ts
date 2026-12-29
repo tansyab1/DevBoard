@@ -277,8 +277,8 @@ function attentionOf(
 }
 
 /** The error state goes first, so that an app that keeps failing does not lose its mark at each new try. */
-function freshnessState(
-  { isSyncing, lastSyncedAt }: StoredApp,
+export function freshnessState(
+  { isSyncing, lastSyncedAt }: Pick<StoredApp, "isSyncing" | "lastSyncedAt">,
   hasSyncError: boolean,
   now: Date,
 ): App["freshness"]["state"] {

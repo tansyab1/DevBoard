@@ -29,7 +29,7 @@ const json = <T>(query: SQL) => sql<Json<T>>`(${query})`;
 /** Architecture §6: from here on a partial outage leads to the sync error state. */
 const LONG_OUTAGE = sql`interval '30 minutes'`;
 /** The newest one that lasted so long. A shorter one after it changes nothing (R-032 rule 6). */
-const longPartialOutage = json<PartialOutage | null>(sql`
+export const longPartialOutage = json<PartialOutage | null>(sql`
   select json_build_object(
     'kind', ${syncPauses.kind},
     'startedAt', ${syncPauses.startedAt},
@@ -81,7 +81,7 @@ const workflowStage = sql<string | null>`(
   where ${repoDocuments.appId} = ${apps.id} and ${repoDocuments.path} = 'workflow/state.json')`;
 
 /** An item that a stopped run left behind does not count. */
-const isSyncing = sql<boolean>`exists (
+export const isSyncing = sql<boolean>`exists (
   select 1 from ${syncRuns}
   join ${syncRunItems} on ${syncRunItems.runId} = ${syncRuns.id}
   where ${syncRuns.status} = 'running' and ${syncRunItems.appId} = ${apps.id}

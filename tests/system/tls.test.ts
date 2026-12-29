@@ -454,8 +454,8 @@ interface ProbeRequest {
   readonly isChunked?: boolean;
   /** After the bytes that it has, the client goes on with one byte per second. */
   readonly drips?: boolean;
-  /** Port 80, without TLS. */
-  readonly isPlain?: boolean;
+  /** Goes to this port without TLS: 80 of the proxy, or the one of `web`. */
+  readonly plainPort?: number;
 }
 
 interface ProbeResult {
@@ -496,7 +496,7 @@ const PROBE = `
   }).listen(upstreamPort, "127.0.0.1");
   await once(upstream, "listening");
 
-  const send = ([name, { line, host, headers = [], bytes = 0, isChunked, drips, isPlain }]) =>
+  const send = ([name, { line, host, headers = [], bytes = 0, isChunked, drips, plainPort }]) =>
     new Promise((resolve) => {
       const lines = [line + " HTTP/1.1", "Host: " + host, "X-Probe: " + name, "Connection: close", ...headers];
       if (isChunked) lines.push("Transfer-Encoding: chunked");
@@ -506,8 +506,8 @@ const PROBE = `
         socket.write(isChunked ? bytes.toString(16) + "\\r\\n" + body + "\\r\\n0\\r\\n\\r\\n" : body);
       };
       const began = performance.now();
-      const socket = isPlain
-        ? connectPlain(80, "127.0.0.1", start)
+      const socket = plainPort
+        ? connectPlain(plainPort, "127.0.0.1", start)
         : connectTls({ host: "127.0.0.1", port, servername: "localhost", ca }, start);
       const drip = drips && setInterval(() => socket.write("x"), 1_000);
       const patience = setTimeout(() => socket.destroy(), 90_000);
@@ -586,7 +586,7 @@ describe("what the proxy lets through", () => {
         headers: ["Content-Length: 1"],
         bytes: 1,
       },
-      port80: { line: "GET /x", host, isPlain: true },
+      port80: { line: "GET /x", host, plainPort: 80 },
     });
 
     for (const [name, { status, received }] of Object.entries(results)) {
@@ -595,7 +595,7 @@ describe("what the proxy lets through", () => {
   });
 
   test("the rule for foreign hosts leaves port 80 of the own host its redirect", async () => {
-    const { own } = await probe({ own: { line: "GET /x", host: "localhost", isPlain: true } });
+    const { own } = await probe({ own: { line: "GET /x", host: "localhost", plainPort: 80 } });
 
     expect(own.status).toBe(308);
     expect(own.head).toMatch(/^Location: https:\/\/localhost\b/im);
@@ -634,43 +634,54 @@ describe("what the proxy lets through", () => {
     }
   });
 
-  test("web answers a request for an upgrade like any other, and keeps no connection", async () => {
-    // Open, or closed only by the other side. `web` listens on port 3000, which is 0BB8.
-    const heldByWeb = async () => {
-      const sockets = await stack.exec("web", ["sh", "-c", "cat /proc/net/tcp /proc/net/tcp6"]);
-      return sockets.split("\n").filter((line) => /^ *\d+: \S+:0BB8 \S+ 0[18] /.test(line)).length;
-    };
-    const upgrade = (protocol: string) => ["Connection: Upgrade", `Upgrade: ${protocol}`];
-    const targets = {
-      unknown: "GET /nowhere",
-      health: "GET /healthz",
-      page: "GET /",
-      unknownPost: "POST /nowhere",
-      webhook: "POST /api/webhooks/github",
-    };
-    const port = Number(new URL(stack.appUrl).port);
-    const withHeaders = (headers: string[]) =>
-      Object.fromEntries(
-        Object.entries(targets).map(([name, line]) => {
-          const signature = name === "webhook" ? ["X-Hub-Signature-256: sha256=0"] : [];
-          return [name, { line, headers: [...headers, ...signature, "Content-Length: 0"] }];
-        }),
-      );
+  /** The sockets of `web` that are open, or closed only by the other side. Port 3000 is 0BB8. */
+  const heldByWeb = async () => {
+    const sockets = await stack.exec("web", ["sh", "-c", "cat /proc/net/tcp /proc/net/tcp6"]);
+    return sockets.split("\n").filter((line) => /^ *\d+: \S+:0BB8 \S+ 0[18] /.test(line)).length;
+  };
 
-    const ordinary = await probe(withHeaders([]), port);
-    const answers = {
-      websocket: await probe(withHeaders(upgrade("websocket")), port),
-      h2c: await probe(withHeaders(upgrade("h2c")), port),
-    };
-
-    for (const [protocol, results] of Object.entries(answers)) {
-      for (const [name, { status, head, seconds }] of Object.entries(results)) {
-        expect(status, `${protocol} ${name}`).toBe(ordinary[name]?.status);
-        expect(head, `${protocol} ${name}`).toMatch(/^Via: .*Caddy/im);
-        expect(seconds, `${protocol} ${name}`).toBeLessThan(9);
+  test.each([
+    ["through the proxy", undefined],
+    ["without the proxy", 3_000],
+  ])(
+    "web answers a request for an upgrade like any other, and keeps no connection, %s",
+    async (_, plainPort) => {
+      const targets = {
+        unknown: "GET /nowhere",
+        health: "GET /healthz",
+        page: "GET /",
+        api: "GET /api/v1/session",
+        unknownPost: "POST /nowhere",
+        webhook: "POST /api/webhooks/github",
+      };
+      const port = Number(new URL(stack.appUrl).port);
+      const ask = (upgrade: string[]) => {
+        // Only a delivery needs the signature. It does not change the other answers.
+        const headers = [...upgrade, "X-Hub-Signature-256: sha256=0", "Content-Length: 0"];
+        const request = (line: string) => ({ line, headers, ...(plainPort && { plainPort }) });
+        const requests = Object.entries(targets).map(([name, line]) => [name, request(line)]);
+        return probe(Object.fromEntries(requests) as Record<string, ProbeRequest>, port);
+      };
+      const ordinary = await ask([]);
+      expect(ordinary).toMatchObject({ unknown: { status: 404 }, health: { status: 200 } });
+      for (const protocol of ["websocket", "h2c"]) {
+        const results = await ask(["Connection: Upgrade", `Upgrade: ${protocol}`]);
+        for (const [name, { status, head, seconds }] of Object.entries(results)) {
+          expect(status, `${protocol} ${name}`).toBe(ordinary[name]?.status);
+          expect(/^Via: .*Caddy/im.test(head), `${protocol} ${name}`).toBe(!plainPort);
+          expect(seconds, `${protocol} ${name}`).toBeLessThan(9);
+        }
       }
-    }
-    expect(ordinary).toMatchObject({ unknown: { status: 404 }, health: { status: 200 } });
+      await vi.waitFor(async () => expect(await heldByWeb()).toBe(0), WAIT);
+    },
+  );
+
+  test("web itself holds no CONNECT", async () => {
+    const results = await probe({
+      host: { line: `CONNECT ${OWN_HOST}`, plainPort: 3_000 },
+      path: { line: "CONNECT /x", plainPort: 3_000 },
+    });
+    expect(Math.max(results.host.seconds, results.path.seconds)).toBeLessThan(9);
     await vi.waitFor(async () => expect(await heldByWeb()).toBe(0), WAIT);
   });
 
@@ -779,4 +790,11 @@ describe("a restart of db", () => {
     await restart("web");
     await vi.waitFor(async () => expect(await readyz()).toBe(200), WAIT);
   });
+});
+
+/** Very last, because the proxy shares the network of `web`. */
+test("web stops by itself on SIGTERM", async () => {
+  await stack.compose(["stop", "--timeout", "60", "web"]);
+  // Next.js gives 143 at the end of its own stop. 137 would mean that Docker had to kill it.
+  expect((await stack.inspect("web")).State).toMatchObject({ Status: "exited", ExitCode: 143 });
 });

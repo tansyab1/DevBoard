@@ -29,7 +29,8 @@ COPY --from=build /app/package.json /app/next.config.mjs ./
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/db/migrations ./db/migrations
 COPY --from=build /app/.next ./.next
+COPY --from=build /app/platform/http/no-upgrades.ts ./platform/http/
 USER node
 EXPOSE 3000
 # Architecture §8: outside production `web` listens on the loopback address only.
-CMD ["sh", "-c", "case \"${DEVBOARD_ENV:-production}\" in production) host=0.0.0.0 ;; *) host=127.0.0.1 ;; esac; exec node node_modules/next/dist/bin/next start -H \"$host\""]
+CMD ["sh", "-c", "case \"${DEVBOARD_ENV:-production}\" in production) host=0.0.0.0 ;; *) host=127.0.0.1 ;; esac; exec node --import ./platform/http/no-upgrades.ts node_modules/next/dist/bin/next start -H \"$host\""]

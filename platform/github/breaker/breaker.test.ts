@@ -223,7 +223,10 @@ describe("the first test", () => {
 
     expect(requests).toHaveLength(5);
     // The signal belongs to the sync that failed, and a test must not end with it.
-    for (const sent of requests) expect(sent).toEqual({ ...request, signal: undefined });
+    for (const sent of requests) {
+      expect(sent).toEqual({ ...request, signal: expect.any(AbortSignal) as unknown });
+      expect(sent.signal).not.toBe(signal);
+    }
   });
 
   test("only healthy apps are asked: hidden, failing and never synced apps and the app itself are not", async () => {
@@ -312,9 +315,10 @@ describe("while it is open", () => {
   test("only sync waits: tests, background reads and the end of a token may leave", async () => {
     const target = breaker();
     await fail(target);
-    const purposes: Purpose[] = ["scheduled", "webhook", "manual", "import", "reconcile"];
+    const purposes: Purpose[] = ["scheduled", "webhook", "manual", "import"];
     expect(purposes.filter((purpose) => admits(target, purpose))).toEqual([]);
-    const others: Purpose[] = ["probe", "enrich", "star_history", "revoke"];
+    // `reconcile` is the only job that can find the permissions correct again.
+    const others: Purpose[] = ["reconcile", "probe", "enrich", "star_history", "revoke"];
     expect(others.filter((purpose) => admits(target, purpose))).toEqual(others);
   });
 
@@ -649,7 +653,7 @@ describe("several failures at once", () => {
 describe("a test that cannot be made", () => {
   /** The sync gets the result that is no failure and no attempt, and the others go on. */
   async function expectNoResult(target: Breaker, result: Promise<unknown>) {
-    await expect(result).resolves.toBe("open");
+    await expect(result).resolves.toBe("not_tested");
     expect(admits(target)).toBe(true);
     expect(rows).toEqual([]);
     expect(lines.join()).toContain("A test of GitHub could not be made");
@@ -708,6 +712,8 @@ describe("a test that cannot be made", () => {
       await pass(45 * SECOND);
       await expectNoResult(target, result);
       expect(lines.join()).toContain("deadline");
+      // So nothing of it leaves later.
+      expect(requests.every((request) => request.signal?.aborted)).toBe(true);
 
       late.reject(new Error("late"));
       await settled();

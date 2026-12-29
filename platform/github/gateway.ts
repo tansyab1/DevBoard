@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { Octokit } from "@octokit/core";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   OutboundError,
   type OutboundErrorCode,
@@ -26,12 +26,13 @@ import {
   type RestRequest,
   type Suspicion,
   SYNC_PURPOSES,
+  FREE_ROUTE,
   type Unchanged,
 } from "./contract";
+import { ruleOf, isOutageFailure } from "./failures";
 import { createPauseRecorder, createProbe } from "./probe";
 import {
   graphqlErrorTypes,
-  rateLimitSchema,
   readLimitNumbers,
   readNextPage,
   readRateLimitHit,
@@ -42,37 +43,12 @@ import { TokenError, type InstallationTokens } from "./tokens";
 import { conditionalHeaders, readValidator } from "./validators";
 
 export * from "./contract";
+export { isOutageFailure } from "./failures";
 
 // --- Rules ---------------------------------------------------------------------------------------
 
-interface FailureRule {
-  /** A code, or the status of a `5xx`. */
-  readonly failure: GatewayErrorCode | number;
-  readonly isRetried: boolean;
-}
-
-/**
- * The failures that can be an outage of GitHub (R-032), and which of them are retried (NR-005). The first
- * row that fits decides. Every other failure is an answer of GitHub, and is never retried.
- */
-const OUTAGE_FAILURES: readonly FailureRule[] = [
-  { failure: "network", isRetried: true },
-  { failure: 502, isRetried: true },
-  { failure: 503, isRetried: true },
-  { failure: 504, isRetried: true },
-  { failure: "server_error", isRetried: false },
-  { failure: "timeout", isRetried: false },
-];
 const MAX_RETRIES = 2;
 const FIRST_RETRY_MS = 1_000;
-
-const ruleOf = (error: unknown): FailureRule | undefined =>
-  error instanceof GatewayError
-    ? OUTAGE_FAILURES.find(({ failure }) => failure === error.code || failure === error.status)
-    : undefined;
-
-/** Whether a failure can be an outage: a network error, a timeout or a `5xx` (R-032). */
-export const isOutageFailure = (error: unknown): boolean => ruleOf(error) !== undefined;
 
 /** Doubles each time. The random half keeps requests that failed together from coming back together. */
 const retryDelay = (retry: number, random: number): number =>
@@ -87,9 +63,6 @@ const OUTBOUND_CODES: Readonly<Record<OutboundErrorCode, GatewayErrorCode>> = {
   not_allowed: "invalid_request",
   invalid_request: "invalid_request",
 };
-
-/** GitHub counts it on no limit. */
-const FREE_ROUTE = "GET /rate_limit";
 
 const REDIRECTION = 300;
 const NOT_MODIFIED = 304;
@@ -138,6 +111,8 @@ interface Call<T> {
   readonly headers: Readonly<Record<string, string>>;
   readonly isRead: boolean;
   readonly credential: string | undefined;
+  /** Called when the request leaves. */
+  readonly onSent?: () => void;
   /** Checks an answer that is a success, or a `304`. Fails with `GatewayError`. */
   readonly read: (received: Received) => T;
 }
@@ -240,6 +215,7 @@ async function send(
   const kept: { response?: Response; hasLeft: boolean } = { hasLeft: false };
   const fetch: OutboundFetch = async (url, init) => {
     kept.hasLeft = true;
+    call.onSent?.();
     kept.response = await outbound(url, init);
     return kept.response;
   };
@@ -355,13 +331,16 @@ function createTokenRefusal(tokens: InstallationTokens): (token: string) => void
 }
 
 /**
- * Stands for a failed request for a token in a test of the breaker (R-032 rule 10). The test repeats it,
- * and so asks for a token again. The rest of it is free.
+ * Stands for a failed request for a token in a test of the breaker (R-032 rule 10). It is never sent as it
+ * is: the test asks for a token again, and only the answer to that counts.
  */
+const TOKEN_ROUTE = "POST /app/installations/{installation_id}/access_tokens";
 const TOKEN_TEST: RestRequest = {
-  route: FREE_ROUTE,
+  route: TOKEN_ROUTE,
+  // `tokens` knows the installation. A route without its value would be refused.
+  parameters: { installation_id: "unknown" },
   purpose: "reconcile",
-  schema: rateLimitSchema,
+  schema: z.unknown(),
 };
 
 /**
@@ -401,9 +380,15 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
   const budget = parts.createBudget({ ...options, pauses });
   const probe = parts.createProbe({
     ...options,
-    send: (request) => {
+    send: async (request, onSent) => {
       const once = { ...request, purpose: "probe", mayRetry: false } as const;
-      return isRest(once) ? rest(once) : graphql(once);
+      try {
+        const call = isRest(once) ? restCall(once) : graphqlCall(once);
+        if (call.route === TOKEN_ROUTE) return void (await tokenFor(call, clock.now()));
+        return await run<unknown>({ ...call, onSent });
+      } catch (error) {
+        throw withoutApp(error, once);
+      }
     },
   });
   const breaker = parts.createBreaker({ ...options, pauses, probe });
@@ -435,16 +420,22 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
   async function examine(error: unknown, purpose: Purpose, suspicion: Suspicion): Promise<unknown> {
     if (!isOutageFailure(error) || !SYNC_PURPOSES.has(purpose)) return error;
     const result = await breaker.test(suspicion);
-    return result === "open" ? new GatewayError("github_unavailable") : error;
+    if (result === "closed") return error;
+    return new GatewayError(result === "open" ? "github_unavailable" : "not_tested");
   }
 
   /** The token for one attempt. It is asked for before the reservation, as a request of its own. */
-  async function tokenFor({ credential, info }: Call<unknown>, failedAt: number): Promise<string> {
+  async function tokenFor(
+    { request, credential, info }: Call<unknown>,
+    failedAt: number,
+  ): Promise<string> {
     if (credential !== undefined) return credential;
     // A sync asks for no token during an outage. A test request does: without one, it would never end.
     if (!breaker.admit(info)) throw new GatewayError("github_unavailable");
     const admission = await budget.admitToken?.();
     if (admission?.isGranted === false) throw refusalOf(admission);
+    // It can have come during the wait for the database.
+    request.signal?.throwIfAborted();
     try {
       return await tokens.get();
     } catch (error) {

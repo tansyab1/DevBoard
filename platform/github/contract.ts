@@ -111,8 +111,10 @@ export type GatewayErrorCode =
   | "no_budget"
   /** GitHub's limit: in this answer, or in an earlier one, and then nothing was sent. */
   | "rate_limited"
-  /** The breaker is open, or its test of this failure got no answer or could not be made. */
+  /** The breaker is open: this failure, or an earlier one, got no answer in its test either. */
   | "github_unavailable"
+  /** It can be an outage or not: the test of this failure could not be made. The breaker stays as it is. */
+  | "not_tested"
   | "network"
   | "timeout"
   /** `5xx` */
@@ -135,6 +137,7 @@ const CODES_WITHOUT_APP: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCod
   "no_budget",
   "rate_limited",
   "github_unavailable",
+  "not_tested",
   "token_refused",
 ]);
 
@@ -151,8 +154,8 @@ export class GatewayError extends Error {
   readonly errorTypes: readonly string[];
   /**
    * Whether it counts as a failure of the app that was asked for (R-032). `no_budget`, `rate_limited`,
-   * `github_unavailable` and `token_refused` do not. Neither does a failure of a request without a repository, such as one for
-   * a token (rule 10), or of one that is no sync request (rule 11).
+   * `github_unavailable`, `not_tested` and `token_refused` do not. Neither does a failure of a request without
+   * a repository, such as one for a token (rule 10), or of one that is no sync request (rule 11).
    */
   readonly isAppFailure: boolean;
 
@@ -175,6 +178,9 @@ export class GatewayError extends Error {
 }
 
 // --- Parts ---------------------------------------------------------------------------------------
+
+/** GitHub counts it on no limit. */
+export const FREE_ROUTE = "GET /rate_limit";
 
 /** What the parts may know about a request. */
 export interface RequestInfo {
@@ -234,6 +240,8 @@ export interface Suspicion {
   readonly failedAt: number;
 }
 
+export type TestEnd = "closed" | "open" | "not_tested";
+
 /** Tells an outage of GitHub from a broken repository (R-032). */
 export interface Breaker {
   /**
@@ -242,10 +250,11 @@ export interface Breaker {
    */
   readonly admit: (request: RequestInfo) => boolean;
   /**
-   * A sync request got no answer, also not to its retries. `open`: the test got none either, or it could
-   * not be made, and then the breaker can still be closed. In both cases it is no failure of the app.
+   * A sync request got no answer, also not to its retries. `open`: the test got none either, or a pause
+   * began meanwhile. `not_tested`: nobody could be asked, and there is no pause. Both are no failure of the
+   * app.
    */
-  readonly test: (suspicion: Suspicion) => Promise<"closed" | "open">;
+  readonly test: (suspicion: Suspicion) => Promise<TestEnd>;
 }
 
 /** An app that a test could ask. The breaker chooses the healthy ones. */
@@ -257,9 +266,12 @@ export type ProbeApp = Repository &
 /** Sends the test requests of the breaker, once and without retries. */
 export interface Probe {
   readonly apps: () => Promise<readonly ProbeApp[]>;
-  /** The same request for another repository, or without one, again. `true`: GitHub answered. */
+  /**
+   * The same request for another repository, or without one, again. `true`: GitHub answered. Fails if nobody
+   * could be asked. The signal of the request, or the one here, ends it.
+   */
   readonly ask: (request: GithubRequest, repository?: Repository) => Promise<boolean>;
-  readonly askRateLimit: () => Promise<boolean>;
+  readonly askRateLimit: (signal?: AbortSignal) => Promise<boolean>;
 }
 
 /** Writes `sync_pauses`. */
@@ -294,8 +306,11 @@ export interface PartOptions {
 export type CreatePauseRecorder = (options: PartOptions) => PauseRecorder;
 export type CreateProbe = (
   options: PartOptions & {
-    /** Sends a request once, always as `probe`, so that its failure starts no test. */
-    readonly send: (request: GithubRequest) => Promise<unknown>;
+    /**
+     * Sends a request once, always as `probe`, so that its failure starts no test. `onSent` is called when
+     * it leaves, after the token and the budget.
+     */
+    readonly send: (request: GithubRequest, onSent?: () => void) => Promise<unknown>;
   },
 ) => Probe;
 export type CreateBudget = (options: PartOptions & { readonly pauses: PauseRecorder }) => Budget;

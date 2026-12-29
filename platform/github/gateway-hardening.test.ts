@@ -14,14 +14,14 @@ import {
   isOutageFailure,
   type Breaker,
   type Budget,
-  type GithubRequest,
   type GraphqlRequest,
   type Outcome,
+  type PauseRecorder,
   type RequestInfo,
   type RestRequest,
   type Suspicion,
 } from "./gateway";
-import { createPauseRecorder, createProbe } from "./probe";
+import { createProbe } from "./probe";
 import { createInstallationTokens, TokenError, type InstallationTokens } from "./tokens";
 
 const NOW = Date.parse("2026-12-29T12:00:00Z");
@@ -29,6 +29,10 @@ const DAY = 86_400_000;
 /** Stands for a text of GitHub. */
 const MARKER = "marker-private-text";
 const HIT = { kind: "secondary", retryAt: null } as const;
+/** Of the only request that stands for another one, and is never sent itself (R-032 rule 10). */
+const TOKEN_ROUTE = "POST /app/installations/{installation_id}/access_tokens";
+const stored = () => Promise.resolve();
+const PAUSES: PauseRecorder = { started: stored, becamePartial: stored, ended: stored };
 const REPOSITORY = { owner: "demo-owner", name: "a-name" };
 
 let fake: FakeGithub;
@@ -69,7 +73,7 @@ function gateway() {
     onResume: () => {},
   };
   return createGateway(options, {
-    createPauseRecorder,
+    createPauseRecorder: () => PAUSES,
     createProbe: (parts) => {
       sendProbe = parts.send;
       return createProbe(parts);
@@ -286,7 +290,7 @@ describe("a token request that fails", () => {
     expect(tokens.get).toHaveBeenCalledTimes(1);
     expect(steps).toEqual([]);
     // Without a repository, so the breaker repeats it: that asks for the token once more.
-    expect(suspicions).toMatchObject([{ failedAt: NOW, request: { route: "GET /rate_limit" } }]);
+    expect(suspicions).toMatchObject([{ failedAt: NOW, request: { route: TOKEN_ROUTE } }]);
     expect(suspicions[0]?.request.repository).toBeUndefined();
   });
 
@@ -376,7 +380,7 @@ describe("a token request that fails", () => {
     expect(get).toHaveBeenCalledTimes(2);
     expect(attempts).toHaveLength(1);
     expect(passed).toBeGreaterThan(0);
-    expect(suspicions).toMatchObject([{ failedAt: NOW, request: { route: "GET /rate_limit" } }]);
+    expect(suspicions).toMatchObject([{ failedAt: NOW, request: { route: TOKEN_ROUTE } }]);
   });
 
   test("only a failure of the request itself counts for the app", () => {
@@ -703,7 +707,7 @@ describe("a pause while the token expires, with the real breaker and the real to
         }),
       },
       {
-        createPauseRecorder,
+        createPauseRecorder: () => PAUSES,
         createBudget: () => ({
           reserve: () => Promise.resolve({ isGranted: true, settle: () => Promise.resolve() }),
         }),
@@ -717,20 +721,10 @@ describe("a pause while the token expires, with the real breaker and the real to
             },
           };
         },
-        // What T-153 has to build.
-        createProbe: ({ send }) => {
-          const ask = (request: GithubRequest) =>
-            send(request).then(
-              () => true,
-              (error: unknown) => !isOutageFailure(error),
-            );
-          return {
-            apps: () => Promise.resolve([APP, { ...APP, appId: "another", name: "other" }]),
-            ask: (request, repository = request.repository) =>
-              ask({ ...request, ...(repository && { repository }) }),
-            askRateLimit: () => ask(read({ route: "GET /rate_limit" })),
-          };
-        },
+        createProbe: (parts) => ({
+          ...createProbe(parts),
+          apps: () => Promise.resolve([APP, { ...APP, appId: "another", name: "other" }]),
+        }),
       },
     );
   }
@@ -795,6 +789,12 @@ describe("a pause while the token expires, with the real breaker and the real to
     fake.control.clearFaults();
     await runTest();
     await vi.waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+    expect(
+      fake.control
+        .requests({})
+        .map(({ path }) => path)
+        .join(),
+    ).not.toContain("unknown");
     await expect(one.rest(read({ route: "GET /rate_limit" }))).resolves.toBeDefined();
   });
 });

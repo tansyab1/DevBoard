@@ -2,6 +2,8 @@ import type { KeyObject } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Config } from "@/platform/config";
 import type { Database } from "@/platform/db";
+import type { GithubGateway } from "@/platform/github/gateway";
+import type { InstallationTokens } from "@/platform/github/tokens";
 import type { Jobs } from "@/platform/jobs";
 import type { Logger } from "@/platform/logging";
 import type { TickClock } from "./tick-clock";
@@ -28,6 +30,10 @@ export interface WorkerContext {
   /** The private key of the GitHub App. */
   readonly appKey: KeyObject;
   readonly database: Database;
+  /** The only one of the process: its breaker and its pace are in memory. */
+  readonly gateway: GithubGateway;
+  /** The only memory for tokens, so that `drop()` reaches each of them. The gateway asks it for them. */
+  readonly tokens: InstallationTokens;
   readonly jobs: Jobs;
   readonly ticks: TickClock;
   readonly clock: Clock;

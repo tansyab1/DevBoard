@@ -32,8 +32,9 @@ groups:
 
       # The age leaves out the time of pauses: rate limits, outages of GitHub and stops of the worker. What DevBoard's
       # own budget delays counts. For long pauses there is DevBoardNoSync.
+      # `last_over_time` bridges a failed scrape and a restart, which would otherwise start the 10 minutes again.
       - alert: DevBoardSyncOld
-        expr: max(sync_age_seconds_max{job="devboard-worker"}) > 1800
+        expr: max(last_over_time(sync_age_seconds_max{job="devboard-worker"}[10m])) > 1800
         for: 10m
         labels:
           severity: warning
@@ -57,6 +58,8 @@ groups:
             Look for a pause in the Sync center, for an outage at githubstatus.com, and for restarts in the logs of
             `worker`.
 
+      # With few apps, one failure in an hour is more than 10% and fires. To hear only of 3 or more, add this (`increase` is not a whole number):
+      #   and sum(increase(sync_failures_total{job="devboard-worker"}[1h])) > 2.5
       - alert: DevBoardSyncFailures
         expr: >-
           sum(increase(sync_failures_total{job="devboard-worker"}[1h]))
@@ -92,9 +95,9 @@ groups:
             Look at the connection in the settings: the access may be revoked or suspended. With 5xx, look at
             githubstatus.com.
 
-      # Needs a blackbox exporter, see above.
+      # Needs a blackbox exporter, see above. One or two failed scrapes of it do not start the 5 minutes again.
       - alert: DevBoardWebNotReady
-        expr: probe_success{job="devboard-readyz"} == 0
+        expr: last_over_time(probe_success{job="devboard-readyz"}[3m]) == 0
         for: 5m
         labels:
           severity: critical

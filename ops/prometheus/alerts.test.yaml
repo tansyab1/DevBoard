@@ -61,6 +61,43 @@ tests:
       - { expr: *firing, eval_time: 29m }
       - { expr: *firing, eval_time: 31m }
 
+  # A failed scrape ends every series, which "stale" stands for.
+  - name: an old sync fires also if the worker is down for 1 minute of every 8
+    interval: 1m
+    input_series:
+      - series: 'up{job="devboard-worker"}'
+        values: 1x6 0 1x6 0 1x6 0 1x6 0 1x6 0 1x6 0
+      - series: 'sync_age_seconds_max{job="devboard-worker"}'
+        values: 7200x6 stale 7200x6 stale 7200x6 stale 7200x6 stale 7200x6 stale 7200x6 stale
+    promql_expr_test:
+      - { expr: *firing, eval_time: 9m }
+      - expr: *firing
+        eval_time: 10m
+        exp_samples: &sync_old [{ labels: '{alertname="DevBoardSyncOld"}', value: 1 }]
+      - { expr: *firing, eval_time: 31m, exp_samples: *sync_old }
+      - { expr: *firing, eval_time: 40m, exp_samples: *sync_old }
+  - name: an old sync fires also if one scrape in ten fails
+    interval: 1m
+    input_series:
+      - series: 'up{job="devboard-worker"}'
+        values: 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0
+      - series: 'sync_age_seconds_max{job="devboard-worker"}'
+        values: 7200x8 stale 7200x8 stale 7200x8 stale 7200x8 stale 7200x8 stale
+    promql_expr_test:
+      - { expr: *firing, eval_time: 19m, exp_samples: *sync_old }
+      - { expr: *firing, eval_time: 45m, exp_samples: *sync_old }
+  - name: a new value after a gap ends it at once
+    interval: 1m
+    input_series:
+      - series: 'up{job="devboard-worker"}'
+        values: 1x8 0 1x20
+      - series: 'sync_age_seconds_max{job="devboard-worker"}'
+        values: 7200x8 stale 60x20
+    promql_expr_test:
+      - { expr: *firing, eval_time: 9m }
+      - { expr: *firing, eval_time: 10m }
+      - { expr: *firing, eval_time: 20m }
+
   # DevBoardNoSync. The metric of the age leaves out the time of a pause, so it stays low in these cases.
   - name: a pause that is open for 2 hours
     interval: 1m
@@ -137,6 +174,18 @@ tests:
         values: 0+2x60
       - { series: 'sync_failures_total{job="devboard-worker", trigger="scheduled"}', values: 0x60 }
       - { series: 'sync_failures_total{job="devboard-worker", trigger="manual"}', values: 0+1x60 }
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 60m
+        exp_samples: [{ labels: '{alertname="DevBoardSyncFailures"}', value: 1 }]
+  - name: one failure of four in an hour is more than 10%, also in a small instance
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0x14 1x14 2x14 3x9 4x10
+      - series: 'sync_failures_total{job="devboard-worker", trigger="scheduled"}'
+        values: 0x29 1x40
     promql_expr_test:
       - expr: *firing
         eval_time: 60m
@@ -237,6 +286,28 @@ tests:
       - expr: *firing
         eval_time: 17m
         exp_samples: [{ labels: '{alertname="DevBoardWebNotReady"}', value: 1 }]
+  - name: /readyz fails, and so does one scrape of the exporter
+    interval: 1m
+    input_series:
+      - series: 'up{job="devboard-worker"}'
+        values: 1x20
+      - series: 'probe_success{job="devboard-readyz"}'
+        values: 0x2 stale 0x15
+    promql_expr_test:
+      - { expr: *firing, eval_time: 4m }
+      - expr: *firing
+        eval_time: 5m
+        exp_samples: [{ labels: '{alertname="DevBoardWebNotReady"}', value: 1 }]
+  - name: two failures and then no exporter any more are quiet
+    interval: 1m
+    input_series:
+      - series: 'up{job="devboard-worker"}'
+        values: 1x20
+      - series: 'probe_success{job="devboard-readyz"}'
+        values: 0x1 stale
+    promql_expr_test:
+      - { expr: *firing, eval_time: 5m }
+      - { expr: *firing, eval_time: 7m }
 
   # DevBoardBackupOld. The clock of these tests starts at 0, and 26 hours are 1560 minutes.
   - name: the last backup is older than 26 hours

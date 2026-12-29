@@ -412,7 +412,7 @@ describe("a deletion that waits", () => {
       () => MODES["key share"](app, async (transaction) => void (await addSession(transaction))),
     ];
     const ends = await Promise.allSettled(
-      Array.from({ length: 40 }, (_, index) => kinds[index % kinds.length]?.()),
+      Array.from({ length: 8 }, () => kinds).flatMap((round) => round.map((start) => start())),
     );
     expect(ends.filter(({ status }) => status === "rejected")).toEqual([]);
     expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION + 8);

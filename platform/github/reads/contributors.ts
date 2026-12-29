@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { GithubGateway } from "../gateway";
 import { noContentSchema } from "../schemas";
 import { count, personFields, toPerson, type Person } from "./fields";
-import { PAGE_SIZE, readPages, requestOptions, type ReadOptions } from "./pages";
+import { readPages, requestOptions, type ReadOptions } from "./pages";
 
 /** R-024: above that, the tab shows "500+". */
 const MOST_PAGES = 5;
@@ -36,7 +36,6 @@ export async function readContributors(
   const request = {
     ...requestOptions(options),
     route: "GET /repos/{owner}/{repo}/contributors",
-    parameters: { per_page: PAGE_SIZE },
     schema: listSchema,
   } as const;
   const { items, isComplete } = await readPages(gateway, request, MOST_PAGES);

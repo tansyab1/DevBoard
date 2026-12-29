@@ -1,18 +1,35 @@
 import type * as Processes from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { MAX_HTML_BYTES } from "./pipeline";
-import { LIMITS, MAX_ANSWER_BYTES, renderInThread, threadFile } from "./thread";
+import { afterAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import {
+  LIMITS,
+  MAX_ANSWER_BYTES,
+  MAX_HTML_BYTES,
+  processSeconds,
+  renderInThread,
+  threadFile,
+} from "./thread";
 
 const children = vi.hoisted((): Processes.ChildProcess[] => []);
+/** Stands in for the shell when a test needs a system that gives no process. */
+const shell = vi.hoisted(() => ({ missing: false }));
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof Processes>();
   const spawn = (command: string, args: string[], options: Processes.SpawnOptions) => {
-    const child = original.spawn(command, args, options);
+    const child = original.spawn(shell.missing ? "/missing" : command, args, options);
     children.push(child);
     return child;
   };
@@ -161,6 +178,32 @@ describe("the answer", () => {
     expect(MAX_ANSWER_BYTES).toBeLessThan(32 * 1_024 * 1_024);
   });
 
+  test("larger than a pipe, in several parts that cut characters, arrives exactly", async () => {
+    const text = "aé€😀".repeat(30_000);
+    const thread = running(
+      `const { stdout } = process;
+       const bytes = Buffer.from(JSON.stringify({ ok: true, html: "aé€😀".repeat(30_000) }));
+       // No number of bytes that a character or the repeated text has.
+       for (let at = 0; at < bytes.length; at += 9_973) {
+         await new Promise((done) => stdout.write(bytes.subarray(at, at + 9_973), done));
+         await new Promise((done) => setTimeout(done, 1));
+       }`,
+    );
+    const result = await renderInThread("", FILE, PATIENT, thread);
+    expect(Buffer.byteLength(text)).toBeGreaterThan(4 * 65_536);
+    // Not `toEqual`, which would print all of it.
+    expect(result.ok && result.html === text).toBe(true);
+  });
+
+  test("with HTML over the limit is a failure, and with exactly the limit it is none", async () => {
+    // Two bytes for each "é", so a count of characters would let both through.
+    const ofBytes = (bytes: number) =>
+      running(`${ANSWER} answer("a".repeat(${bytes % 2}) + "é".repeat(${Math.floor(bytes / 2)}));`);
+    const least = await renderInThread("", FILE, PATIENT, ofBytes(MAX_HTML_BYTES));
+    expect(least.ok && Buffer.byteLength(least.html)).toBe(MAX_HTML_BYTES);
+    expect(await renderInThread("", FILE, PATIENT, ofBytes(MAX_HTML_BYTES + 1))).toEqual(FAILED);
+  });
+
   test("a child that floods its output is ended, and little of it is kept", async () => {
     const thread = running(
       `const part = Buffer.alloc(65_536, 32);
@@ -203,6 +246,16 @@ describe("a child that fails", () => {
     expect(end()).toEqual({ exitCode: null, signalCode: "SIGKILL" });
   });
 
+  test("a pipe that something else still holds is closed at the end", async () => {
+    const thread = running(
+      `import { spawn } from "node:child_process";
+       spawn("/bin/sleep", ["10"], { stdio: ["ignore", "inherit", "ignore"], detached: true });
+       setInterval(() => {}, 1_000);`,
+    );
+    await renderInThread("", FILE, { ...PATIENT, timeMs: 2 * SECOND }, thread);
+    expect(children.at(-1)?.stdout?.destroyed).toBe(true);
+  });
+
   test("the next parse works", async () => {
     expect(await renderInThread("", FILE, SMALL, running(ENDLESS_LIST))).toEqual(FAILED);
     expect(await renderInThread("*hi*", FILE, PATIENT)).toEqual(HI);
@@ -225,7 +278,8 @@ describe("a child that fails", () => {
   });
 
   test("a process that cannot start gives a code", async () => {
-    vi.spyOn(process, "execPath", "get").mockReturnValue(join(folder, "missing"));
+    shell.missing = true;
+    onTestFinished(() => void (shell.missing = false));
     expect(await renderInThread("", FILE, PATIENT)).toEqual(FAILED);
     expect(children.at(-1)?.pid).toBeUndefined();
   });
@@ -309,12 +363,65 @@ describe("a program that parses", () => {
   );
 });
 
+describe("the bound for a parse that nobody ends", () => {
+  test("is four seconds of processor time for each second of the limit", () => {
+    expect(processSeconds(LIMITS.timeMs)).toBe(20);
+    expect(processSeconds(1)).toBe(1);
+  });
+
+  test("ends the child without its parent, and counts as a failure", async () => {
+    // The clock of this process never ends it here, and this child watches nothing.
+    vi.spyOn(globalThis, "setTimeout").mockImplementationOnce(
+      () => setImmediate(() => {}) as never,
+    );
+    const result = await renderInThread(
+      "",
+      FILE,
+      { ...PATIENT, timeMs: 500 },
+      running("for (;;);"),
+    );
+    expect(result).toEqual(FAILED);
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGKILL" });
+  });
+});
+
 describe("the address of the child's file", () => {
-  test("is beside the bundle in the build", () => {
-    expect(threadFile("file:///app/dist/worker/main.js")).toEqual({
-      url: new URL("file:///app/dist/worker/render.worker.js"),
-      execArgv: [],
+  test("is beside the bundle in the build, and the child may read only what it loads", () => {
+    expect(threadFile("file:///my%20app/dist/worker/main.js")).toEqual({
+      url: new URL("file:///my%20app/dist/worker/render.worker.js"),
+      execArgv: [
+        "--permission",
+        "--allow-fs-read=/my app/dist/worker/*",
+        "--allow-fs-read=/my app/node_modules/*",
+        "--allow-fs-read=/my app/package.json",
+      ],
     });
+  });
+
+  test("packages behind a link may be read under both names", () => {
+    mkdirSync(join(folder, "real/node_modules"), { recursive: true });
+    mkdirSync(join(folder, "linked"));
+    symlinkSync(join(folder, "real/node_modules"), join(folder, "linked/node_modules"));
+    const main = pathToFileURL(join(folder, "linked/dist/worker/main.js"));
+    expect(threadFile(main.href).execArgv).toEqual([
+      "--permission",
+      `--allow-fs-read=${folder}/linked/dist/worker/*`,
+      `--allow-fs-read=${folder}/linked/node_modules/*`,
+      `--allow-fs-read=${folder}/real/node_modules/*`,
+      `--allow-fs-read=${folder}/linked/package.json`,
+    ]);
+  });
+
+  test("with the permission model there is no pipe for a watcher, which could not run", async () => {
+    const thread = running(
+      `${ANSWER} import { fstatSync } from "node:fs";
+       const isOpen = (fd) => { try { return fstatSync(fd).isSocket(); } catch { return false; } };
+       answer(JSON.stringify([isOpen(1), isOpen(3)]));`,
+    );
+    const allowed = `--allow-fs-read=${folder}/*`;
+    const execArgv = ["--permission", allowed];
+    const result = await renderInThread("", FILE, PATIENT, { ...thread, execArgv });
+    expect(told(result)).toEqual([true, false]);
   });
 
   test("is the source in development, which tsx loads", () => {

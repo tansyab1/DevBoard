@@ -78,6 +78,22 @@ const answerWith = (kind: string, status: number, body?: unknown) =>
 const issues = (count: number, more: object = {}) =>
   Array.from({ length: count }, (_, index) => ({ title: `Issue ${index + 1}`, ...more }));
 
+/** The gateway, with something that happens at GitHub after this many answers. */
+const changedAfter = (answers: number, change: () => void): GithubGateway => {
+  let left = answers;
+  const rest = async (request: Parameters<GithubGateway["rest"]>[0]) => {
+    const answer = await gateway.rest(request);
+    if (--left === 0) change();
+    return answer;
+  };
+  return { ...gateway, rest } as GithubGateway;
+};
+/** 60 of these are more than the 10 MB that one answer may have. */
+const LONG_BODY = "漢".repeat(65_536);
+const places = () =>
+  requests().map(({ query }) => [Number(query.per_page), Number(query.page ?? 1)]);
+const smallPages = (first: number) => Array.from({ length: 10 }, (_, index) => [10, first + index]);
+
 describe("repository", () => {
   const read = (more: object = {}) => readRepository(gateway, { ...target, repositoryId, ...more });
 
@@ -127,10 +143,30 @@ describe("repository", () => {
 
     const error = await failureOf(read());
 
-    // The same code as for a repository that is gone: both end in `installation-reconcile`.
-    expect(error).toMatchObject({ code: "not_found", status: undefined });
+    // The same as for a repository that is gone: a failed sync of the app, and then `installation-reconcile`.
+    expect(error).toMatchObject({ code: "not_found", status: undefined, isAppFailure: true });
     expect(inspect(error) + lines.join()).not.toContain(MARKER);
   });
+
+  test.each(["scheduled", "webhook", "manual", "import", "reconcile"] as const)(
+    "another ID counts for the app in a sync request: %s",
+    async (purpose) => {
+      expect(await failureOf(read({ purpose, repositoryId: 1 }))).toMatchObject({
+        code: "not_found",
+        isAppFailure: true,
+      });
+    },
+  );
+
+  test.each(["enrich", "star_history", "probe", "revoke"] as const)(
+    "another ID does not count for the app in any other request: %s",
+    async (purpose) => {
+      expect(await failureOf(read({ purpose, repositoryId: 1 }))).toMatchObject({
+        code: "not_found",
+        isAppFailure: false,
+      });
+    },
+  );
 
   test("a deleted repository is not found", async () => {
     fake.control.removeRepository({ id: repositoryId });
@@ -251,6 +287,37 @@ describe("issues and pull requests", () => {
     expect(error).toMatchObject({ code: "server_error", isAppFailure: true });
   });
 
+  test("a page that is too large is read again in smaller ones, and nothing is missing or doubled", async () => {
+    const long = issues(60, { body: LONG_BODY });
+    fake.control.putContent({
+      repository: repositoryId,
+      items: [...issues(130), ...long, ...issues(15)],
+    });
+
+    const read = await readItems(gateway, { ...target, state: "open" });
+
+    expect(read.issues.map(({ number }) => number)).toEqual(
+      Array.from({ length: 205 }, (_, index) => index + 1),
+    );
+    expect(read.isComplete).toBe(true);
+    expect(places()).toEqual([[100, 1], [100, 2], ...smallPages(11), [100, 3]]);
+  });
+
+  test("the first and only page can be too large", async () => {
+    fake.control.putContent({ repository: repositoryId, items: issues(60, { body: LONG_BODY }) });
+    const read = await readItems(gateway, { ...target, state: "open" });
+    expect(read.issues).toHaveLength(60);
+    expect(read.isComplete).toBe(true);
+    expect(places()).toEqual([[100, 1], ...smallPages(1).slice(0, 6)]);
+  });
+
+  test("another answer that cannot be used is not read again", async () => {
+    answerWith("issue_list", 200, { wrong: true });
+    const error = await failureOf(readItems(gateway, { ...target, state: "open" }));
+    expect(error.code).toBe("invalid_response");
+    expect(requests()).toHaveLength(1);
+  });
+
   test("the author, the start and the number of pages can be limited", async () => {
     const at = "2026-12-05T10:00:00Z";
     fake.control.putContent({
@@ -352,6 +419,23 @@ describe("releases", () => {
   });
 });
 
+test("releases that are too large together are read one by one, without a validator", async () => {
+  const releases = Array.from({ length: 12 }, (_, index) => ({
+    tag: `v${index + 1}`,
+    createdAt: `2026-12-${String(index + 1).padStart(2, "0")}T10:00:00Z`,
+    body: "x".repeat(MAX_SOURCE_BYTES + 1),
+  }));
+  fake.control.putContent({ repository: repositoryId, releases });
+
+  const read = await readReleases(gateway, target);
+
+  expect(read).toMatchObject({ isChanged: true, validator: NO_VALIDATOR });
+  expect(read.isChanged && read.data.map(({ tag }) => tag)).toEqual(
+    [12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map((number) => `v${number}`),
+  );
+  expect(places()).toEqual([[10, 1], ...smallPages(1).map(([, page]) => [1, page])]);
+});
+
 describe("milestones", () => {
   test("gives the open ones with their numbers of issues", async () => {
     fake.control.putContent({
@@ -418,6 +502,20 @@ describe("milestones", () => {
       expect(read).toMatchObject({ validator: { etag: expect.any(String) as string } });
     else expect(read).toMatchObject({ validator: NO_VALIDATOR });
   });
+});
+
+test("milestones that are too large together are read in smaller pages, without a validator", async () => {
+  const milestones = Array.from({ length: 101 }, (_, index) => ({
+    title: `M${index}`,
+    ...(index < 60 && { description: LONG_BODY }),
+  }));
+  fake.control.putContent({ repository: repositoryId, milestones });
+
+  const read = await readMilestones(gateway, target);
+
+  expect(read).toMatchObject({ isChanged: true, validator: NO_VALIDATOR });
+  expect(new Set(read.isChanged ? read.data.map(({ number }) => number) : []).size).toBe(101);
+  expect(places()).toEqual([[100, 1], ...smallPages(1), [100, 2]]);
 });
 
 describe("contents", () => {
@@ -535,6 +633,47 @@ describe("repositories of the installation", () => {
       { query: { page: "2" } },
       { query: { page: "3" } },
     ]);
+  });
+
+  const load = (count: number) =>
+    fake.control.load({
+      repositories: Array.from({ length: count }, (_, index) => ({
+        id: index + 1,
+        name: `app-${index}`,
+      })),
+    });
+
+  test("a repository that is on no page, because another one left, makes the list incomplete", async () => {
+    load(201);
+    const during = changedAfter(1, () => fake.control.removeRepository({ id: 1 }));
+
+    const found = await readInstallationRepositories(during, { purpose: "reconcile" });
+
+    // Still granted, but now it is on the first page, which was read before.
+    expect(found.repositories.map(({ id }) => id)).not.toContain(101);
+    // As many as the last page counts, so only the count of the first page tells it.
+    expect(found.repositories).toHaveLength(200);
+    expect(found.isComplete).toBe(false);
+  });
+
+  test("a repository that comes during the read makes the list incomplete", async () => {
+    load(101);
+    const during = changedAfter(1, () => fake.control.putRepository({ name: "new" }));
+    const found = await readInstallationRepositories(during, { purpose: "reconcile" });
+    expect(found.repositories).toHaveLength(102);
+    expect(found.isComplete).toBe(false);
+  });
+
+  test("one 502 is repeated, and the list is complete", async () => {
+    fake.control.addFault({
+      match: { kind: "repository_list" },
+      effect: { type: "answer", status: 502 },
+      times: 1,
+    });
+    const found = await read();
+    expect(found.repositories).toHaveLength(3);
+    expect(found.isComplete).toBe(true);
+    expect(requests()).toHaveLength(2);
   });
 
   test("an installation without repositories gives an empty, complete list", async () => {

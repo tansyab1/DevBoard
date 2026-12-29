@@ -1,16 +1,18 @@
 import { z } from "zod";
 import { allowedAvatar, githubPage } from "@/lib/github-addresses";
+import type { Repository } from "../gateway";
 
 /*
  * The fields of GitHub's answers. Names, texts and addresses in them come from strangers. A value of the
  * wrong form fails the whole answer, because DevBoard cannot say what it means; an address that it must not
- * show only becomes `null`. The limits are far above those of GitHub, and are there to bound what is stored.
+ * show only becomes `null`, or one that DevBoard builds. The limits are far above those of GitHub, and are there to bound what is stored.
  */
 
 const LONGEST_NAME = 100;
 const LONGEST_TITLE = 1_024;
 const LONGEST_TEXT = 10_000;
 const LONGEST_ADDRESS = 2_048;
+const GITHUB = "https://github.com";
 
 /** PostgreSQL refuses a text with the character 0, and with it the whole sync. */
 export const storable = (text: string): string => text.replaceAll("\0", "\uFFFD");
@@ -34,10 +36,20 @@ export const repositoryName = z
   .max(LONGEST_NAME)
   .regex(/^(?!\.{1,2}$)[\w.-]+$/);
 
-/** An address on GitHub's own host, else `null`. */
-export const page = z
-  .string()
-  .transform((address) => (address.length > LONGEST_ADDRESS ? null : githubPage(address)));
+/**
+ * A page of GitHub about something in this repository. An address on another host is replaced by the one that
+ * DevBoard builds from the names and `path`.
+ */
+export function pageOf(
+  address: string,
+  { owner, name }: Pick<Repository, "owner" | "name">,
+  ...path: readonly (string | number)[]
+): string {
+  const found = address.length > LONGEST_ADDRESS ? null : githubPage(address);
+  // Half of a character, which JSON can hold, cannot be encoded.
+  const own = [owner, name, ...path].map((part) => encodeURIComponent(String(part).toWellFormed()));
+  return found ?? `${GITHUB}/${own.join("/")}`;
+}
 
 /** An address that somebody typed into a form. GitHub does not check it, and an empty one is common. */
 export const webAddress = z

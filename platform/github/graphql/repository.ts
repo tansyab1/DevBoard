@@ -87,7 +87,7 @@ export interface Page<T> {
   readonly next: string | null;
 }
 /** One page of a connection. A node that is `null` fails it: it could be anything. */
-export const pageOf = <T>(node: z.ZodType<T>) =>
+export const connectionPage = <T>(node: z.ZodType<T>) =>
   z
     .looseObject({ nodes: z.array(node), pageInfo: nextPlace })
     .transform(({ nodes, pageInfo }): Page<T> => ({ nodes, next: pageInfo }));

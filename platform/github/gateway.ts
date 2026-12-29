@@ -385,7 +385,6 @@ const REDIRECTION = 300;
 const NOT_MODIFIED = 304;
 const CLIENT_ERROR = 400;
 const UNAUTHORIZED = 401;
-const TOO_MANY_REQUESTS = 429;
 const SERVER_ERROR = 500;
 const CODES_BY_STATUS: Readonly<Partial<Record<number, GatewayErrorCode>>> = {
   [UNAUTHORIZED]: "unauthorized",
@@ -580,6 +579,12 @@ function outcomeOf(sent: Sent, call: Call<unknown>, now: number): Outcome {
   };
 }
 
+const limitError = (status: number, { retryAt }: RateLimitHit): GatewayError =>
+  new GatewayError("rate_limited", {
+    status,
+    expectedAt: retryAt === null ? undefined : new Date(retryAt),
+  });
+
 /** The token of the installation, and not a credential of the request. */
 const isTokenRefused = ({ credential }: Call<unknown>, status: number | undefined): boolean =>
   credential === undefined && status === UNAUTHORIZED;
@@ -590,10 +595,7 @@ type Result<T> = { readonly value: T } | { readonly error: unknown };
 function resultOf<T>(call: Call<T>, sent: Sent, hit: RateLimitHit | null): Result<T> {
   if (!sent.response) return sent;
   const { status } = sent.response;
-  if (hit) {
-    const expectedAt = hit.retryAt === null ? undefined : new Date(hit.retryAt);
-    return { error: new GatewayError("rate_limited", { status, expectedAt }) };
-  }
+  if (hit) return { error: limitError(status, hit) };
   if (isTokenRefused(call, status)) return { error: new GatewayError("token_refused", { status }) };
   const code = status === NOT_MODIFIED ? undefined : codeOf(status);
   if (code) return { error: new GatewayError(code, { status }) };
@@ -655,8 +657,6 @@ const TOKEN_TEST: RestRequest = {
 /**
  * The failure of a request for a token, if it says nothing about the connection. Everything else is
  * `undefined`: the caller must see a `TokenError` about the installation or its rights as it is.
- *
- * GitHub also answers `403` for a limit, but a `TokenError` does not say so.
  */
 function tokenFailure(error: unknown): GatewayError | undefined {
   const isAppFailure = false;
@@ -664,14 +664,11 @@ function tokenFailure(error: unknown): GatewayError | undefined {
     return new GatewayError(OUTBOUND_CODES[error.code], { cause: error, isAppFailure });
   }
   if (!(error instanceof TokenError) || error.status === undefined) return undefined;
-  const { status } = error;
-  if (status === TOO_MANY_REQUESTS) return new GatewayError("rate_limited", { status });
+  const { status, hit } = error;
+  if (hit) return limitError(status, hit);
   if (status < SERVER_ERROR) return undefined;
   return new GatewayError("server_error", { status, isAppFailure });
 }
-
-/** A `TokenError` says neither which limit it was nor how long to wait, so the pause without a time applies. */
-const TOKEN_HIT: RateLimitHit = { kind: "secondary", retryAt: null };
 
 const refusalOf = ({ reason, expectedAt }: Extract<Reservation, { isGranted: false }>) =>
   new GatewayError(reason === "budget" ? "no_budget" : "rate_limited", { expectedAt });
@@ -743,7 +740,7 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
     } catch (error) {
       const failure = tokenFailure(error);
       if (!failure) throw error;
-      if (failure.code === "rate_limited") await admission?.hitLimit(TOKEN_HIT);
+      if (error instanceof TokenError && error.hit) await admission?.hitLimit(error.hit);
       throw await examine(failure, info.purpose, { request: TOKEN_TEST, failedAt });
     }
   }

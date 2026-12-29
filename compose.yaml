@@ -92,7 +92,15 @@ services:
 
   worker:
     <<: *app
-    command: [node, --conditions=react-server, --enable-source-maps, dist/worker/main.js]
+    # Without the last flag SIGUSR1 opens an inspector, through which another process could run code here.
+    command:
+      [
+        node,
+        --conditions=react-server,
+        --enable-source-maps,
+        --disable-sigusr1,
+        dist/worker/main.js,
+      ]
     # It ends after 28 seconds at the latest. Docker would kill it after 10 (ADR-0004).
     stop_grace_period: 30s
     environment:

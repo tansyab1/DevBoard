@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { SanitisedHtml } from "@/lib/sanitised-html";
 import type { RepositoryFile } from "./links";
@@ -13,8 +14,23 @@ const SECOND_MS = 1_000;
 export const LIMITS = { timeMs: 5 * SECOND_MS, memoryMb: 512 };
 
 const MB = 1_024 * 1_024;
-/** The largest HTML, for which JSON needs up to six bytes for each of its own, and 1 MB to spare. */
-export const MAX_ANSWER_BYTES = 6 * 5 * MB + MB;
+/** A small source can repeat one long address many times. No document of 1 MB needs more than this. */
+export const MAX_HTML_BYTES = 5 * MB;
+/** JSON needs up to six bytes for each byte of the HTML. The rest of the answer fits in 1 MB. */
+export const MAX_ANSWER_BYTES = 6 * MAX_HTML_BYTES + MB;
+
+/** The memory management of V8 uses other processors beside the one of the parse. */
+const PROCESSORS = 4;
+/**
+ * The system ends a child that has used this much processor time, also when nobody is left to end it.
+ * In the container the end of the worker does that at once, because the worker is process 1.
+ */
+export const processSeconds = (timeMs: number) => Math.ceil((PROCESSORS * timeMs) / SECOND_MS);
+/** Sets that bound and then becomes Node, with the same process number. `env -i` drops what sh adds. */
+const BOUNDED = 'ulimit -t "$1" && shift && exec env -i "$@"';
+
+/** Node's permission model. `render.worker.ts` looks for it too. */
+export const PERMISSION = "--permission";
 
 interface ThreadFile {
   readonly url: URL;
@@ -24,11 +40,29 @@ interface ThreadFile {
 /**
  * `pnpm build:worker` puts every `*.worker.ts` beside `main.js`. In development and in tests the
  * source runs, and the child does not inherit the loader for TypeScript.
+ *
+ * The built child may read what it loads, and nothing else: no write, no other file, no process, no
+ * thread and no addon. So the environment of this process and its secrets are out of reach. The network
+ * and signals to this process are not. Node does not call this a protection against malicious code. In
+ * development it is off, because the loader needs more.
  */
 export function threadFile(moduleUrl: string): ThreadFile {
-  return moduleUrl.endsWith(".ts")
-    ? { url: new URL("./render.worker.ts", moduleUrl), execArgv: ["--import", "tsx"] }
-    : { url: new URL("./render.worker.js", moduleUrl), execArgv: [] };
+  if (moduleUrl.endsWith(".ts")) {
+    return { url: new URL("./render.worker.ts", moduleUrl), execArgv: ["--import", "tsx"] };
+  }
+  const path = (relative: string) => fileURLToPath(new URL(relative, moduleUrl));
+  const packages = path("../../node_modules");
+  // Where the folder is a link, Node reads through both names.
+  const folders = new Set([packages, existsSync(packages) ? realpathSync(packages) : packages]);
+  const loaded = [
+    path("./*"),
+    ...[...folders].map((folder) => `${folder}/*`),
+    path("../../package.json"),
+  ];
+  return {
+    url: new URL("./render.worker.js", moduleUrl),
+    execArgv: [PERMISSION, ...loaded.map((file) => `--allow-fs-read=${file}`)],
+  };
 }
 
 const CODES: readonly unknown[] = [
@@ -52,30 +86,34 @@ function toResult(text: string): MarkdownResult {
   }
   if (typeof answer === "object" && answer !== null) {
     const { ok, html, code } = answer as Record<string, unknown>;
-    if (ok === true && typeof html === "string") return { ok, html: html as SanitisedHtml };
+    if (ok === true && typeof html === "string" && Buffer.byteLength(html) <= MAX_HTML_BYTES) {
+      return { ok, html: html as SanitisedHtml };
+    }
     if (ok === false && CODES.includes(code)) return { ok, code: code as MarkdownWarning };
   }
   return FAILED;
 }
 
 /** `undefined` when the system gives no process, for example because it has no memory for one. */
-function start({ url, execArgv }: ThreadFile, memoryMb: number) {
+function start({ url, execArgv }: ThreadFile, { timeMs, memoryMb }: typeof LIMITS) {
+  const node = [
+    process.execPath,
+    `--max-old-space-size=${memoryMb}`,
+    ...execArgv,
+    fileURLToPath(url),
+  ];
+  const isWatched = !execArgv.includes(PERMISSION);
   try {
-    const child = spawn(
-      process.execPath,
-      [`--max-old-space-size=${memoryMb}`, ...execArgv, fileURLToPath(url)],
-      {
-        // The parser needs none, and those of this process hold secrets. This does not stop hostile
-        // code in the child: it has the same user, so it could read them in /proc, and files and the
-        // network too. The cast is for the types of Next.js, which ask for NODE_ENV everywhere.
-        env: {} as NodeJS.ProcessEnv,
-        // Its errors are not read, because they could quote the source. The last one is a pipe that
-        // only closes when this process ends, which `render.worker.ts` waits for.
-        stdio: ["pipe", "pipe", "ignore", "pipe"],
-        // A group of its own, so that Ctrl+C in a terminal does not turn a good file into a failure.
-        detached: true,
-      },
-    );
+    const child = spawn("/bin/sh", ["-c", BOUNDED, "sh", String(processSeconds(timeMs)), ...node], {
+      // The parser needs none, and those of this process hold secrets. The cast is for the types of
+      // Next.js, which ask for NODE_ENV everywhere.
+      env: {} as NodeJS.ProcessEnv,
+      // Its errors are not read, because they could quote the source. The last one is a pipe that
+      // only closes when this process ends, which `render.worker.ts` waits for in development.
+      stdio: ["pipe", "pipe", "ignore", ...(isWatched ? (["pipe"] as const) : [])],
+      // A group of its own, so that Ctrl+C in a terminal does not turn a good file into a failure.
+      detached: true,
+    });
     child.on("error", () => {});
     return child.pid === undefined ? undefined : child;
   } catch {
@@ -114,7 +152,7 @@ export async function renderInThread(
 ): Promise<MarkdownResult> {
   const { promise: tooSlow, resolve } = Promise.withResolvers<MarkdownResult>();
   const timer = setTimeout(() => resolve({ ok: false, code: "too_slow" }), limits.timeMs);
-  const child = start(thread, limits.memoryMb);
+  const child = start(thread, limits);
   if (!child) {
     clearTimeout(timer);
     return FAILED;

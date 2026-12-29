@@ -266,6 +266,14 @@ describe("secrets", () => {
     expect(used).toEqual([images.trim(), images.trim(), images.trim()]);
   });
 
+  test("web does not start without the file that refuses upgrades", async () => {
+    const image = `${stack.project}-app`;
+    const hidden = ["--tmpfs", "/app/platform"];
+    await expect(docker("run", "--rm", "--network", "none", ...hidden, image)).rejects.toThrow(
+      /ERR_MODULE_NOT_FOUND[^]*no-upgrades/,
+    );
+  });
+
   test("the image holds the build and nothing else of the repository", async () => {
     const list = (folder: string, ...options: string[]) =>
       stack.exec("web", ["find", folder, ...options]).then((text) => text.trim().split("\n"));
@@ -276,6 +284,10 @@ describe("secrets", () => {
       "/app/next.config.mjs",
       "/app/node_modules",
       "/app/package.json",
+      "/app/platform",
+    ]);
+    expect(await list("/app/platform", "-type", "f")).toEqual([
+      "/app/platform/http/no-upgrades.ts",
     ]);
     const own = await list(
       "/app",

@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { findings, parseHtml, simpleDom, simpleHast } from "./dom-check";
 import { MAX_SOURCE_BYTES, renderMarkdown } from "./index";
-import { MAX_HTML_BYTES, render, toTree } from "./pipeline";
-import { LIMITS, renderInThread } from "./thread";
+import { render, toTree } from "./pipeline";
+import { LIMITS, MAX_HTML_BYTES, renderInThread } from "./thread";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const FILE = { owner: "octo", repo: "app", ref: COMMIT, path: "docs/roadmap.md" };

@@ -9,17 +9,17 @@ import { IntlProvider } from "@/i18n/intl-provider";
 import { callApi, NoAnswerError } from "@/platform/http/client";
 import { AppActions } from "./app-actions";
 
-const router = vi.hoisted(() => ({ push: vi.fn<(path: string) => void>() }));
+const router = vi.hoisted(() => ({ replace: vi.fn<(path: string) => void>() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/platform/http/client", { spy: true });
 
 const { appActions, common } = CATALOGUE;
 const APP = appOf(1);
 
-/** S3, and S2 after `push("/")`. */
+/** S3, and S2 after `replace("/")`. */
 function Pages() {
   const [path, setPath] = useState("/apps/octo/app-1");
-  router.push.mockImplementation(setPath);
+  router.replace.mockImplementation(setPath);
   return (
     <main tabIndex={-1}>
       {path === "/" && <h1>Overview</h1>}
@@ -49,7 +49,7 @@ async function hide() {
 }
 
 beforeEach(() => {
-  router.push.mockReset();
+  router.replace.mockReset();
   vi.mocked(callApi).mockResolvedValue({ data: APP, meta: { serverTime: "" } });
   return async () => {
     toast.dismiss();
@@ -62,7 +62,7 @@ it("Hide app goes to S2 with the focus on its heading, and Undo can follow there
   await hide();
 
   await waitFor(() => expect(screen.getByRole("heading", { name: "Overview" })).toHaveFocus());
-  expect(router.push.mock.calls).toEqual([["/"]]);
+  expect(router.replace.mock.calls).toEqual([["/"]]);
   expect(vi.mocked(callApi).mock.calls[0]?.slice(0, 3)).toMatchObject([
     "patch",
     "/api/v1/apps/{appId}",

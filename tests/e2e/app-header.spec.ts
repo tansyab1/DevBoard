@@ -122,6 +122,45 @@ test("Hide app by keyboard goes to the overview, with the focus on its heading, 
   await expect(heading(page, "app-4")).toBeVisible();
 });
 
+for (const from of ["the app page opened directly", "the overview"]) {
+  for (const isStored of [false, true]) {
+    test(`a hide without an answer, from ${from}, says what the server has: ${isStored ? "hidden" : "not hidden"}`, async ({
+      page,
+      stack,
+    }) => {
+      await storeApps(stack, 6);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(from === "the overview" ? "/" : "/apps/octo-labs/app-4");
+      if (from === "the overview") {
+        await main(page)
+          .getByRole("link", { name: /^app-4 / })
+          .click();
+      }
+      await expect(heading(page, "app-4")).toBeVisible();
+      await page.route("**/api/v1/apps/*", async (route) => {
+        if (isStored) await route.fetch();
+        await route.abort();
+      });
+      const listAgain = page.waitForResponse(
+        (answer) => new URL(answer.url()).pathname === "/api/v1/apps",
+      );
+      await page.getByRole("button", { name: "Actions for octo-labs/app-4" }).click();
+      await page.getByRole("menuitem", { name: "Hide app" }).click();
+      await (await listAgain).finished();
+
+      const [done, failed] = [
+        page.getByText(/^octo-labs\/app-4 hidden/),
+        page.getByText(/^Couldn't hide/),
+      ];
+      await expect(isStored ? failed : done).toHaveCount(0);
+      // The message from before the answer fades while the same one comes again.
+      await expect(isStored ? done : failed).toHaveCount(1);
+      const count = isStored ? "5 apps" : "6 apps";
+      await expect(main(page).getByText(count, { exact: true })).toBeVisible();
+    });
+  }
+}
+
 test("Undo after a hide shows the app in a list of 200", async ({ page, stack }) => {
   await storeApps(stack, 200);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -150,6 +189,7 @@ test("Back after a hide does not lead to the app again", async ({ page, stack })
   await main(page)
     .getByRole("link", { name: /^app-2 / })
     .click();
+  await expect(heading(page, "app-2")).toBeVisible();
   await page.getByRole("button", { name: "Actions for octo-labs/app-2" }).click();
   await page.getByRole("menuitem", { name: "Hide app" }).click();
   await expect(heading(page, "Overview")).toBeFocused();

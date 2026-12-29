@@ -418,6 +418,17 @@ describe("Undo", () => {
     await waitFor(() => expect(names()).toEqual(["app-3", "app-9", "app-1", "app-0"]));
   });
 
+  it("goes on when the page goes away, and so does a hide", async () => {
+    await show();
+    await hide("app-1");
+    await screen.findByText(HIDDEN);
+    await press("Undo");
+    await waitFor(() => expect(server.requests).toHaveLength(2));
+    const requests = vi.mocked(callApi).mock.calls.filter(([method]) => method === "patch");
+    expect(requests).toHaveLength(2);
+    for (const [, , input] of requests) expect(input).toMatchObject({ keepalive: true });
+  });
+
   it("waits for a slow hide, and never overtakes it", async () => {
     await show();
     const slow = gate();

@@ -110,7 +110,7 @@ async function send(client: QueryClient, change: VisibilityChange) {
   const leave = () => {
     const isNewest = newestChanges(client).get(id) === mutation;
     // Nobody is there to hear how it ends.
-    if (isNewest && mutation.state.isPaused) patch(change, true).catch(() => undefined);
+    if (isNewest && mutation.state.isPaused) patch(change).catch(() => undefined);
   };
   window.addEventListener("pagehide", leave);
   const error = await mutation.execute(change).then(
@@ -121,11 +121,12 @@ async function send(client: QueryClient, change: VisibilityChange) {
   return newestChanges(client).get(id) === mutation ? error : "superseded";
 }
 
-const patch = ({ app, visibility }: VisibilityChange, keepalive = false) =>
+/** Goes on when the page goes away. The owner has seen the message that it is done. */
+const patch = ({ app, visibility }: VisibilityChange) =>
   callApi("patch", "/api/v1/apps/{appId}", {
     path: { appId: app.id },
     body: { visibility },
-    keepalive,
+    keepalive: true,
   });
 
 const isSignedOut = (error: Error | undefined) =>

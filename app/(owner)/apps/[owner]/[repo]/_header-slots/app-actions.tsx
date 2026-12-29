@@ -28,7 +28,8 @@ export function AppActions({ app }: { app: OverviewApp }) {
       onHide={() => {
         isHidden.current = true;
         hide(app);
-        router.push("/");
+        // "Back" would show this page from the cache of the router, as if the app were still there.
+        router.replace("/");
       }}
     />
   );

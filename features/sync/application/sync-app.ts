@@ -278,6 +278,12 @@ const branchResult = (branch: DefaultBranch): Pick<Result, "branch"> => ({
 });
 
 /**
+ * The item that changed last, for a sync that reads all of them and does not ask for it. Without a validator, the
+ * next sync asks and reads again. The next scheduled one is a full pass, so it does that anyway.
+ */
+const NOT_PROBED: Probed<null> = { isChanged: true, data: null, validator: NO_VALIDATOR };
+
+/**
  * The first sync of an app: everything, in as few requests as possible, because the import has to read many apps
  * in 2 minutes (R-005).
  */
@@ -285,7 +291,6 @@ async function readEverything(source: Source, start: Start, plan: ReadPlan) {
   const { database, gateway } = source;
   const { appId } = start;
   const { probe, options } = await probeRepository(gateway, start, plan);
-  const newest = await readNewestItem(gateway, options);
   const releases = await readReleases(gateway, options);
   // REST answers do not say whose they are. This read checks the ID, so it comes after them.
   const { branch, items } = await readFirstSync(gateway, {
@@ -301,7 +306,7 @@ async function readEverything(source: Source, start: Start, plan: ReadPlan) {
     repository: withoutLatePush(probe, branch),
     ...branchResult(branch),
     // Nothing is stored yet, so no stored item can be gone.
-    issues: { probe: newest, changedSince: null, items, gone: [] },
+    issues: { probe: NOT_PROBED, changedSince: null, items, gone: [] },
     releases,
     ...(milestones && { milestones }),
   };

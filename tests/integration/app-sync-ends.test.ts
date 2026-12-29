@@ -46,6 +46,7 @@ beforeEach(async () => {
 
 const REPOSITORY = "GET /repos/{owner}/{repo}";
 const ISSUES = `${REPOSITORY}/issues`;
+const RELEASES = `${REPOSITORY}/releases`;
 /** The last request of a sync after `fill()`: its one file. */
 const LAST = `${REPOSITORY}/git/blobs/{file_sha}`;
 const RECONCILE = JOBS.installationReconcile.queue;
@@ -130,7 +131,7 @@ describe("the repository is not found", () => {
 
   test("a repository that GraphQL does not find any more is looked for too", async () => {
     fill();
-    const gateway = world.interruptedAt(`${REPOSITORY}/releases`, () =>
+    const gateway = world.interruptedAt(RELEASES, () =>
       world.control.removeRepository({ id: world.repositoryOf() }),
     );
     await world.run(SCHEDULED, { gateway });
@@ -141,7 +142,7 @@ describe("the repository is not found", () => {
 
   test.each([
     ["repository", 403],
-    ["issue_list", 404],
+    ["release_list", 404],
   ])(
     "a 403 for the repository, or a 404 for something else in it, does so only after 3 failures in a row: %s, %i",
     async (kind, status) => {
@@ -188,20 +189,17 @@ describe("another repository gets the old name during the sync", () => {
     });
   }
 
-  test.each([
-    REPOSITORY,
-    ISSUES,
-    `${REPOSITORY}/releases`,
-    "FirstSync",
-    `${REPOSITORY}/milestones`,
-  ])("the first sync stores nothing of it, after %s", async (after) => {
-    fill();
-    const { name } = await world.row();
-    await world.run(SHARED, { gateway: world.interruptedAt(after, () => swap(name)) });
-    expect((await world.row()).lastErrorCode).toBe("github_error");
-    await expectNothingStored();
-    expect(await world.queued(RECONCILE)).toHaveLength(1);
-  });
+  test.each([REPOSITORY, RELEASES, "FirstSync", `${REPOSITORY}/milestones`])(
+    "the first sync stores nothing of it, after %s",
+    async (after) => {
+      fill();
+      const { name } = await world.row();
+      await world.run(SHARED, { gateway: world.interruptedAt(after, () => swap(name)) });
+      expect((await world.row()).lastErrorCode).toBe("github_error");
+      await expectNothingStored();
+      expect(await world.queued(RECONCILE)).toHaveLength(1);
+    },
+  );
 
   test.each<[when: string, after: string, before: () => void]>([
     ["nothing has changed until then", ISSUES, () => {}],
@@ -213,7 +211,7 @@ describe("another repository gets the old name during the sync", () => {
     ],
     [
       "an issue has changed",
-      `${REPOSITORY}/releases`,
+      RELEASES,
       () =>
         world.content({ items: [{ ...ITEM, title: "Bug 2", updatedAt: ago(0).toISOString() }] }),
     ],
@@ -365,7 +363,7 @@ describe("how an error ends the sync", () => {
     const before = await world.row();
     // GitHub answers the second request of the sync with its limit.
     world.control.addFault({
-      match: { kind: "issue_list" },
+      match: { kind: "release_list" },
       effect: { type: "answer", status: 429, headers: { "retry-after": "600" } },
     });
     await startRun("import");
@@ -423,7 +421,7 @@ describe("the connection", () => {
   test("a token that is refused with wrong_permissions ends the sync: nothing that it read is stored, its error code is connection_error, and the failure count of the app stays", async () => {
     fill();
     await world.setApp({ consecutiveFailures: 1 });
-    const gateway = world.interruptedAt(ISSUES, async () => {
+    const gateway = world.interruptedAt(RELEASES, async () => {
       const permissions = { metadata: "read", contents: "write" };
       const expiresAt = new Date(world.now() + HOUR).toISOString();
       const body = { token: "ghs_wrong", expires_at: expiresAt, permissions };
@@ -441,7 +439,7 @@ describe("the connection", () => {
 
   test("a 401 to a request of the sync ends it as no_token: nothing is stored, and no failure counts", async () => {
     fill();
-    world.fail({ kind: "issue_list" }, 401);
+    world.fail({ kind: "release_list" }, 401);
     await world.run();
     await expectNothingStored();
     const kept = { consecutiveFailures: 0, lastErrorCode: "connection_error" };
@@ -462,7 +460,7 @@ describe("what is told about a sync", () => {
     });
     await world.run(SHARED);
     expect(world.requests()).toEqual([
-      ...["repository", "issue_list", "release_list", "FirstSync"],
+      ...["repository", "release_list", "FirstSync"],
       ...["DefaultBranch", "Issues", "PullRequests", "milestone_list", "Repository", "blob"],
     ]);
     expect(await world.items()).toMatchObject([{ title: "Bug" }]);
@@ -493,7 +491,7 @@ describe("what is told about a sync", () => {
   test("sync_failed holds a fixed code only", async () => {
     const body = { message: MARKER };
     world.control.addFault({
-      match: { kind: "issue_list" },
+      match: { kind: "release_list" },
       effect: { type: "answer", status: 403, body },
     });
     world.content({ items: [{ title: MARKER }] });
@@ -519,7 +517,7 @@ describe("what is told about a sync", () => {
     const before = await failures();
     const gateway = world.watched({
       answered: async (name, answer) => {
-        if (name !== ISSUES) return answer;
+        if (name !== RELEASES) return answer;
         await world.run(SCHEDULED);
         throw new GatewayError("server_error", { status: 502 });
       },
@@ -692,7 +690,7 @@ describe("while a sync runs", () => {
   test("a sync that reaches its deadline is a failure of the app with the code timeout, and its item ends", async () => {
     fill();
     const deadline = new AbortController();
-    const gateway = world.interruptedAt(ISSUES, () => deadline.abort(new JobFailure("timeout")));
+    const gateway = world.interruptedAt(RELEASES, () => deadline.abort(new JobFailure("timeout")));
     await startRun();
     await expect(world.run(SHARED, { gateway, signal: deadline.signal })).rejects.toThrow();
     await expectNothingStored();

@@ -65,9 +65,10 @@ const at = (ms: number) =>
   ago(ms)
     .toISOString()
     .replace(/\.\d+Z$/, "Z");
-/** A full sync has run, and the next one is due. */
+/** All is read and has its validator, and the next sync is due. The first sync leaves one out. */
 async function syncOnce(): Promise<void> {
   await world.run();
+  await world.run(SHARED);
   world.requests();
   await world.makeDue();
   vi.clearAllMocks();
@@ -123,7 +124,7 @@ describe("a sync", () => {
 
   test("last_synced_at is the start time", async () => {
     world.control.addFault({
-      match: { kind: "issue_list" },
+      match: { kind: "release_list" },
       effect: { type: "delay", ms: 700 },
     });
     const before = Date.now();
@@ -203,7 +204,7 @@ describe("the requests of the first sync", () => {
   test("one query reads the branch and the items, and a roadmap file saves the milestones", async () => {
     world.content({ items: [{ title: "Bug" }], commits: 3, files: ROADMAP });
     await world.run(SHARED);
-    expect(world.requests()).toEqual([...PROBES.slice(0, 3), "FirstSync", "blob"]);
+    expect(world.requests()).toEqual(["repository", "release_list", "FirstSync", "blob"]);
   });
 
   test("when it is behind the push that the probe saw, the validator of the repository is not kept", async () => {
@@ -224,9 +225,26 @@ describe("the requests of the first sync", () => {
     world.content({ milestones: [{ title: "Beta" }] });
     await world.run(SHARED);
     expect(world.requests()).toEqual([
-      ...PROBES.slice(0, 3),
-      ...["FirstSync", "milestone_list", "Repository"],
+      ...["repository", "release_list", "FirstSync", "milestone_list", "Repository"],
     ]);
+  });
+});
+
+describe("the first sync does not ask for the item that changed last", () => {
+  test("so it has no validator for it, and the next sync finds what has changed", async () => {
+    world.content({ items: [{ title: "Bug", createdAt: at(HOUR) }], files: ROADMAP });
+    await world.run(SHARED);
+    const validators = await world.validators();
+    expect(validators.issues).toEqual({ etag: null, lastModified: null });
+    expect(validators.repository?.etag).toEqual(expect.any(String));
+    expect(validators.releases?.etag).toEqual(expect.any(String));
+
+    world.requests();
+    world.content({ items: [{ title: "Bug 2", createdAt: at(HOUR), updatedAt: at(0) }] });
+    await world.run(SHARED);
+    expect(world.requests()).toContain("Issues");
+    expect(await world.items()).toMatchObject([{ title: "Bug 2" }]);
+    expect((await world.validators()).issues?.etag).toEqual(expect.any(String));
   });
 });
 

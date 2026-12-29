@@ -532,6 +532,9 @@ describe("without room or access", () => {
 
   test("open, question 25: without budget after the import, the contributors wait for a change or the next full pass", async () => {
     world.content({ contributors: people(2) });
+    // The second sync stores the validator that the first one leaves out.
+    await world.run(SCHEDULED);
+    await world.makeDue();
     await world.run(SCHEDULED);
     expect(await enrichJobs()).toBe(1);
     await spendBudget();

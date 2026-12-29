@@ -1,6 +1,6 @@
 import "server-only";
 import type { Database } from "@/platform/db";
-import { startJobs, type Jobs } from "@/platform/jobs";
+import { startJobs, type Jobs } from "./start";
 
 type Pool = Database["$client"];
 

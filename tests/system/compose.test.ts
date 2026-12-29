@@ -345,6 +345,15 @@ describe("db", () => {
     );
   });
 
+  test("db accepts every connection of web and worker, also of two of each", async () => {
+    // web 10; worker 10, 4 for pg-boss and 1 for the lock. An update can run old and new side by side.
+    const wanted = 2 * (10 + 10 + 4 + 1);
+    const free = `SELECT current_setting('max_connections')::int
+      - current_setting('superuser_reserved_connections')::int
+      - current_setting('reserved_connections')::int`;
+    expect(Number(await asRuntime(free))).toBeGreaterThanOrEqual(wanted);
+  });
+
   test("data lies in the volume and db has no way out", async () => {
     const { Mounts } = await stack.inspect("db");
     expect(Mounts.map(({ Destination }) => Destination)).toContain("/var/lib/postgresql");
@@ -445,5 +454,48 @@ describe("proxy", () => {
     expect(log).toContain("http.log.error");
     expect(log).not.toContain("marker");
     expect(log).not.toMatch(/"(uri|headers|request|remote_ip)"/);
+  });
+});
+
+// Last, because it ends `worker`.
+describe("the stop of worker", () => {
+  test("worker has stop_grace_period 30s", async () => {
+    const format = "{{.Config.StopTimeout}}";
+    const seconds = await docker("inspect", "--format", format, await idOf("worker"));
+    expect(seconds.trim()).toBe("30");
+  });
+
+  test("docker stop ends the worker with its own exit", async () => {
+    const worker = await idOf("worker");
+    const asSuperuser = (...statements: string[]) =>
+      stack.exec("db", [
+        ...["psql", "--username=postgres", "--dbname=devboard", "-At"],
+        ...statements.flatMap((statement) => ["-c", statement]),
+      ]);
+    // pg-boss waits for this lock, so the stop takes the longest time that it may take: 28 seconds.
+    const holder = asSuperuser(
+      "SET application_name = 'holder'",
+      "BEGIN",
+      "LOCK TABLE pgboss.job IN ACCESS EXCLUSIVE MODE",
+      "SELECT pg_sleep(600)",
+    );
+    holder.catch(() => {}); // It is ended below.
+    try {
+      await vi.waitFor(async () => {
+        const waiting = `SELECT count(*) FROM pg_stat_activity
+          WHERE usename = 'devboard_app' AND wait_event_type = 'Lock'`;
+        expect(Number(await asSuperuser(waiting))).toBeGreaterThan(0);
+      }, WAIT);
+      await docker("stop", worker);
+    } finally {
+      await asSuperuser(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'holder'",
+      );
+    }
+
+    const state = await docker("inspect", "--format", "{{json .State}}", worker);
+    // 137 would be the SIGKILL of Docker.
+    expect(JSON.parse(state)).toMatchObject({ Status: "exited", ExitCode: 1 });
+    expect(await stack.logs("worker")).toContain("the worker did not stop in time");
   });
 });

@@ -8,7 +8,6 @@ import { createLogger, type Logger } from "@/platform/logging";
 import { INSTALLATION_ID } from "@/tools/fake-github/app";
 import { startFakeGithub, type FakeGithub } from "@/tools/fake-github/server";
 import { createBreaker } from "./breaker";
-import { createBudget } from "./budget";
 import {
   createGateway,
   GatewayError,
@@ -618,7 +617,9 @@ describe("a pause while the token expires, with the real breaker and the real to
       },
       {
         createPauseRecorder,
-        createBudget,
+        createBudget: () => ({
+          reserve: () => Promise.resolve({ isGranted: true, settle: () => Promise.resolve() }),
+        }),
         createBreaker: (parts) => {
           const real = createBreaker(parts);
           return {

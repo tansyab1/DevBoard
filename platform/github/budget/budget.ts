@@ -1,5 +1,5 @@
 import type { UsageEvent } from "@/features/usage/application";
-import type { RateLimitResource } from "@/platform/metrics/labels";
+import { RATE_LIMIT_RESOURCES, type RateLimitResource } from "@/platform/metrics/labels";
 import { createWrites } from "../breaker/writes";
 import type {
   Budget,
@@ -59,8 +59,10 @@ const refusedUntil = (until: number): Refusal => ({
 export function createBudgetOn(options: BudgetOptions): Required<Budget> {
   const { clock, log, store, record } = options;
   const pace = createPace(clock);
-  const pause = createPause(options);
-  const storeLater = createWrites(options);
+  const pause = createPause({ ...options, onEnd: () => storePause(clearPauses) });
+  const storePause = createWrites(options);
+  /** A queue of its own: an event that cannot be stored must not hold up a pause. */
+  const storeEvent = createWrites(options);
   /**
    * The rows as they were last. GitHub does not forget what was used before "Delete all data", so a new row
    * starts from here. The request that gives the token back is counted only here.
@@ -129,19 +131,33 @@ export function createBudgetOn(options: BudgetOptions): Required<Budget> {
     const isRecorded = async () =>
       !isNew || (await record({ name: "rate_limit_hit", fields }, generation));
 
-    let result = await count(target, (row) => ({ row: blocked(cost(row), until) }));
-    if (result === "deleted" || (result === "stored" && (await isRecorded()))) return;
-    // A restart must not forget the pause. What is stored is not stored again.
-    storeLater(async () => {
-      const isBlocked = result === "stored";
-      // The end as it is now: the clock can have been set back meanwhile.
-      const end = pause.activeUntil() ?? 0;
-      const isKept = await change(target, (row) => ({ row: isBlocked ? row : blocked(row, end) }));
+    const result = await count(target, (row) => ({ row: blocked(cost(row), until) }));
+    if (result === "deleted") return;
+    if (result === "failed") {
+      // A restart must not forget the pause. The end as it is then: the clock can have been set back.
+      storePause(async () => {
+        await change(target, (row) => ({ row: blocked(row, pause.activeUntil() ?? 0) }));
+      });
+    }
+    if (result === "stored" && (await isRecorded())) return;
+    storeEvent(async () => {
       // After "Delete all data" there is nothing left to store.
-      if (!isKept) return;
-      result = "stored";
+      if (!(await change(target, (row) => ({ row })))) return;
       if (!(await isRecorded())) throw new Error("The usage event of a limit is not stored");
     });
+  }
+
+  /**
+   * A row that nobody uses would keep the end of a pause that is over, and with a clock that is set back
+   * later the next worker would start it again.
+   */
+  async function clearPauses(): Promise<void> {
+    const generation = await store.generation();
+    for (const resource of RATE_LIMIT_RESOURCES) {
+      await change({ resource, generation }, (row) => ({
+        row: pause.activeUntil() === undefined ? { ...row, blockedUntil: 0 } : row,
+      }));
+    }
   }
 
   async function settle(grant: Grant, hitsBefore: number, outcome: Outcome): Promise<void> {
@@ -181,6 +197,8 @@ export function createBudgetOn(options: BudgetOptions): Required<Budget> {
   /** The database cannot be stopped, so what it still grants after the signal is given back. */
   function takeUntil(request: RequestInfo, signal: AbortSignal): Promise<Grant | Refusal> {
     return new Promise((resolve, reject) => {
+      // It can have come after the wait for the turn. A listener would not hear of it any more.
+      if (signal.aborted) return reject(signal.reason as Error);
       let hasLeft = false;
       const leave = () => {
         hasLeft = true;

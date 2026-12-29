@@ -12,7 +12,7 @@ const nameLink = (page: Page, name: string) =>
 const nameAt = async (page: Page, index: number) =>
   (await row(page, index).locator("[data-slot=app-link]").innerText()).split(/\s/)[0] ?? "";
 const actions = (page: Page, name: string) =>
-  page.getByRole("button", { name: `Actions for octo-labs/${name}` });
+  page.getByRole("button", { name: `Actions for octo-labs/${name}`, exact: true });
 const toastText = (page: Page, text: string | RegExp) =>
   page.getByRole("region", { name: "Notifications" }).getByText(text);
 

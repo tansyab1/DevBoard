@@ -1,0 +1,251 @@
+# Tests of alerts.yaml: promtool test rules alerts.test.yaml
+# Each check names every alert that fires at that time, so an empty list means that none does.
+rule_files:
+  - alerts.yaml
+evaluation_interval: 1m
+
+tests:
+  # DevBoardWorkerMissing
+  - name: the worker does not answer for 5 minutes
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x5 0x20 }
+    promql_expr_test:
+      - { expr: &firing 'count by (alertname) (ALERTS{alertstate="firing"})', eval_time: 10m }
+      - expr: *firing
+        eval_time: 11m
+        exp_samples: [{ labels: '{alertname="DevBoardWorkerMissing"}', value: 1 }]
+  - name: the target is missing for 5 minutes
+    interval: 1m
+    input_series:
+      - { series: 'up{job="other"}', values: 1x20 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 4m }
+      - expr: *firing
+        eval_time: 5m
+        exp_samples: [{ labels: '{alertname="DevBoardWorkerMissing"}', value: 1 }]
+  - name: a planned stop of 4 minutes is quiet
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x5 0x3 1x20 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 9m }
+      - { expr: *firing, eval_time: 11m }
+      - { expr: *firing, eval_time: 20m }
+  - name: a standby without metrics beside the worker is quiet
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker", instance="a"}', values: 1x20 }
+      - { series: 'up{job="devboard-worker", instance="b"}', values: 0x20 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 15m }
+
+  # DevBoardSyncOld
+  - name: the oldest sync is older than 30 minutes for 10 minutes
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x40 }
+      - { series: 'sync_age_seconds_max{job="devboard-worker"}', values: 1800x4 1801x30 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 14m }
+      - expr: *firing
+        eval_time: 15m
+        exp_samples: [{ labels: '{alertname="DevBoardSyncOld"}', value: 1 }]
+  - name: an age of 30 minutes is quiet, and so is more for 9 minutes
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - { series: 'sync_age_seconds_max{job="devboard-worker"}', values: 1800x20 2400x8 60x30 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 20m }
+      - { expr: *firing, eval_time: 29m }
+      - { expr: *firing, eval_time: 31m }
+
+  # DevBoardNoSync. The metric of the age leaves out the time of a pause, so it stays low in these cases.
+  - name: a pause that is open for 2 hours
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x200 }
+      - { series: 'sync_age_seconds_max{job="devboard-worker"}', values: 600x200 }
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0+1x10 10x190
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="manual"}'
+        values: 0x200
+    promql_expr_test:
+      - { expr: *firing, eval_time: 119m }
+      - expr: *firing
+        eval_time: 131m
+        exp_samples: [{ labels: '{alertname="DevBoardNoSync"}', value: 1 }]
+  - name: a worker that starts again and again and syncs nothing
+    interval: 1m
+    input_series:
+      - {
+          series: 'up{job="devboard-worker"}',
+          values: 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2 1x2 0x2,
+        }
+      - series: 'sync_age_seconds_max{job="devboard-worker"}'
+        values: 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3 60x2 _x3
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3 0x2 _x3
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 110m
+        exp_samples: [{ labels: '{alertname="DevBoardNoSync"}', value: 1 }]
+  - name: a pause of an hour is quiet, as GitHub asks for at its hourly limit
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x200 }
+      - { series: 'sync_age_seconds_max{job="devboard-worker"}', values: 600x200 }
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0+1x10 10x60 11+1x125
+    promql_expr_test:
+      - { expr: *firing, eval_time: 71m }
+      - { expr: *firing, eval_time: 131m }
+      - { expr: *firing, eval_time: 200m }
+  - name: one app that syncs every 15 minutes is quiet
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x200 }
+      - { series: 'sync_age_seconds_max{job="devboard-worker"}', values: 900x200 }
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0x14 1x14 2x14 3x14 4x14 5x14 6x14 7x14 8x14 9x14 10x14 11x14 12x14
+    promql_expr_test:
+      - { expr: *firing, eval_time: 100m }
+      - { expr: *firing, eval_time: 194m }
+  - name: a new installation without apps is quiet
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x200 }
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0x200
+      - series: 'sync_failures_total{job="devboard-worker", trigger="scheduled"}'
+        values: 0x200
+      - { series: 'github_requests_total{job="devboard-worker", status="4xx"}', values: 0x200 }
+      - { series: 'github_requests_total{job="devboard-worker", status="2xx"}', values: 0x200 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 100m }
+      - { expr: *firing, eval_time: 200m }
+
+  # DevBoardSyncFailures
+  - name: more than 10% of the syncs of an hour fail
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0+6x60
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="manual"}'
+        values: 0+2x60
+      - { series: 'sync_failures_total{job="devboard-worker", trigger="scheduled"}', values: 0x60 }
+      - { series: 'sync_failures_total{job="devboard-worker", trigger="manual"}', values: 0+1x60 }
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 60m
+        exp_samples: [{ labels: '{alertname="DevBoardSyncFailures"}', value: 1 }]
+  - name: 10% is quiet
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - series: 'sync_duration_seconds_count{job="devboard-worker", trigger="scheduled"}'
+        values: 0+10x60
+      - {
+          series: 'sync_failures_total{job="devboard-worker", trigger="scheduled"}',
+          values: 0+1x60,
+        }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 60m }
+
+  # DevBoardBudgetOverHalf
+  - name: more than half of a limit of GitHub is used
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x20 }
+      - series: 'github_budget_used_ratio{job="devboard-worker", resource="rest"}'
+        values: 0.5x10 0.51x4 0x4
+      - series: 'github_budget_used_ratio{job="devboard-worker", resource="graphql"}'
+        values: 0.1x20
+    promql_expr_test:
+      # Exactly half is DevBoard's own limit, and quiet.
+      - { expr: *firing, eval_time: 10m }
+      - expr: *firing
+        eval_time: 12m
+        exp_samples: [{ labels: '{alertname="DevBoardBudgetOverHalf"}', value: 1 }]
+      - { expr: *firing, eval_time: 18m }
+
+  # DevBoardGithubErrors
+  - name: GitHub refuses most requests
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - { series: 'github_requests_total{job="devboard-worker", status="2xx"}', values: 0+4x60 }
+      - {
+          series: 'github_requests_total{job="devboard-worker", status="4xx"}',
+          values: 0x20 0+4x39,
+        }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 20m }
+      - expr: *firing
+        eval_time: 35m
+        exp_samples: [{ labels: '{alertname="DevBoardGithubErrors"}', value: 1 }]
+  - name: GitHub answers with 5xx, also to the tests of an outage alone
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - {
+          series: 'github_requests_total{job="devboard-worker", status="2xx"}',
+          values: 0+4x20 80x40,
+        }
+      - {
+          series: 'github_requests_total{job="devboard-worker", status="5xx"}',
+          values: 0x20 0+2x39,
+        }
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 40m
+        exp_samples: [{ labels: '{alertname="DevBoardGithubErrors"}', value: 1 }]
+  - name: files that are not there are quiet
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - { series: 'github_requests_total{job="devboard-worker", status="3xx"}', values: 0+20x60 }
+      - { series: 'github_requests_total{job="devboard-worker", status="4xx"}', values: 0+4x60 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 30m }
+      - { expr: *firing, eval_time: 60m }
+  - name: a pause by GitHub is quiet, a few refusals and then silence
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x60 }
+      - {
+          series: 'github_requests_total{job="devboard-worker", status="2xx"}',
+          values: 0+4x10 40x50,
+        }
+      - { series: 'github_requests_total{job="devboard-worker", status="4xx"}', values: 0x10 4x50 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 12m }
+      - { expr: *firing, eval_time: 24m }
+      - { expr: *firing, eval_time: 40m }
+
+  # DevBoardWebNotReady
+  - name: /readyz fails for 5 minutes
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x20 }
+      - { series: 'probe_success{job="devboard-readyz"}', values: 1x5 0x3 1x1 0x10 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 9m }
+      - { expr: *firing, eval_time: 16m }
+      - expr: *firing
+        eval_time: 17m
+        exp_samples: [{ labels: '{alertname="DevBoardWebNotReady"}', value: 1 }]
+
+  # DevBoardBackupOld. The clock of these tests starts at 0, and 26 hours are 1560 minutes.
+  - name: the last backup is older than 26 hours
+    interval: 1m
+    input_series:
+      - { series: 'up{job="devboard-worker"}', values: 1x1600 }
+      - { series: "devboard_backup_last_success_timestamp_seconds", values: 0x1600 }
+    promql_expr_test:
+      - { expr: *firing, eval_time: 1560m }
+      - expr: *firing
+        eval_time: 1561m
+        exp_samples: [{ labels: '{alertname="DevBoardBackupOld"}', value: 1 }]

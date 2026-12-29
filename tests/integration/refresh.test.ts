@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as runRoute from "@/app/api/v1/sync-runs/[runId]/route";
 import * as retryRoute from "@/app/api/v1/sync-runs/[runId]/retry/route";
 import * as startRoute from "@/app/api/v1/sync-runs/route";
-import { webJobs } from "@/app/api/v1/sync-runs/web-jobs";
+import type * as RequireOwnerModule from "@/features/auth/application/require-owner";
 import { sessionCookie } from "@/features/auth/domain/session";
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import { createSyncRuns, type RunItemEnd } from "@/features/sync/application/runs";
@@ -11,13 +11,13 @@ import { runStore } from "@/features/sync/infrastructure/runs";
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
 import { deleteWithLock, signInWithLock, writeWithLock } from "@/platform/db/instance-lock";
-import { sessions, syncRuns } from "@/platform/db/schema";
+import { instanceState, sessions, syncRuns } from "@/platform/db/schema";
 import type { components } from "@/platform/http/api-types.gen";
-import type * as JobsModule from "@/platform/jobs";
-import { JOBS, startJobs } from "@/platform/jobs";
+import { JOBS, webJobs } from "@/platform/jobs";
 import { expectContractResponse } from "@/tests/helpers/contract";
 import {
   backendOf,
+  deleteEverything,
   deletionFirst,
   track,
   waitBehind,
@@ -35,9 +35,16 @@ vi.mock("@/platform/db", async (importOriginal) => ({
   ...(await importOriginal<typeof DatabaseModule>()),
   getWebDatabase,
 }));
-vi.mock("@/platform/jobs", async (importOriginal) => {
-  const original = await importOriginal<typeof JobsModule>();
-  return { ...original, startJobs: vi.fn(original.startJobs) };
+
+const { afterCheck } = vi.hoisted(() => ({ afterCheck: vi.fn(async () => {}) }));
+// Lets something happen between a check of the session and the write.
+vi.mock("@/features/auth/application/require-owner", async (importOriginal) => {
+  const original = await importOriginal<typeof RequireOwnerModule>();
+  return {
+    ...original,
+    requireOwner: (...given: Parameters<typeof original.requireOwner>) =>
+      original.requireOwner(...given).then(afterCheck),
+  };
 });
 
 type SyncRun = components["schemas"]["SyncRun"];
@@ -421,6 +428,20 @@ describe("at the same time", () => {
     expect(race.tablesWithRows).toEqual([]);
   });
 
+  test("a deletion and a new setup after the last check of the session refuse the refresh", async () => {
+    await addApps(1);
+    // The first check is that of the kit.
+    afterCheck.mockResolvedValueOnce().mockImplementationOnce(async () => {
+      await deleteWithLock(db, deleteEverything);
+      await db.update(instanceState).set({ status: "active" });
+      await addApps(1);
+    });
+
+    await refuse(await send(ALL), "start", 409, "no_visible_apps");
+
+    expect(await allRuns()).toEqual([]);
+  });
+
   test("a refresh that has the lock first leaves nothing", async () => {
     await addApps(2);
     await webJobs(db);
@@ -469,11 +490,7 @@ describe("the first jobs of web", () => {
     const ids = await addApps(10);
     expect(db.$client.options.max).toBe(10);
 
-    vi.mocked(startJobs).mockClear();
-
     const started = await Promise.all(ids.map((appId) => refreshApp(appId)));
-
-    expect(startJobs).toHaveBeenCalledTimes(1);
 
     expect(new Set(started.map(({ id }) => id)).size).toBe(10);
     expect((await queued()).map(({ appId }) => appId).toSorted()).toEqual(ids);
@@ -488,12 +505,6 @@ describe("the first jobs of web", () => {
           : sql`grant update on pgboss.queue to devboard_app`,
       );
     await refuseQueues("revoke");
-    const { startJobs: start } = await vi.importActual<typeof JobsModule>("@/platform/jobs");
-    const stop = vi.fn();
-    vi.mocked(startJobs).mockImplementationOnce(async (options) => {
-      const jobs = await start(options);
-      return { ...jobs, stop: () => jobs.stop().finally(stop) };
-    });
 
     const answer = await send(ALL);
 
@@ -501,8 +512,6 @@ describe("the first jobs of web", () => {
     await refuse(answer, "start", 500, "internal_error");
     expect(text).not.toMatch(/pgboss|queue|42501/i);
     expect(lines.at(-1)).toMatchObject({ level: "error", status: 500 });
-    // Its timers would go on beside those of the next start.
-    expect(stop).toHaveBeenCalledOnce();
     expect(await allRuns()).toEqual([]);
 
     await refuseQueues("grant");

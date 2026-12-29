@@ -6,7 +6,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { request } from "@playwright/test";
 import { Stack, type Service } from "@/tests/system/support/stack";
-import { startBrowsers } from "./browsers";
+import { startBrowsers, type BrowsersAddress } from "./browsers";
 import { removeOldRuns } from "./runs";
 
 /*
@@ -111,7 +111,10 @@ export default async function openServices(): Promise<() => Promise<void>> {
       }
       return stack.running;
     },
-    browsers: async () => (await (browsers ??= startBrowsers())).endpoint,
+    browsers: async (): Promise<BrowsersAddress> => {
+      const { endpoint, proxySocket } = await (browsers ??= startBrowsers());
+      return { endpoint, proxySocket };
+    },
   };
 
   const secretPath = randomBytes(16).toString("hex");
@@ -155,4 +158,4 @@ async function ask(name: string): Promise<unknown> {
   return JSON.parse(body);
 }
 export const askForStack = () => ask("stack") as Promise<RunningStack>;
-export const askForBrowsers = () => ask("browsers") as Promise<string>;
+export const askForBrowsers = () => ask("browsers") as Promise<BrowsersAddress>;

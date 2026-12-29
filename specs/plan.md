@@ -132,7 +132,7 @@ A script compared this table with architecture §6 (every column exists or is li
 | worker | Worker stop: `sync_pauses` | T-039 | `FOR KEY SHARE` | status and generation | Every other insert | "a stop that waits for a deletion is not recorded" |
 | worker | Budget: `rate_limit_state` | T-045 | `FOR KEY SHARE` | status and generation | Every other insert | "a reservation that waits for a deletion writes no row" |
 | worker | Pauses and breaker: `sync_pauses` | T-153 | `FOR KEY SHARE` | status and generation | Every other insert | "a pause that waits for a deletion is not recorded" |
-| worker | Tick and new interval: due times of `apps`, jobs | T-047 | `FOR KEY SHARE` | status and generation | Before any app row | "a tick and a change of the interval at the same time do not deadlock" |
+| worker | Tick and new interval: due times of `apps`, jobs, and the first, empty row of `rate_limit_state` if there is none | T-047 | `FOR KEY SHARE` | status and generation | Before any app row | "a tick and a change of the interval at the same time do not deadlock" |
 | worker | Sync data with `.devboard.yml` and waiting items | T-052 | `FOR KEY SHARE` | status and generation; then the app row (Late writes) | Every other insert | "a sync that waits for a deletion writes nothing" |
 | worker | Documents: `repo_documents`, inside the transaction of T-052 | T-051 | taken by T-052 | made by T-052 | Every other insert | "documents are stored only inside the transaction of the store, and not after a deletion" |
 | worker | Result of a sync: `apps` | T-157 | `FOR KEY SHARE` | status and generation; then the app row | Before any app row | "a result that is written during a deletion does not deadlock" |
@@ -208,7 +208,7 @@ A script compared this table with architecture §6 (every column exists or is li
 | Import of 100 repositories in 2 minutes is a calculation | T-065 | ½ day |
 | 8 of the 253 ASVS requirements are not covered yet (`specs/security/asvs-l2.md`, "Gaps") | T-112, T-133, T-138; the rest is decided in T-135 | — |
 | Full deletion in 30 seconds on the reference host | T-118 | ½ day, with the fallback of ADR-0007 |
-| Overview rows that grow inside a virtualised native table | T-149 | ½ day |
+| Overview rows that grow inside a virtualised native table | T-149: works with the five rules of `docs/spikes/overview-table.md` | ½ day |
 
 **Decisions that need the user, and what happens without them.** The user accepted RF-1 to RF-4 on 2026-12-29, so no task is blocked any more. `specs/tasks.md` lists the tasks that can start now.
 

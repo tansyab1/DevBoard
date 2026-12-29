@@ -7,6 +7,8 @@ import type { Frame, Page, Request, Response } from "@playwright/test";
  * starting or removing a container of another run or project does that, several times within seconds.
  */
 const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED";
+/** Chromium's reason for a file that the policy refuses, and for a script while JavaScript is off. */
+const REFUSED = "csp";
 /** What Chromium loads after a navigation that failed. */
 const ERROR_PAGE = "chrome-error://chromewebdata/";
 const ERROR_PAGE_MS = 15_000;
@@ -16,7 +18,7 @@ const FILE_TYPES = ["stylesheet", "script", "font"];
 const MOST_RELOADS = 5;
 
 export interface Patience {
-  /** The addresses of this machine. The browsers have the same ones, also those in the container. */
+  /** The addresses of this machine, which are also those of a browser on it. */
   readonly addresses: () => string;
   /** How long they must stay the same before a navigation is repeated. */
   readonly quietMs: number;
@@ -85,16 +87,22 @@ async function navigate(
   }
 }
 
+/** Holds for a page of a context with `javaScriptEnabled: false`, whatever its policy says. */
+const isJavaScriptOff = (page: Page): Promise<boolean> =>
+  page.evaluate(() => matchMedia("(scripting: none)").matches);
+
 /** Collects the files that the newest document of the page did not get. */
 function watchFiles(page: Page) {
   let requested = new Set<Request>();
   let lost: string[] = [];
   let broken: string[] = [];
+  let refusedScripts: string[] = [];
   const start = (request: Request) => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       requested = new Set();
       lost = [];
       broken = [];
+      refusedScripts = [];
     } else if (FILE_TYPES.includes(request.resourceType())) requested.add(request);
   };
   const fail = (request: Request) => {
@@ -102,6 +110,8 @@ function watchFiles(page: Page) {
     const reason = request.failure()?.errorText ?? "unknown";
     const line = `${new URL(request.url()).pathname}: ${reason}`;
     if (reason === NETWORK_CHANGED) lost = [...lost, line];
+    else if (reason === REFUSED && request.resourceType() === "script")
+      refusedScripts = [...refusedScripts, line];
     else broken = [...broken, line];
   };
   const answer = (response: Response) => {
@@ -114,8 +124,14 @@ function watchFiles(page: Page) {
   return {
     /** Lost because the network changed. */
     lost: () => lost,
-    /** Failed for any other reason. */
-    broken: () => broken,
+    /**
+     * Failed for any other reason. Without JavaScript, Chromium refuses each script that the page preloads,
+     * and the page misses nothing.
+     */
+    async broken() {
+      if (refusedScripts.length === 0 || (await isJavaScriptOff(page))) return broken;
+      return [...broken, ...refusedScripts];
+    },
     stop() {
       page.off("request", start);
       page.off("requestfailed", fail);
@@ -125,6 +141,10 @@ function watchFiles(page: Page) {
 }
 
 /**
+ * Only matters for a browser on this machine (`DEVBOARD_TEST_BROWSERS=host`): those of the container have a
+ * network of their own, which does not change (browsers.ts). It protects only `page.goto()`, not
+ * `page.reload()`, Back or Forward of a test.
+ *
  * Repeats a navigation of this page that ended because the network changed, as soon as the network is quiet.
  * A page that opened but lost a CSS file, a script or a font for that reason is loaded again, a few times at
  * most. Nothing is repeated for another error, and a page that also misses a file for another reason fails.
@@ -141,12 +161,13 @@ export function withSteadyNavigation(page: Page, patience: Patience = PATIENCE):
     try {
       let answer = await navigate(page, { load: open, repeat: open }, time);
       for (let reloads = 0; files.lost().length > 0; reloads += 1) {
+        const broken = await files.broken();
         const canReload =
-          files.broken().length === 0 &&
+          broken.length === 0 &&
           reloads < MOST_RELOADS &&
           (await isQuietBefore(time.end, patience));
         if (!canReload) {
-          const lines = [...files.lost(), ...files.broken()].join("\n  ");
+          const lines = [...files.lost(), ...broken].join("\n  ");
           throw new Error(`The page misses files after ${reloads} reloads:\n  ${lines}`);
         }
         answer = await navigate(page, { load: reload, repeat: open }, time);

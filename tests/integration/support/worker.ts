@@ -3,7 +3,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { onTestFinished, vi } from "vitest";
+import { onTestFinished, vi, type Mock } from "vitest";
 import { scripts } from "@/package.json";
 import { readConfig } from "@/platform/config";
 import { openDatabase } from "@/platform/db";
@@ -53,6 +53,7 @@ interface Waiter {
 export function manualClock() {
   let now = 0;
   const waiters = new Set<Waiter>();
+  const begun: number[] = [];
   const clock: Clock = {
     now: () => now,
     wait: (ms, signal) =>
@@ -69,6 +70,7 @@ export function manualClock() {
         const waiter: Waiter = { ms, due: now + ms, end };
         if (signal.aborted) return abort();
         waiters.add(waiter);
+        begun.push(ms);
         signal.addEventListener("abort", abort, { once: true });
       }),
   };
@@ -81,8 +83,28 @@ export function manualClock() {
     /** Ends when the code under test waits for this time. */
     reached: (ms: number) =>
       vi.waitUntil(() => [...waiters].some((waiter) => waiter.ms === ms), { timeout: 60_000 }),
+    /** How often the code under test has begun to wait for this time, with the waits that have ended. */
+    begun: (ms: number) => begun.filter((time) => time === ms).length,
   };
 }
+
+/** Of the lock: the time between two questions, and also the limit for the answer to one. */
+const LOCK_WAIT_MS = 5_000;
+
+/**
+ * Ends when so many questions of the lock have their answer, the one that took the lock among them, or when
+ * the lock is lost. Each question waits for its limit, and only after its answer for the next question. Both
+ * take 5 seconds, so `reached` cannot say which of them runs. A clock that moves on before the answer ends
+ * the limit, and the lock counts as lost.
+ */
+export const lockAnswered = (
+  { begun }: Pick<ReturnType<typeof manualClock>, "begun">,
+  questions: number,
+  onLost: Mock,
+) =>
+  vi.waitUntil(() => begun(LOCK_WAIT_MS) >= 2 * questions || onLost.mock.calls.length > 0, {
+    timeout: 60_000,
+  });
 
 interface InProcess {
   readonly databaseUrl: string;

@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test";
@@ -34,9 +34,11 @@ test("a violation of the policy is seen in every engine, without the query of an
   await context.close();
 });
 
-test("a request to an outside host is refused and named, without its path", async ({ browser }) => {
-  const outside = await startOutsideProxy();
-  const context = await browser.newContext({ proxy: outside.settings });
+test("a request to an outside host is refused and named, without its path", async ({
+  browser,
+  outside,
+}) => {
+  const context = await browser.newContext();
   const page = await context.newPage();
   try {
     await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
@@ -57,8 +59,84 @@ test("a request to an outside host is refused and named, without its path", asyn
     expect(() => outside.check()).not.toThrow();
   } finally {
     await context.close();
-    await outside.close();
   }
+});
+
+test("only the names of this machine are let through, and not a name that holds one", async ({
+  browser,
+  browsersFrom,
+  outside,
+}) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
+    const { port } = new URL(url);
+    await page.goto(url);
+    const ask = (address: string) =>
+      page.evaluate(
+        (to) =>
+          to.startsWith("ws")
+            ? new Promise<string>((resolve) => {
+                const socket = new WebSocket(to);
+                socket.onopen = () => resolve("answer");
+                socket.onerror = () => resolve("refused");
+              })
+            : fetch(to, { mode: "no-cors" }).then(
+                () => "answer",
+                () => "refused",
+              ),
+        address,
+      );
+    for (const host of ["localhost", "127.0.0.1"]) {
+      expect(await ask(`http://${host}:${port}/`), host).toBe("answer");
+      expect(() => outside.check()).not.toThrow();
+    }
+    // Chromium on this machine does not ask a proxy for these. They lead back to this machine.
+    const loopback = [`http://127.0.0.2:${port}`, `http://outside.test.localhost:${port}`];
+    for (const address of [
+      ...(browsersFrom === "container" ? loopback : []),
+      `http://localhost.outside.test:${port}`,
+      `http://127.0.0.1.outside.test:${port}`,
+      `https://localhost.outside.test:${port}`,
+      `https://127.0.0.1.outside.test:${port}`,
+      `ws://localhost.outside.test:${port}`,
+      `ws://outside.test:${port}`,
+    ]) {
+      expect(await ask(address), address).toBe("refused");
+      expect(() => outside.check(), address).toThrow(`refused:\n  ${new URL(address).host}`);
+      expect(() => outside.check(), address).not.toThrow();
+    }
+  });
+  await context.close();
+});
+
+test("a context without the settings of a test, as for the shared sign-in, has the same proxy", async ({
+  browser,
+  outside,
+}) => {
+  // Playwright adds the settings only where the name is missing.
+  const context = await browser.newContext({ proxy: undefined });
+  const page = await context.newPage();
+  await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
+    await page.goto(url);
+    await expect(page.locator("h1")).toBeVisible();
+    await page.evaluate(() => fetch("https://outside.test/", { mode: "no-cors" }).catch(() => {}));
+    expect(() => outside.check()).toThrow(/outside\.test:443$/m);
+  });
+  await context.close();
+});
+
+test("the proxy ends with a connection that is still open", async () => {
+  const outside = await startOutsideProxy();
+  await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
+    const browser = connect(Number(new URL(outside.settings.server).port), "127.0.0.1");
+    browser.write(`CONNECT ${new URL(url).host} HTTP/1.1\r\n\r\n`);
+    const [answer] = (await once(browser, "data")) as [Buffer];
+    expect(answer.toString()).toMatch(/^HTTP\/1\.1 200 /);
+    const ended = once(browser, "close");
+    await outside.close();
+    await ended;
+  });
 });
 
 test.describe("a change of the machine's network", () => {
@@ -170,7 +248,15 @@ test.describe("a change of the machine's network", () => {
       page,
       faults,
       name = CHANGED,
-    }: { page: Page; faults: Record<string, Fault>[]; name?: string },
+      head = "",
+      policy,
+    }: {
+      page: Page;
+      faults: Record<string, Fault>[];
+      name?: string;
+      head?: string;
+      policy?: string;
+    },
     visit: (url: string, loads: () => number) => Promise<void>,
   ) {
     let loads = 0;
@@ -184,9 +270,11 @@ test.describe("a change of the machine's network", () => {
       if (fault === "missing" || (file === undefined && path !== "/")) {
         return void response.writeHead(404).end();
       }
-      const html =
-        '<link rel="stylesheet" href="/page.css"><h1>Seeded</h1><script src="/page.js"></script>';
-      response.writeHead(200, { "Content-Type": file?.type ?? "text/html" });
+      const html = `${head}<link rel="stylesheet" href="/page.css"><h1>Seeded</h1><script src="/page.js"></script>`;
+      response.writeHead(200, {
+        "Content-Type": file?.type ?? "text/html",
+        ...(policy && { "Content-Security-Policy": policy }),
+      });
       response.end(file?.text ?? html);
     }).listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -274,6 +362,64 @@ test.describe("a change of the machine's network", () => {
     });
   });
 
+  test.describe("without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+    // As in the pages of the product. Chromium refuses it with the reason that it also gives for a policy.
+    const PRELOAD = '<link rel="preload" href="/page.js" as="script">';
+
+    test("a page is loaded again, although Chromium refuses its scripts", async ({ page }) => {
+      const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }];
+      const refused: string[] = [];
+      page.on("requestfailed", (request) => {
+        if (request.resourceType() === "script") refused.push(request.failure()?.errorText ?? "");
+      });
+      await withFaultyFiles({ page, faults, head: PRELOAD }, async (url, loads) => {
+        await withSteadyNavigation(page, QUIET).goto(url);
+        expect(loads()).toBe(2);
+        expect(refused).toEqual(["csp", "csp"]);
+        await expect(page.locator("h1")).toHaveCSS("color", "rgb(1, 2, 3)");
+      });
+    });
+
+    test("a file that is missing still fails the test", async ({ page }) => {
+      const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }];
+      const head = `${PRELOAD}<link rel="stylesheet" href="/other.css">`;
+      await withFaultyFiles({ page, faults, head }, async (url, loads) => {
+        const error = await withSteadyNavigation(page, QUIET)
+          .goto(url)
+          .catch((reason: unknown) => String(reason));
+        expect(error).toMatch(/page\.css: net::ERR_NETWORK_CHANGED.*other\.css: 404/s);
+        expect(error).not.toContain("page.js");
+        expect(loads()).toBe(1);
+      });
+    });
+  });
+
+  test("a file that the policy refuses is not hidden by another one that the network took", async ({
+    browser,
+  }) => {
+    const other = '<link rel="stylesheet" href="http://127.0.0.2/other.css">';
+    for (const [javaScriptEnabled, policy, head, refused] of [
+      [true, "script-src 'none'", "", "page.js"],
+      [true, "style-src 'self'", other, "other.css"],
+      [false, "style-src 'self'", other, "other.css"],
+    ] as const) {
+      // Its own context, because the one of the fixture fails the test for each violation.
+      const context = await browser.newContext({ javaScriptEnabled });
+      const page = await context.newPage();
+      const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }];
+      await withFaultyFiles({ page, faults, head, policy }, async (url, loads) => {
+        const error = await withSteadyNavigation(page, QUIET)
+          .goto(url)
+          .catch((reason: unknown) => String(reason));
+        expect(error).toMatch(/page\.css: net::ERR_NETWORK_CHANGED/);
+        expect(error).toContain(`${refused}: csp`);
+        expect(loads()).toBe(1);
+      });
+      await context.close();
+    }
+  });
+
   test("a page that loses a file at every load is loaded a limited number of times", async ({
     page,
   }) => {
@@ -318,7 +464,7 @@ test("no process shows the secret path of the browsers in its arguments", async 
 }) => {
   test.skip(browsersFrom !== "container" || browserName !== "chromium", "There is one container.");
   test.skip(process.platform !== "linux", "Only Linux has /proc.");
-  const secretPath = new URL(await askForBrowsers()).pathname.slice(1);
+  const secretPath = new URL((await askForBrowsers()).endpoint).pathname.slice(1);
   expect(secretPath).toMatch(/^[\da-f]{32}$/);
   const commands = readdirSync("/proc")
     .filter((name) => /^\d+$/.test(name))

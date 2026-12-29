@@ -11,8 +11,7 @@ import {
   type LockedTransaction,
 } from "@/platform/db/instance-lock";
 import { success } from "@/platform/http/respond";
-import { JOBS } from "@/platform/jobs";
-import { webJobs } from "./web-jobs";
+import { JOBS, webJobs } from "@/platform/jobs";
 
 export const syncRuns = createSyncRuns(runStore);
 

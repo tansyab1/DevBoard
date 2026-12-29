@@ -85,9 +85,13 @@ export interface InstallationTokens {
    * first is discarded when it arrives (ADR-0002), and in the second there may be no token to read. Neither
    * is ever used or kept, and GitHub ends it after an hour.
    *
+   * With `refused`, the token that GitHub answered with 401, the call is not the end of the others: GitHub
+   * may still accept them. They are never given out again, but the next call without `refused` hands back
+   * those that have not ended, so that "Delete all data" can revoke them.
+   *
    * This function sends nothing to GitHub.
    */
-  readonly drop: () => Promise<readonly string[]>;
+  readonly drop: (refused?: string) => Promise<readonly string[]>;
 }
 
 /** One request for a token. All callers for the same installation share it. */
@@ -134,13 +138,17 @@ export function createInstallationTokens(options: TokenOptions): InstallationTok
   const { database, now = Date.now } = options;
   /** Oldest first. The last one of an installation is in use; `drop()` hands back the others too. */
   let held: readonly Token[] = [];
+  /** Forgotten because of a refused token. Never given out again, and only here for `drop()`. */
+  let setAside: readonly Token[] = [];
   /** Until they are settled, also after `drop()`, so that each of its calls waits for their tokens. */
   const requests = new Set<TokenRequest>();
   let drops = 0;
+  /** Those of them that hand back every token, and leave none behind. */
+  let handBacks = 0;
 
-  function keep(token: Token): void {
+  function withoutEnded(list: readonly Token[]): readonly Token[] {
     const oldestEnd = now() - FORGET_AFTER_END_MS;
-    held = [...held.filter(({ expiresAt }) => expiresAt > oldestEnd), token];
+    return list.filter(({ expiresAt }) => expiresAt > oldestEnd);
   }
 
   function request(installationId: number): Promise<Token> {
@@ -148,12 +156,15 @@ export function createInstallationTokens(options: TokenOptions): InstallationTok
       (other) => other.installationId === installationId && other.drops === drops,
     );
     if (shared) return shared.token;
+    const handBacksBefore = handBacks;
     const own: TokenRequest = {
       installationId,
       drops,
       token: requestToken(options, installationId, now)
         .then((token) => {
-          if (own.drops === drops) keep(token);
+          if (own.drops === drops) held = [...withoutEnded(held), token];
+          // Otherwise a `drop()` that hands back every token waits for this one.
+          else if (handBacksBefore === handBacks) setAside = [...withoutEnded(setAside), token];
           return token;
         })
         .finally(() => requests.delete(own)),
@@ -179,10 +190,12 @@ export function createInstallationTokens(options: TokenOptions): InstallationTok
       }
       throw new TokenError("connection_changed");
     },
-    async drop() {
-      const inMemory = held;
+    async drop(refused) {
+      const inMemory = [...withoutEnded(setAside), ...held];
       held = [];
+      setAside = refused === undefined ? [] : inMemory.filter(({ text }) => text !== refused);
       drops++;
+      if (refused === undefined) handBacks++;
       const ended = await Promise.allSettled([...requests].map(({ token }) => token));
       const inFlight = ended.flatMap((end) => (end.status === "fulfilled" ? [end.value] : []));
       return [...inMemory, ...inFlight].map(({ text }) => text);

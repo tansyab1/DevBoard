@@ -1,8 +1,12 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { chmodSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 /**
  * The browsers of the pinned Playwright container, with its fonts. All pictures come from here, on every
@@ -16,10 +20,25 @@ export const BROWSERS_START_MS = 900_000;
 
 const PACKAGES = fileURLToPath(new URL("../../../node_modules", import.meta.url));
 
-/** Every account of this machine can read the arguments of a process, so Playwright gets the path inside it. */
+const SERVER_PORT = "3000";
+/** The proxy as the browsers see it, in the container. Everything they ask for goes there. */
+export const PROXY_IN_CONTAINER = "http://127.0.0.1:3128";
+const SOCKET = "proxy.sock";
+
+/**
+ * Passes each connection for the proxy on to its socket, and serves the browsers. Every account of this
+ * machine can read the arguments of a process, so Playwright gets the secret path inside it.
+ */
 const RUN_SERVER = `
+  const net = require("node:net");
+  net.createServer((browser) => {
+    const proxy = net.connect("/run/proxy/${SOCKET}");
+    browser.on("error", () => proxy.destroy()).on("close", () => proxy.destroy());
+    proxy.on("error", () => browser.destroy()).on("close", () => browser.destroy());
+    browser.pipe(proxy).pipe(browser);
+  }).listen(${new URL(PROXY_IN_CONTAINER).port}, "127.0.0.1");
   const path = "/" + process.env.SECRET_PATH;
-  process.argv.push("cli.js", "run-server", "--host", "127.0.0.1", "--port", "0", "--path", path);
+  process.argv.push("cli.js", "run-server", "--host", "0.0.0.0", "--port", "${SERVER_PORT}", "--path", path);
   require("./node_modules/@playwright/test/cli.js");`;
 
 /** Ends with its standard input, so it also ends when the test run is killed. */
@@ -28,17 +47,41 @@ node -e '${RUN_SERVER}' &
 cat > /dev/null
 kill $!`;
 
-export interface Browsers {
+/** Also removes the folder of the socket when the test run is killed, because the container ends then. */
+const RUN_AND_REMOVE = 'docker run "$@"; code=$?; rm -rf -- "$SOCKET_FOLDER"; exit $code';
+
+/** What a test needs to use the browsers. */
+export interface BrowsersAddress {
   readonly endpoint: string;
+  /** Where the proxy of watch.ts has to listen. */
+  readonly proxySocket: string;
+}
+export interface Browsers extends BrowsersAddress {
   readonly stop: () => Promise<void>;
 }
 
-/** The container shares the network of this machine, so a page has the same address inside and outside. */
+/**
+ * The container has a network of its own, because Chromium ends its connections whenever an address of its
+ * machine changes, and here every container that starts or stops changes one. A page still has the same
+ * address inside and outside: the proxy of watch.ts, in the process of the test, connects the browsers to
+ * this machine. They reach it through a socket in a folder that both sides have.
+ *
+ * Not tested with Docker Desktop on macOS, which may not pass on such a socket. The way out there is
+ * `DEVBOARD_TEST_BROWSERS=host`, but not for the pictures, which always come from this container.
+ */
 export async function startBrowsers(): Promise<Browsers> {
   const secretPath = randomBytes(16).toString("hex");
+  const name = `devboard-browsers-${randomBytes(4).toString("hex")}`;
+  // Only this user can open the folder. The account in the container is another one, and gets the inner one.
+  const folder = mkdtempSync(join(tmpdir(), "devboard-proxy-"));
+  const shared = join(folder, "shared");
+  mkdirSync(shared);
+  chmodSync(shared, 0o755);
   const options = [
-    ["--name", `devboard-browsers-${randomBytes(4).toString("hex")}`],
-    ["--network", "host"],
+    ["--name", name],
+    // For this machine only. Within its own network, the secret path keeps other containers out.
+    ["--publish", `127.0.0.1::${SERVER_PORT}`],
+    ["--volume", `${shared}:/run/proxy:ro`],
     ["--platform", "linux/amd64"],
     ["--user", "pwuser"],
     ["--cap-drop", "ALL"],
@@ -49,12 +92,15 @@ export async function startBrowsers(): Promise<Browsers> {
     ["--env", "SECRET_PATH"],
   ].flat();
   const child = spawn(
-    "docker",
-    ["run", "--rm", "--init", "--interactive", ...options, IMAGE, "sh", "-c", SERVE],
+    "sh",
+    [
+      ...["-c", RUN_AND_REMOVE, "sh"],
+      ...["--rm", "--init", "--interactive", ...options, IMAGE, "sh", "-c", SERVE],
+    ],
     {
       // Otherwise Ctrl+C reaches the client of Docker before the test run has ended.
       detached: true,
-      env: { ...process.env, SECRET_PATH: secretPath },
+      env: { ...process.env, SECRET_PATH: secretPath, SOCKET_FOLDER: folder },
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
@@ -69,11 +115,15 @@ export async function startBrowsers(): Promise<Browsers> {
   child.stderr.setEncoding("utf8").on("data", (text: string) => output.push(text));
   for await (const line of createInterface({ input: child.stdout })) {
     output.push(line);
-    const port = /ws:\/\/127\.0\.0\.1:(\d+)\//.exec(line)?.[1];
-    if (!port) continue;
+    if (!line.includes("ws://")) continue;
     // Otherwise the container stops as soon as nobody has read its next lines.
     child.stdout.resume();
-    return { endpoint: `ws://127.0.0.1:${port}/${secretPath}`, stop };
+    const { stdout } = await promisify(execFile)("docker", ["port", name, SERVER_PORT]);
+    return {
+      endpoint: `ws://${stdout.trim()}/${secretPath}`,
+      proxySocket: join(shared, SOCKET),
+      stop,
+    };
   }
   await stop();
   throw new Error(`The container with the browsers did not start:\n${output.join("\n")}`);

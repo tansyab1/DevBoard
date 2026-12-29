@@ -484,6 +484,69 @@ describe("drop()", () => {
   });
 });
 
+describe("drop() for a refused token", () => {
+  /** A failed expectation must not print a token. */
+  const namesOf = (dropped: readonly string[], known: Readonly<Record<string, string>>) =>
+    dropped.map((token) => Object.keys(known).find((name) => known[name] === token) ?? "unknown");
+
+  test("the next drop() still hands back the others, once", async () => {
+    const replaced = await tokens.get();
+    pass(56 * MINUTE);
+    const refused = await tokens.get();
+    void tokens.drop(refused);
+    const inUse = await tokens.get();
+    const known = { replaced, refused, inUse };
+    expect(new Set(Object.values(known)).size).toBe(3);
+
+    expect(namesOf(await tokens.drop(), known)).toEqual(["replaced", "inUse"]);
+    expect(await tokens.drop()).toEqual([]);
+  });
+
+  test("a second refused token leaves the first ones as they are", async () => {
+    const replaced = await tokens.get();
+    pass(56 * MINUTE);
+    const known: Record<string, string> = { replaced };
+    for (const name of ["first", "second"]) {
+      known[name] = await tokens.get();
+      await tokens.drop(known[name]);
+    }
+    expect(namesOf(await tokens.drop(), known)).toEqual(["replaced"]);
+  });
+
+  test("a token that has ended meanwhile is not handed back", async () => {
+    await tokens.get();
+    pass(56 * MINUTE);
+    void tokens.drop(await tokens.get());
+    pass(10 * MINUTE);
+    expect(await tokens.drop()).toEqual([]);
+  });
+
+  test("a token whose request ran meanwhile is not given out, and is handed back", async () => {
+    const { heldBack, asked, release } = createHeldBack();
+    const waiting = heldBack.get();
+    await asked;
+    const dropped = heldBack.drop("another token");
+    release();
+    const [late = ""] = await dropped;
+    const given = await waiting;
+    expect(given === late).toBe(false);
+    expect(namesOf(await heldBack.drop(), { late, given })).toEqual(["late", "given"]);
+  });
+
+  test("a deletion during that request takes its token, and leaves none behind", async () => {
+    const { heldBack, asked, release } = createHeldBack();
+    const waiting = refusal(heldBack.get());
+    await asked;
+    void heldBack.drop("another token");
+    const deletion = heldBack.drop();
+    connection = undefined;
+    release();
+    expect(await deletion).toHaveLength(1);
+    expect(await waiting).toMatchObject({ code: "not_connected" });
+    expect(await heldBack.drop()).toEqual([]);
+  });
+});
+
 describe("too many permissions", () => {
   test.each([
     ["write", { ...APP_PERMISSIONS, contents: "write" }],

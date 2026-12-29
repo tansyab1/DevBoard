@@ -91,7 +91,7 @@ The user decided the substance of these on 2026-12-24 in a question dialog (`ope
 | ADR-0007, table of locks | No row for it | "Sign out everywhere" takes `FOR UPDATE` on `instance_state`, so a sign-in at the same moment is either finished before and ended too, or starts after and stays |
 | Architecture §7, endpoints | "`DELETE /v1/session` — Sign out — FR-28" | Also `DELETE /v1/sessions`, "Sign out everywhere", FR-28 |
 
-Not put to the user in this form, and unconfirmed: how "10%" is rounded, when an app counts as failing, that the G3 value leaves out checks, and the page after a lost answer (A-SP9 to A-SP12 in `specs/requirements.md`).
+Shown to the user in plain words on 2026-12-29, as the coordinator reports. There is no answer yet, so all four are unconfirmed: how "10%" is rounded, when an app counts as failing, that the G3 value leaves out checks, and the page after a lost answer (A-SP9 to A-SP12 in `specs/requirements.md`).
 
 ## 3. Evidence for RF-1
 **What was run.** A model in C++, written again on 2026-12-24 for this version. It is not product code and not in the repository. Each run lasts 5 simulated hours, with 4 workers for scheduled sync and 4 for quick retries (ADR-0004), 36% released tokens, 4 requests per sync (7 in one of ten), no `304`, and answers in 0.2 to 1 second. Half of the runs use timeouts of 15 seconds, half `502`. Half order the queue strictly, half queue only what the tokens can pay for. A failing app can fail at any of its requests; in half of the runs all failing apps fail at the same kind.

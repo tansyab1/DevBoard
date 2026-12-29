@@ -50,6 +50,19 @@ describe("AppActionsMenu", () => {
     await expectNoAxeViolations(document.body);
   });
 
+  it.each([
+    ["a table", "row", ["size-(--density-control-xs)"]],
+    [
+      "the header of S3",
+      "header",
+      ["size-(--density-control-lg)", "md:size-(--density-control-sm)"],
+    ],
+  ] as const)("has the size of %s", (_name, context, sizes) => {
+    show({ context });
+    const classes = [...trigger().classList].filter((name) => /^(?:md:)?size-/.test(name));
+    expect(classes).toEqual(sizes);
+  });
+
   it("external items name their target, open a new tab, and only web addresses count", async () => {
     show();
     await userEvent.setup().click(trigger());

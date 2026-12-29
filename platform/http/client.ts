@@ -33,6 +33,8 @@ interface CallOptions {
   /** Stops the call, for example when the screen is left. */
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+  /** The request goes on when the page goes away. For the last one of a page. */
+  readonly keepalive?: boolean;
 }
 type InputOf<O> = CallOptions & PathInput<O> & QueryInput<O> & BodyInput<O>;
 type Arguments<O> = object extends InputOf<O> ? [input?: InputOf<O>] : [input: InputOf<O>];
@@ -66,7 +68,12 @@ export async function callApi<M extends Method, P extends PathWith<M>>(
   path: P,
   ...[input]: Arguments<paths[P][M]>
 ): Promise<AnswerOf<paths[P][M]>> {
-  const { signal, timeoutMs = DEFAULT_TIMEOUT_MS, ...parts } = (input ?? {}) as CallOptions & Parts;
+  const {
+    signal,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    keepalive = false,
+    ...parts
+  } = (input ?? {}) as CallOptions & Parts;
   const url = addressOf(path, parts);
   const timeout = AbortSignal.timeout(timeoutMs);
   const init: RequestInit = {
@@ -74,6 +81,7 @@ export async function callApi<M extends Method, P extends PathWith<M>>(
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
+    keepalive,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     ...(parts.body !== undefined && {
       headers: { "Content-Type": "application/json" },

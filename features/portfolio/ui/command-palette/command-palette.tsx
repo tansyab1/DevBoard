@@ -61,9 +61,10 @@ export function CommandPalette({ pages, actions }: CommandPaletteProps) {
     (hideApp: () => void) => {
       expectOverview();
       hideApp();
-      go(OVERVIEW);
+      // "Back" would show the page of the app from the cache of the router, as if it were still there.
+      startTransition(() => router.replace(OVERVIEW));
     },
-    [expectOverview, go],
+    [expectOverview, router, startTransition],
   );
   const entries: PaletteEntries = { pages, actions, onGo: go, onChoose: choose };
   const act = () => {

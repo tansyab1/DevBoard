@@ -118,6 +118,7 @@ test("every page has room for its bar", async ({ page, stack }) => {
   const problems: string[] = [];
   // The overview is in the tests above.
   for (const path of [
+    "/apps/octo-labs/a-repository-with-a-very-long-name-3",
     "/settings/account",
     "/settings/appearance",
     "/settings/apps",

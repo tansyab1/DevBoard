@@ -112,8 +112,36 @@ export async function closePullRequest(stack: RunningStack, number: number): Pro
   );
 }
 
+/** Sets columns of one of these apps, as in "stars = 12, licence = 'MIT'". */
+export async function changeApp(stack: RunningStack, number: number, columns: string) {
+  await runSql(stack, `update apps set ${columns} where github_repo_id = ${FIRST_ID + number}`);
+}
+
+/** Without its table of packages, no app can be read. */
+export async function movePackages(stack: RunningStack, to: "away" | "back") {
+  const [from, name] =
+    to === "away" ? ["packages", "packages_away"] : ["packages_away", "packages"];
+  await runSql(stack, `alter table ${from} rename to ${name}`);
+}
+
 export async function removeApp(stack: RunningStack, number: number): Promise<void> {
   await deleteApps(stack, `github_repo_id = ${FIRST_ID + number}`);
+}
+
+/** The longest name, description, topics and licence that GitHub allows. The name is this one afterwards. */
+export async function makeLong(stack: RunningStack, number: number): Promise<string> {
+  const name = "W".repeat(100);
+  // At GitHub too, or a comparison with it would bring the old name back.
+  await githubControl(stack.controlUrl).send("updateRepository", { id: FIRST_ID + number, name });
+  await changeApp(
+    stack,
+    number,
+    `name = '${name}', stars = 1234567, forks = 76543, description = repeat('W', 350),
+     licence = 'GNU Affero General Public License v3.0 or later',
+     homepage_url = 'https://long.example', last_commit_at = now() - interval '23 hours',
+     topics = (select array_agg(repeat('w', 48) || n) from generate_series(10, 29) n)`,
+  );
+  return name;
 }
 
 /**

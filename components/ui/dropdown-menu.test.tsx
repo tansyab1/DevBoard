@@ -38,7 +38,7 @@ function Example({ onHide, disabled }: ExampleProps) {
         <DropdownMenuGroup>
           <DropdownMenuLabel>App</DropdownMenuLabel>
           <DropdownMenuItem asChild>
-            <a href="/apps/alpha">Open</a>
+            <a href="https://devboard.example/apps/alpha">Open</a>
           </DropdownMenuItem>
           <DropdownMenuItem disabled>Refresh app</DropdownMenuItem>
           <DropdownMenuItem onSelect={onHide}>

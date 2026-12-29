@@ -1,6 +1,9 @@
 import { eq, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
+import * as sessionsRoute from "@/app/api/v1/sessions/route";
+import { createSession } from "@/features/auth/infrastructure/sessions";
+import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
 import {
   assertInstanceLock,
@@ -22,8 +25,16 @@ import {
   track,
   waitBehind,
   writerFirst,
+  type Tracked,
 } from "../support/deletion-race";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
+import { APP_URL, newClient, OWNER, stubWebSettings } from "./support/web";
+
+const { getWebDatabase } = vi.hoisted(() => ({ getWebDatabase: vi.fn<() => Database>() }));
+vi.mock("@/platform/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof DatabaseModule>()),
+  getWebDatabase,
+}));
 
 const DEADLOCK = "40P01";
 const STATEMENT_CANCELLED = "57014";
@@ -103,6 +114,71 @@ const MODES = {
 };
 type Mode = keyof typeof MODES;
 
+/** The connections that wait for this one, also if it still waits itself and is only ahead of them. */
+async function queueBehind(observer: Database, pid: number): Promise<number[]> {
+  const { rows } = await observer.execute<{ pid: number }>(sql`
+    select distinct pid from pg_locks where not granted and ${pid}::integer = any(pg_blocking_pids(pid))`);
+  return rows.map((row) => row.pid);
+}
+
+/** Waits until nobody holds or wants a lock on `instance_state`. A lost connection lets go a moment later. */
+const expectNoLockLeft = (observer: Database) =>
+  expect
+    .poll(async () => {
+      const { rows } = await observer.execute(sql`
+        select pid, mode from pg_locks where relation = 'instance_state'::regclass
+          and database = (select oid from pg_database where datname = current_database())`);
+      return rows;
+    })
+    .toEqual([]);
+
+/**
+ * Three writers take turns, so that at least one always holds the lock: a new one comes, and only when it
+ * has the lock or waits does the oldest end. This goes on until the deletion has ended, in either way.
+ * Gives that end, and the number of sessions that each writer saw, in the order in which they came.
+ */
+async function deleteDuringWrites<T>({ app, owner }: TestDatabase, deletion: () => Promise<T>) {
+  const sessionsSeen: (number | undefined)[] = [];
+  const come = () => {
+    const index = sessionsSeen.push(undefined) - 1;
+    const end = gate();
+    const pid = Promise.withResolvers<number>();
+    const work = track(
+      MODES["key share"](app, async (transaction) => {
+        sessionsSeen[index] = await transaction.$count(sessions);
+        pid.resolve(await backendOf(transaction));
+        await end.opened;
+      }),
+    );
+    return { work, end, pid: pid.promise, hasLock: () => sessionsSeen[index] !== undefined };
+  };
+
+  const writers = [come(), come()];
+  const ahead = await Promise.all(writers.map(({ pid }) => pid));
+  const deleting = track(deletion());
+  const deletionPid = await waitBehind(owner, ahead, deleting, "wait for the writers");
+  for (let oldest = 0; !deleting.hasEnded(); oldest += 1) {
+    const queue = new Set(await queueBehind(owner, deletionPid));
+    const next = come();
+    writers.push(next);
+    await vi.waitUntil(
+      async () =>
+        next.hasLock() || (await queueBehind(owner, deletionPid)).some((pid) => !queue.has(pid)),
+      { timeout: 30_000, interval: 5 },
+    );
+    writers[oldest]?.end.open();
+  }
+  for (const { end } of writers) end.open();
+  for (const { work } of writers) await valueOf(work);
+  return { deletion: await deleting.settled, sessionsSeen };
+}
+
+async function valueOf<T>(work: Tracked<T>): Promise<T> {
+  const end = await work.settled;
+  if (end.status === "rejected") throw end.reason;
+  return end.value;
+}
+
 describe("a writer and a deletion", () => {
   test("an insert waits for a deletion", async () => {
     const database = await activeInstance();
@@ -177,9 +253,170 @@ describe("a writer and a deletion", () => {
       throw new Error("halfway");
     });
     await expect(deletion).rejects.toThrow("halfway");
+    await expectNoLockLeft(owner);
     expect(await writer?.settled).toMatchObject({ value: { outcome: "written" } });
     expect(await tablesWithRows(owner)).toEqual(["sessions", "worker_state"]);
     expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION);
+  });
+});
+
+describe("a deletion that waits", () => {
+  /** The two writers before the deletion saw the session, and nobody else did. */
+  const expectOnlyThoseBefore = (sessionsSeen: readonly (number | undefined)[]) => {
+    expect(sessionsSeen.slice(0, 2)).toEqual([1, 1]);
+    expect(sessionsSeen.length).toBeGreaterThan(2);
+    expect(new Set(sessionsSeen.slice(2))).toEqual(new Set([0]));
+  };
+
+  test("three writers without a gap: the deletion gets the lock after those before it", async () => {
+    const database = await activeInstance();
+    await addSession(database.owner);
+
+    const { deletion, sessionsSeen } = await deleteDuringWrites(database, () =>
+      deleteWithLock(database.app, async (transaction) => {
+        await transaction.delete(sessions);
+      }),
+    );
+
+    expect(deletion).toEqual({ status: "fulfilled", value: undefined });
+    expectOnlyThoseBefore(sessionsSeen);
+    await expectNoLockLeft(database.owner);
+  });
+
+  test("three writers without a gap: DELETE /api/v1/sessions ends every session", async () => {
+    const database = await activeInstance();
+    stubWebSettings();
+    getWebDatabase.mockReturnValue(database.app);
+    const token = await signInWithLock(database.app, (tx) => createSession(tx, OWNER));
+    const request = new Request(new URL("/api/v1/sessions", APP_URL), {
+      method: "DELETE",
+      headers: {
+        ...newClient(),
+        "Sec-Fetch-Site": "same-origin",
+        Cookie: `__Host-devboard_session=${token}`,
+      },
+    });
+
+    const { deletion, sessionsSeen } = await deleteDuringWrites(database, async () => {
+      const answer = await sessionsRoute.DELETE(request, { params: Promise.resolve({}) });
+      return answer.status;
+    });
+
+    expect(deletion).toEqual({ status: "fulfilled", value: 204 });
+    expectOnlyThoseBefore(sessionsSeen);
+    expect(await database.owner.$count(sessions)).toBe(0);
+  });
+
+  test("a writer that comes while a deletion waits sees the new generation and writes nothing", async () => {
+    const { app, owner } = await activeInstance();
+    const ahead = await hold(app, MODES["key share"]);
+    const deletion = track(
+      deleteWithLock(app, async (transaction) => {
+        await deleteEverything(transaction);
+        // In use again at once, so that only the generation can stop the writer.
+        await transaction.update(instanceState).set({ status: "active" });
+      }),
+    );
+    const deletionPid = await waitBehind(owner, ahead.pid, deletion, "wait for the writer");
+    const writer = track(heartbeat(app));
+    await waitBehind(owner, deletionPid, writer, "wait for the deletion");
+    expect(deletion.hasEnded()).toBe(false);
+
+    await ahead.release();
+
+    await valueOf(deletion);
+    expect(await valueOf(writer)).toEqual({ outcome: "refused", reason: "old_generation" });
+    expect(await tablesWithRows(owner)).toEqual([]);
+    expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION + 1);
+  });
+
+  test.each(["key share", "no key update"] as const)(
+    "a writer that is ahead and changes the row does not wait for the deletion (%s)",
+    async (mode) => {
+      const { app, owner } = await activeInstance();
+      const goOn = gate();
+      const held = Promise.withResolvers<number>();
+      const ahead = track(
+        MODES[mode](app, async (transaction) => {
+          held.resolve(await backendOf(transaction));
+          await goOn.opened;
+          await transaction.update(instanceState).set({ includeForks: true });
+        }),
+      );
+      const aheadPid = await held.promise;
+      const deletion = track(deleteWithLock(app, deleteEverything));
+      await waitBehind(owner, aheadPid, deletion, "wait for the writer");
+
+      goOn.open();
+
+      expect(await valueOf(ahead)).toMatchObject({ outcome: "written" });
+      await valueOf(deletion);
+      expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION + 1);
+    },
+  );
+
+  test("a deletion that gives up changes nothing, and the writers go on at once", async () => {
+    const { app, owner } = await activeInstance();
+    await addSession(owner);
+    const ahead = await hold(app, MODES["key share"]);
+    const deletion = track(deleteWithLock(app, deleteEverything));
+    const deletionPid = await waitBehind(owner, ahead.pid, deletion, "wait for the writer");
+    const writer = track(heartbeat(app));
+    await waitBehind(owner, deletionPid, writer, "wait for the deletion");
+
+    // Ends the statement with the same code as its limit of 5 seconds, but at a known moment.
+    await app.execute(sql`select pg_cancel_backend(${deletionPid}::integer)`);
+
+    expect(await deletion.settled).toMatchObject({
+      reason: expect.any(InstanceLockTimeoutError) as unknown,
+    });
+    // The writer that was ahead still has its lock, so only the deletion was in the way.
+    expect(await valueOf(writer)).toMatchObject({ outcome: "written" });
+    expect(await tablesWithRows(owner)).toEqual(["sessions", "worker_state"]);
+    expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION);
+    await ahead.release();
+    await expectNoLockLeft(owner);
+  });
+
+  test("two deletions between writers of every kind do not deadlock", async () => {
+    const { app, owner } = await activeInstance();
+    const ahead = await hold(app, MODES["no key update"]);
+    const first = track(deleteWithLock(app, deleteEverything));
+    const firstPid = await waitBehind(owner, ahead.pid, first, "wait for the writer");
+    const second = track(deleteWithLock(app, deleteEverything));
+    const secondPid = await waitBehind(owner, firstPid, second, "wait for the first deletion");
+    const writers = [heartbeat(app), signIn(app), MODES["no key update"](app, async () => {})];
+    const waiting = writers.map((writer) => track<unknown>(writer));
+    await expect.poll(async () => (await queueBehind(owner, secondPid)).length).toBe(3);
+
+    await ahead.release();
+
+    for (const work of [first, second, ...waiting]) await valueOf<unknown>(work);
+    expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION + 2);
+    await expectNoLockLeft(owner);
+  });
+
+  test("deletions and writers that all start at once do not deadlock", async () => {
+    const { app, owner } = await activeInstance();
+    await addApp(owner);
+    // As the writers of plan.md section 4.2: the lock, the app row, then other rows.
+    const changeApp = async (transaction: LockedTransaction) => {
+      await transaction.update(apps).set({ isArchived: true });
+      await addSession(transaction);
+    };
+    const kinds = [
+      () => signIn(app),
+      () => MODES["key share"](app, changeApp),
+      () => deleteWithLock(app, deleteEverything),
+      () => MODES["no key update"](app, changeApp),
+      () => MODES["key share"](app, async (transaction) => void (await addSession(transaction))),
+    ];
+    const ends = await Promise.allSettled(
+      Array.from({ length: 40 }, (_, index) => kinds[index % kinds.length]?.()),
+    );
+    expect(ends.filter(({ status }) => status === "rejected")).toEqual([]);
+    expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION + 8);
+    await expectNoLockLeft(owner);
   });
 });
 
@@ -351,6 +588,17 @@ describe("a failure", () => {
     expect(await heartbeat(app)).toMatchObject({ outcome: "written" });
   });
 
+  test("a deletion that waits more than 5 seconds in web fails, and leaves no lock", async () => {
+    const { app, owner } = await activeInstance();
+    await addSession(owner);
+    const holder = await hold(app, MODES["key share"]);
+    await expect(deleteWithLock(app, deleteEverything)).rejects.toThrow(InstanceLockTimeoutError);
+    expect(await heartbeat(app)).toMatchObject({ outcome: "written" });
+    await holder.release();
+    await expectNoLockLeft(owner);
+    expect(await tablesWithRows(owner)).toEqual(["sessions", "worker_state"]);
+  });
+
   test("a slow statement after the lock is not taken for a lock that was not free", async () => {
     const { app, owner } = await activeInstance();
     const slow = MODES["key share"](app, async (transaction) => {
@@ -424,6 +672,8 @@ describe("the limits of a deletion with a deadline", () => {
     const waiting = deleteWithLock(app, deleteEverything, { timeLeftMs: 300 });
     await expect(waiting).rejects.toThrow(InstanceLockTimeoutError);
     expect(performance.now() - startedAt).toBeLessThan(WAIT_LIMIT_MS);
+    // It lets go of the table too: another writer passes while the first one still holds the row.
+    expect(await heartbeat(app)).toMatchObject({ outcome: "written" });
     await holder.release();
 
     const slow = deleteWithLock(
@@ -436,7 +686,8 @@ describe("the limits of a deletion with a deadline", () => {
     );
     await expect(slow).rejects.toThrow();
     expect(performance.now() - startedAt).toBeLessThan(WAIT_LIMIT_MS);
-    expect(await tablesWithRows(owner)).toEqual(["sessions"]);
+    await expectNoLockLeft(owner);
+    expect(await tablesWithRows(owner)).toEqual(["sessions", "worker_state"]);
     expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION);
   });
 

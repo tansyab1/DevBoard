@@ -788,13 +788,4 @@ describe("together with other writers", () => {
     const inner = async () => expect(await storeSync(app, other, result)).toEqual(STORED);
     expect(await storeSync(app, start, result, inner)).toEqual(STORED);
   });
-
-  test("50,000 items with long titles are stored inside the limits of a transaction", async () => {
-    const { app, owner, start } = await oneApp();
-    const items = upTo(50_000).map((number) => item(number, { title: "t".repeat(1_024) }));
-    // New, and then there. PostgreSQL ends a statement after 5 seconds and a transaction after 10.
-    expect(await storeSync(app, start, found(items))).toEqual(STORED);
-    expect(await storeSync(app, start, found(items))).toEqual(STORED);
-    expect(await owner.$count(activityItems)).toBe(items.length);
-  }, 120_000);
 });

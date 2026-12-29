@@ -113,11 +113,31 @@ describe("two healthy apps, of which one fails", () => {
   });
 });
 
-test("two healthy apps beside the one that fails can show an outage", async () => {
-  apps = [appOf("a", 1), appOf("b"), appOf("c")];
-  answering = ["rate_limit"];
-  await expect(fail(breaker(), "a")).resolves.toBe("open");
-  await vi.waitFor(() => expect(kinds).toEqual(["outage_partial"]));
+describe("two healthy apps beside one that is failing already", () => {
+  beforeEach(() => {
+    apps = [appOf("a", 1), appOf("b"), appOf("c")];
+  });
+
+  test.each([
+    ["the one that is failing", ["a"]],
+    ["a healthy one", ["b"]],
+    ["all of them together", ["a", "b", "c"]],
+  ])("no pause if nobody but rate_limit answers (%s)", async (_name, names) => {
+    answering = ["rate_limit"];
+    const target = breaker();
+    const results = await Promise.all(names.map((name) => fail(target, name)));
+    expect(new Set(results)).toEqual(new Set(["closed"]));
+    expect(asked.at(-1)).toBe("rate_limit");
+    expect(kinds).toEqual([]);
+  });
+
+  test("a pause if rate_limit gives no answer either, and it ends as soon as rate_limit answers", async () => {
+    await expect(fail(breaker(), "a")).resolves.toBe("open");
+    await vi.waitFor(() => expect(kinds).toEqual(["outage"]));
+    answering = ["rate_limit"];
+    expect((await nextTest()).toSorted()).toEqual(["b", "c", "rate_limit"]);
+    expect(kinds).toEqual(["outage", "ended"]);
+  });
 });
 
 describe("three healthy apps stay as they were", () => {

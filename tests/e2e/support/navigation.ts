@@ -1,6 +1,6 @@
 import { networkInterfaces } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Frame, Page } from "@playwright/test";
+import type { Frame, Page, Request, Response } from "@playwright/test";
 
 /**
  * Chromium ends its HTTP/2 connections with this error when any address of this machine changes, and
@@ -11,6 +11,9 @@ const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED";
 const ERROR_PAGE = "chrome-error://chromewebdata/";
 const ERROR_PAGE_MS = 15_000;
 const POLL_MS = 50;
+/** What a page needs to look and work as built, by the names of Playwright. */
+const FILE_TYPES = ["stylesheet", "script", "font"];
+const MOST_RELOADS = 5;
 
 export interface Patience {
   /** The addresses of this machine. The browsers have the same ones, also those in the container. */
@@ -41,41 +44,116 @@ async function isQuietBefore(end: number, { addresses, quietMs }: Patience): Pro
   return Date.now() < end;
 }
 
+/** Runs `load`, and `repeat` for as long as the change of the network ends the navigation itself. */
+async function navigate(
+  page: Page,
+  {
+    load,
+    repeat,
+  }: { load: () => Promise<Response | null>; repeat: () => Promise<Response | null> },
+  { end, patience }: { end: number; patience: Patience },
+): Promise<Response | null> {
+  let next = load;
+  for (;;) {
+    let errorPages = 0;
+    const count = (frame: Frame) => {
+      if (frame === page.mainFrame() && frame.url() === ERROR_PAGE) errorPages += 1;
+    };
+    page.on("framenavigated", count);
+    try {
+      return await next();
+    } catch (error) {
+      if (!String(error).includes(NETWORK_CHANGED)) throw error;
+      // `goto` fails before Chromium loads its error page, which would interrupt a repeat.
+      if (errorPages === 0) {
+        await page.waitForEvent("framenavigated", {
+          predicate: () => errorPages > 0,
+          timeout: ERROR_PAGE_MS,
+        });
+      }
+      if (!(await isQuietBefore(end, patience))) {
+        const seconds = patience.limitMs / 1_000;
+        throw new Error(
+          `The network of this machine kept changing for ${seconds} s, which ends the connections of Chromium. Containers that start or stop do that.`,
+          { cause: error },
+        );
+      }
+      next = repeat;
+    } finally {
+      page.off("framenavigated", count);
+    }
+  }
+}
+
+/** Collects the files that the newest document of the page did not get. */
+function watchFiles(page: Page) {
+  let requested = new Set<Request>();
+  let lost: string[] = [];
+  let broken: string[] = [];
+  const start = (request: Request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      requested = new Set();
+      lost = [];
+      broken = [];
+    } else if (FILE_TYPES.includes(request.resourceType())) requested.add(request);
+  };
+  const fail = (request: Request) => {
+    if (!requested.has(request)) return;
+    const reason = request.failure()?.errorText ?? "unknown";
+    const line = `${new URL(request.url()).pathname}: ${reason}`;
+    if (reason === NETWORK_CHANGED) lost = [...lost, line];
+    else broken = [...broken, line];
+  };
+  const answer = (response: Response) => {
+    if (response.status() < 400 || !requested.has(response.request())) return;
+    broken = [...broken, `${new URL(response.url()).pathname}: ${response.status()}`];
+  };
+  page.on("request", start);
+  page.on("requestfailed", fail);
+  page.on("response", answer);
+  return {
+    /** Lost because the network changed. */
+    lost: () => lost,
+    /** Failed for any other reason. */
+    broken: () => broken,
+    stop() {
+      page.off("request", start);
+      page.off("requestfailed", fail);
+      page.off("response", answer);
+    },
+  };
+}
+
 /**
- * Repeats a navigation of this page that ended for that reason only, as soon as the network is quiet. Every
- * other error stays an error.
+ * Repeats a navigation of this page that ended because the network changed, as soon as the network is quiet.
+ * A page that opened but lost a CSS file, a script or a font for that reason is loaded again, a few times at
+ * most. Nothing is repeated for another error, and a page that also misses a file for another reason fails.
  */
 export function withSteadyNavigation(page: Page, patience: Patience = PATIENCE): Page {
   const goto = page.goto.bind(page);
   page.goto = async (...input) => {
-    const end = Date.now() + patience.limitMs;
-    for (;;) {
-      let errorPages = 0;
-      const count = (frame: Frame) => {
-        if (frame === page.mainFrame() && frame.url() === ERROR_PAGE) errorPages += 1;
-      };
-      page.on("framenavigated", count);
-      try {
-        return await goto(...input);
-      } catch (error) {
-        if (!String(error).includes(NETWORK_CHANGED)) throw error;
-        // `goto` fails before Chromium loads its error page, which would interrupt a repeat.
-        if (errorPages === 0) {
-          await page.waitForEvent("framenavigated", {
-            predicate: () => errorPages > 0,
-            timeout: ERROR_PAGE_MS,
-          });
+    const [, { timeout, waitUntil } = {}] = input;
+    const time = { end: Date.now() + patience.limitMs, patience };
+    const open = () => goto(...input);
+    // With a hash in the address, `goto` would stay in the document that lost its files.
+    const reload = () => page.reload({ timeout, waitUntil });
+    const files = watchFiles(page);
+    try {
+      let answer = await navigate(page, { load: open, repeat: open }, time);
+      for (let reloads = 0; files.lost().length > 0; reloads += 1) {
+        const canReload =
+          files.broken().length === 0 &&
+          reloads < MOST_RELOADS &&
+          (await isQuietBefore(time.end, patience));
+        if (!canReload) {
+          const lines = [...files.lost(), ...files.broken()].join("\n  ");
+          throw new Error(`The page misses files after ${reloads} reloads:\n  ${lines}`);
         }
-        if (!(await isQuietBefore(end, patience))) {
-          const seconds = patience.limitMs / 1_000;
-          throw new Error(
-            `The network of this machine kept changing for ${seconds} s, which ends the connections of Chromium. Containers that start or stop do that.`,
-            { cause: error },
-          );
-        }
-      } finally {
-        page.off("framenavigated", count);
+        answer = await navigate(page, { load: reload, repeat: open }, time);
       }
+      return answer;
+    } finally {
+      files.stop();
     }
   };
   return page;

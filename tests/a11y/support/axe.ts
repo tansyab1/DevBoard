@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { waitUntilStill } from "@/tests/e2e/support/theme";
 
 /** NR-001: "axe reports 0 serious and 0 critical violations". */
 const FAILING = ["serious", "critical"];
@@ -13,8 +14,12 @@ export interface AxeOptions {
   readonly include?: string;
 }
 
-/** Fails with the rule and the elements when axe finds a serious or critical violation. */
+/**
+ * Fails with the rule and the elements when axe finds a serious or critical violation. It first waits until
+ * nothing fades: the text of a tooltip that is closing has too little contrast in its last frames.
+ */
 export async function expectNoAxeViolations(page: Page, { include }: AxeOptions = {}) {
+  await waitUntilStill(page);
   const builder = new AxeBuilder({ page });
   const { violations } = await (
     include === undefined ? builder : builder.include(include)

@@ -86,8 +86,11 @@ const LATEST_TIME = 8.64e15;
 const time = z.int().min(-LATEST_TIME).max(LATEST_TIME);
 
 /**
- * The last app of a page. It names no app, because it is part of an address. The order depends on the time
- * and on the data, so an app can move between two pages.
+ * The last app of a page. It names no app, because it is part of an address.
+ *
+ * The order depends on the time and on the data. With more than one page, an app can move between two
+ * requests: it comes twice if it falls, and on neither page if it rises. The client removes doubles by ID,
+ * and loads again from the first page if it ends with fewer apps than `total`.
  */
 const position = z.tuple([z.int().min(0), time.nullable(), time.nullable(), z.uuid()]);
 type Position = z.infer<typeof position>;

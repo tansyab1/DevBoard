@@ -1,34 +1,50 @@
+import { syncPeriodMs } from "@/features/sync/domain/slots";
 import { docker } from "@/tests/system/support/stack";
+import type { World } from "@/tools/fake-github/app";
+import { githubControl } from "./github";
 import type { RunningStack } from "./services";
 
 /** Apps of the tests have repository IDs from here on, so that they can be removed again. */
 const FIRST_ID = 900_000;
+/** Their account at the fake GitHub. */
+const OWNER = { id: FIRST_ID, login: "octo-labs" };
+/** The longest list of a test. So many repositories are always shared, see `shareRepositories()`. */
+const MOST_APPS = 200;
+
+/** The columns that DevBoard and GitHub both have, for `n` from 1 on. */
+const REPOSITORY = `
+  case n % 7 when 3 then 'a-repository-with-a-very-long-name-' || n else 'app-' || n end as name,
+  case when n % 9 <> 4 then left('A small service that keeps the notes of long hikes and the maps '
+    || 'offline, and syncs them when a network is there again.', 25 + (n * 37) % 95) end as description,
+  case when n % 2 = 0 then 'https://app-' || n || '.example' end as homepage,
+  (n * 131) % 1500 as open_issues`;
 
 /**
  * Stores made-up apps in the database of the stack, because the fake GitHub has no account of this size.
  * They have long names, descriptions and tags (R-010); every fourth needs attention, every eleventh fails to
  * sync, every ninth has no description, release or commit, and every thirteenth was
- * never synced. No sync touches them.
+ * never synced.
+ *
+ * The worker runs beside the tests. It deletes an app that GitHub does not share, so the fake GitHub shares
+ * them first. And it syncs what is due, so their time is the latest that counts: a later one would be from a
+ * clock that was set back (`isDue()`). "Undo" makes an app due, and then its sync finds the repository.
  */
 export async function storeApps(stack: RunningStack, count: number): Promise<void> {
+  if (count > MOST_APPS) throw new Error(`A test can have ${MOST_APPS} apps, not ${count}`);
+  await shareRepositories(stack);
   await removeApps(stack);
   await runSql(
     stack,
     `insert into apps (github_repo_id, owner_login, name, is_private, is_archived, description,
        homepage_url, open_issues, commits, last_commit_at, config_status, last_synced_at, next_sync_at,
        sync_slot, consecutive_failures, last_error_code)
-     select ${FIRST_ID} + n, 'octo-labs',
-       case n % 7 when 3 then 'a-repository-with-a-very-long-name-' || n else 'app-' || n end,
-       false, false,
-       case when n % 9 <> 4 then left('A small service that keeps the notes of long hikes and the maps '
-         || 'offline, and syncs them when a network is there again.', 25 + (n * 37) % 95) end,
-       case when n % 2 = 0 then 'https://app-' || n || '.example' end,
-       (n * 131) % 1500, 40,
+     select ${FIRST_ID} + n, '${OWNER.login}', name, false, false, description, homepage, open_issues, 40,
        case when n % 9 <> 4 then now() - n * interval '7 hours' end,
        case when n % 6 = 2 then (array['idea', 'building', 'maintained'])[1 + n % 3] end,
-       case when n % 13 <> 2 then now() - interval '4 minutes' end, now() + interval '1 year', 0,
+       case when n % 13 <> 2 then now() - interval '4 minutes' end,
+       now() + interval '${syncPeriodMs(1)} milliseconds' * sync_interval_minutes, 0,
        case when n % 11 = 5 then 3 else 0 end, case when n % 11 = 5 then 'github_error' end
-     from generate_series(1, ${count}) n;
+     from generate_series(1, ${count}) n, lateral (select ${REPOSITORY}) repository, instance_state;
      insert into releases (app_id, github_release_id, tag, published_at, is_prerelease, url)
      select id, github_repo_id,
        case github_repo_id % 5 when 2 then 'release-candidate-2026-12-29-build-000123456'
@@ -45,6 +61,45 @@ export async function storeApps(stack: RunningStack, count: number): Promise<voi
        'https://github.com/octo-labs/' || name || '/pull/42'
      from apps where github_repo_id > ${FIRST_ID} and github_repo_id % 4 = 1;`,
   );
+}
+
+/**
+ * Shares the repositories of all apps that a test can store. They stay shared until the end of the run: the
+ * apps of the next test have the same repository IDs, and a comparison that is still at work could take
+ * those for gone.
+ */
+async function shareRepositories(stack: RunningStack): Promise<void> {
+  const github = githubControl(stack.controlUrl);
+  const { accounts, repositories, installations } =
+    await github.send<ReturnType<World["state"]>>("state");
+  const isOther = ({ id }: { readonly id: number }) => id < FIRST_ID;
+  const loginOf = (ownerId: number) => accounts.find(({ id }) => id === ownerId)?.login;
+  const others = repositories.filter(isOther);
+  const own = await readRows<{ id: number; name: string }>(
+    stack,
+    `select ${FIRST_ID} + n as id, ${REPOSITORY.replace("open_issues", '"openIssues"')}
+     from generate_series(1, ${MOST_APPS}) n`,
+  );
+  await github.send("load", {
+    accounts: [...accounts.filter(isOther), OWNER],
+    repositories: [
+      // `load` does not take the earlier names. No test that stores apps has renamed one.
+      ...others.map(({ ownerId, ...repository }) => ({
+        ...repository,
+        formerNames: undefined,
+        owner: loginOf(ownerId),
+      })),
+      ...own.map((repository) => ({ ...repository, owner: OWNER.login })),
+    ],
+  });
+  for (const { id, accountId, repositoryIds } of installations) {
+    const granted =
+      repositoryIds ?? others.filter(({ ownerId }) => ownerId === accountId).map((each) => each.id);
+    await github.send("updateInstallation", {
+      id,
+      repositoryIds: [...new Set([...granted, ...own.map((each) => each.id)])],
+    });
+  }
 }
 
 /** Closes the pull request of one of these apps, so that it needs no attention any more. */
@@ -76,13 +131,51 @@ export async function undoImport(stack: RunningStack): Promise<void> {
   );
 }
 
-async function runSql({ containers }: RunningStack, sql: string): Promise<void> {
+export interface StoredApp {
+  readonly id: string;
+  readonly name: string;
+  /** The times and the interval of `isDue()`. */
+  readonly nextSyncAt: string;
+  readonly now: string;
+  readonly intervalMinutes: number;
+}
+
+/** What `storeApps()` has stored and is still there. */
+export const readStoredApps = (stack: RunningStack): Promise<StoredApp[]> =>
+  readRows(
+    stack,
+    `select id, name, next_sync_at as "nextSyncAt", now() as "now",
+       sync_interval_minutes as "intervalMinutes"
+     from apps, instance_state where github_repo_id > ${FIRST_ID} order by github_repo_id`,
+  );
+
+/** How many comparisons with GitHub have ended, and how many wait or run. */
+export async function readReconciles(
+  stack: RunningStack,
+): Promise<{ readonly ended: number; readonly open: number }> {
+  const [counts = { ended: 0, open: 0 }] = await readRows<{ ended: number; open: number }>(
+    stack,
+    `select count(*) filter (where state = 'completed') as ended,
+       count(*) filter (where state in ('created', 'retry', 'active')) as open
+     from pgboss.job where name = 'installation-reconcile'`,
+  );
+  return counts;
+}
+
+const readRows = async <Row>(stack: RunningStack, query: string): Promise<Row[]> =>
+  JSON.parse(
+    await runSql(stack, `select coalesce(json_agg(found), '[]') from (${query}) found`),
+  ) as Row[];
+
+async function runSql({ containers }: RunningStack, sql: string): Promise<string> {
   const psql = ["psql", "--username=postgres", "--dbname=devboard", "--set=ON_ERROR_STOP=1"];
-  await docker(
+  return docker(
     "exec",
     containers.db,
     ...psql,
     "--quiet",
+    "--tuples-only",
+    "--no-align",
     "--single-transaction",
     `--command=${sql}`,
   );

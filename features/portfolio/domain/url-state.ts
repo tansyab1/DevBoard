@@ -39,7 +39,10 @@ export function parseUrlState(search: string): UrlState {
   };
 }
 
-/** The query part of the address, without defaults. What it does not know, it keeps. */
+/**
+ * The query part of the address, without defaults. What it does not know, it keeps, but writes it in its own
+ * way: "%20" becomes "+".
+ */
 export function writeUrlState(search: string, { sort, status, query }: UrlState): string {
   const params = new URLSearchParams(search);
   const values = { sort, status, q: query };

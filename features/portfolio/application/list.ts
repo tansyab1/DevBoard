@@ -86,8 +86,11 @@ const LATEST_TIME = 8.64e15;
 const time = z.int().min(-LATEST_TIME).max(LATEST_TIME);
 
 /**
- * The last app of a page. It names no app, because it is part of an address. The order depends on the time
- * and on the data, so an app can move between two pages.
+ * The last app of a page. It names no app, because it is part of an address.
+ *
+ * The order depends on the time and on the data. With more than one page, an app can move between two
+ * requests: it comes twice if it falls, and on neither page if it rises. The client removes doubles by ID,
+ * and loads again from the first page if it ends with fewer apps than `total`.
  */
 const position = z.tuple([z.int().min(0), time.nullable(), time.nullable(), z.uuid()]);
 type Position = z.infer<typeof position>;
@@ -178,12 +181,13 @@ function startAfter(ranked: readonly RankedApp[], [score, waiting, commit, id]: 
   return start === -1 ? ranked.length : start;
 }
 
-function evaluate(
+/** The status that counts, the sync error state and the score of an app, for the list and the breakdown. */
+function assess(
   app: StoredApp,
   settings: AppSettings | undefined,
   { serverTime: now, longPartialOutage }: Overview,
-  { syncErrorState, describeWait, linkLabels }: ListAppsParts,
-): RankedApp {
+  syncErrorState: ListAppsParts["syncErrorState"],
+) {
   const { lastCommitAt, latestRelease, unansweredItems: items } = app;
   const latestPublishedAt = latestRelease?.publishedAt ?? null;
   const syncError = syncErrorState(app, longPartialOutage ? [longPartialOutage] : [], now);
@@ -192,6 +196,36 @@ function evaluate(
     { status, items, hasSyncError: syncError !== null, latestPublishedAt, lastCommitAt },
     now,
   );
+  return { status, syncError, attention };
+}
+
+/** The score breakdown (R-014) of a visible app, or `null` if there is no such app. */
+export async function explainAttention(
+  appId: string,
+  { readOverview, syncErrorState }: Pick<ListAppsParts, "readOverview" | "syncErrorState">,
+): Promise<{
+  breakdown: Pick<Attention, "score" | "isArchived" | "lines">;
+  serverTime: Date;
+} | null> {
+  const overview = await readOverview("visible");
+  const app = overview.apps.find(({ id }) => id === appId);
+  if (!app) return null;
+
+  const settings = await readAppSettings([appId]);
+  const { attention } = assess(app, settings.get(appId), overview, syncErrorState);
+  const { score, isArchived, lines } = attention;
+  return { breakdown: { score, isArchived, lines }, serverTime: overview.serverTime };
+}
+
+function evaluate(
+  app: StoredApp,
+  settings: AppSettings | undefined,
+  overview: Overview,
+  { syncErrorState, describeWait, linkLabels }: ListAppsParts,
+): RankedApp {
+  const { status, syncError, attention } = assess(app, settings, overview, syncErrorState);
+  const { serverTime: now } = overview;
+  const { lastCommitAt, latestRelease, unansweredItems: items } = app;
   const { score, oldestWaitingSince } = attention;
   const { id, name } = app;
   const waitingItems = (kind: AttentionItem["kind"]) =>

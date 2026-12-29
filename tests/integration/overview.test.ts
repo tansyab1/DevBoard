@@ -180,11 +180,20 @@ describe("the list", () => {
     expect(await open()).toMatchObject({ data: [], meta: { nextCursor: null, total: 0 } });
   });
 
-  test("the time of the answer is that of the database", async () => {
-    const { serverTime } = (await open()).meta;
+  test("the time of the answer is that of the database, not of the process", async () => {
+    await storeApp({ lastSyncedAt: ago(5 * MINUTE) });
+    vi.useFakeTimers({ toFake: ["Date"], now: now.getTime() + HOUR });
 
-    expect(new Date(serverTime).getTime()).toBeGreaterThanOrEqual(now.getTime());
-    expect(new Date(serverTime).getTime()).toBeLessThan(now.getTime() + 10 * MINUTE);
+    try {
+      const { data, meta } = await open();
+
+      const passed = new Date(meta.serverTime).getTime() - now.getTime();
+      expect(passed).toBeGreaterThanOrEqual(0);
+      expect(passed).toBeLessThan(20 * MINUTE);
+      expect(data[0]?.freshness.state).toBe("fresh");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a database without its instance_state row is an error, and no empty list", async () => {
@@ -365,6 +374,45 @@ describe("one app", () => {
         },
       ],
     });
+  });
+
+  test("each app has its own release, packages and stage", async () => {
+    // Without its stage, each of the first two would have the status of the other.
+    const idea = make.app({ name: "idea", commits: 9 });
+    const building = make.app({ name: "building", commits: 1 });
+    const released = make.app({ name: "released" });
+    const stage = (app: AppRow, name: string) =>
+      make.repoDocument(app, { path: "workflow/state.json", parsed: { current_stage: name } });
+    const maintained = make.app({ name: "maintained" });
+    await writeRows(db, async (tx) => {
+      await insertRows(tx, schema.apps, [idea, building, released, maintained]);
+      await insertRows(tx, schema.releases, [
+        make.release(released, { tag: "v1", publishedAt: ago(2 * DAY) }),
+        make.release(maintained, { tag: "v2", publishedAt: ago(40 * DAY) }),
+      ]);
+      await insertRows(tx, schema.packages, [
+        make.package(idea, { name: "package-of-idea" }),
+        make.package(released, { name: "package-of-released" }),
+      ]);
+      await insertRows(tx, schema.repoDocuments, [
+        stage(idea, "design"),
+        stage(building, "implementation"),
+      ]);
+    });
+
+    const rows = (await open()).data.map(({ name, status, latestRelease, links }) => [
+      name,
+      status,
+      latestRelease?.tag ?? null,
+      links.filter(({ type }) => type === "package").map(({ label }) => label),
+    ]);
+
+    expect(rows).toEqual([
+      ["building", "building", null, []],
+      ["idea", "idea", null, ["package-of-idea"]],
+      ["maintained", "maintained", "v2", []],
+      ["released", "released", "v1", ["package-of-released"]],
+    ]);
   });
 
   test("a private app has no link to a package", async () => {

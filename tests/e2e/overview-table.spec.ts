@@ -1,0 +1,207 @@
+import type { Page } from "@playwright/test";
+import { removeApps, storeApps } from "./support/apps";
+import { expect, test } from "./support/test";
+import { expectNoOverflow } from "./support/widths";
+
+test.use({ app: "signed-in" });
+
+const HEIGHT = 900;
+/** The top bar with its line, and with the header row below it (accessibility.md §2). */
+const TOP_BAR = 49;
+const BARS = 85;
+/** ux-spec.md S2: the description of a flagged row is never narrower. */
+const NARROWEST_DESCRIPTION = 144;
+
+const COMPACT = ["App", "Status", "Latest release", "PRs / issues", "Last commit"];
+const WIDE = [
+  ...["App", "Status", "Attention", "Latest release", "Open issues", "PRs to review"],
+  "Last commit",
+];
+
+test.afterEach(({ stack }) => removeApps(stack));
+
+const table = (page: Page) => page.getByRole("table");
+const headers = async (page: Page) =>
+  (await page.getByRole("columnheader").allInnerTexts()).slice(0, -1);
+
+/** The first row that is whole below the bars: its app, and where it is. */
+const firstWholeRow = (page: Page) =>
+  page.evaluate((bars) => {
+    const rows = [...document.querySelectorAll<HTMLElement>("tr[data-index]")];
+    const row = rows.find((each) => each.getBoundingClientRect().top >= bars);
+    return { index: Number(row?.dataset.index), top: row?.getBoundingClientRect().top ?? -1 };
+  }, BARS);
+const topOf = (page: Page, index: number) =>
+  page.evaluate(
+    (number) =>
+      document.querySelector(`tr[data-index="${number}"]`)?.getBoundingClientRect().top ?? -1,
+    index,
+  );
+
+test("every field at every width, and no width overflows", async ({ page, stack }) => {
+  await storeApps(stack, 60);
+  await page.goto("/");
+  // React leaves a second, hidden text outside `main` until it has moved what was streamed.
+  await expect(page.getByRole("main").getByText("60 apps", { exact: true })).toBeVisible();
+  await expectNoOverflow(page);
+
+  for (const [width, columns] of [
+    [768, COMPACT],
+    [1024, COMPACT],
+    [1439, COMPACT],
+    [1440, WIDE],
+    [1920, WIDE],
+  ] as const) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    expect(await headers(page), `at ${width} px`).toEqual(columns);
+
+    // PR #42 has waited 10 days, with a long description, a long tag and a status of .devboard.yml.
+    const row = page.getByRole("row").filter({ hasText: "octo-labs/app-57" });
+    const text = await row.innerText();
+    for (const part of ["app-57", "release-candidate-2026-12-29-build-000123456", "3 d ago"])
+      expect(text).toContain(part);
+    expect(text).toContain("A small service that keeps the notes");
+    expect(text).toContain("Needs attention");
+    expect(text).toMatch(columns === WIDE ? /1,467\s+1\b/ : /1 PR\s+1,467 issues/);
+    const description = await row.getByText("A small service").boundingBox();
+    const cell = await row.getByRole("rowheader").boundingBox();
+    expect((cell?.width ?? 0) - 16).toBeGreaterThanOrEqual(NARROWEST_DESCRIPTION);
+    expect(description?.width).toBeGreaterThan(0);
+
+    // No text runs out of its cell.
+    const wide = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("tr[data-index] > *, thead th")]
+        .filter((element) => element.scrollWidth > element.clientWidth + 1)
+        .map((element) => element.innerText),
+    );
+    expect(wide, `at ${width} px`).toEqual([]);
+  }
+
+  for (const width of [320, 767]) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    await expect(table(page)).toBeHidden();
+  }
+});
+
+test("at 200% text the layout follows the room in rem", async ({ page, stack }) => {
+  await storeApps(stack, 60);
+  await page.setViewportSize({ width: 1440, height: HEIGHT });
+  await page.goto("/");
+  await expect(table(page)).toBeVisible();
+
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+
+  await expect(table(page)).toBeHidden();
+  await expectNoOverflow(page);
+});
+
+test("missing values and a failed sync have a text", async ({ page, stack }) => {
+  await storeApps(stack, 60);
+  await page.goto("/");
+
+  const bare = page.getByRole("row").filter({ hasText: "octo-labs/app-13" });
+  for (const text of ["No description", "No releases", "No commits"])
+    await expect(bare).toContainText(text);
+  await expect(page.getByRole("row").filter({ hasText: "octo-labs/app-16" })).toContainText(
+    "Sync failed",
+  );
+  await expect(page.getByRole("row").filter({ hasText: "octo-labs/app-15" })).toContainText(
+    "Not synced yet",
+  );
+});
+
+test("the visit is stored once, with the number of apps", async ({ page, stack }) => {
+  await storeApps(stack, 7);
+  const sent: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/v1/usage-events")) sent.push(request.postDataJSON());
+  });
+  const answered = page.waitForResponse("**/api/v1/usage-events");
+  await page.goto("/");
+
+  expect((await answered).status()).toBe(204);
+  await page.getByRole("link", { name: /^app-1 / }).hover();
+  expect(sent).toEqual([
+    {
+      event: "overview_viewed",
+      fields: { appCount: 7, renderMs: expect.any(Number) as unknown },
+    },
+  ]);
+});
+
+test("the header row stays under the top bar, and rows stay in place when others grow", async ({
+  page,
+  stack,
+}) => {
+  await storeApps(stack, 200);
+  await page.setViewportSize({ width: 1440, height: HEIGHT });
+  await page.goto("/");
+  await expect(table(page)).toHaveAttribute("aria-rowcount", "201");
+  expect(await page.locator("tr[data-index]").count()).toBeLessThan(60);
+
+  await page.evaluate(() => window.scrollTo({ top: 5_000, behavior: "instant" }));
+  await expect.poll(async () => (await firstWholeRow(page)).index).toBeGreaterThan(50);
+  expect((await page.locator("thead").boundingBox())?.y).toBe(TOP_BAR);
+
+  const before = await firstWholeRow(page);
+  // Like the stale banner, which appears above the list.
+  await page.evaluate(() => {
+    const banner = document.createElement("div");
+    banner.style.height = "56px";
+    document.querySelector("main")?.prepend(banner);
+  });
+  await expect
+    .poll(async () => Math.abs((await topOf(page, before.index)) - before.top))
+    .toBeLessThanOrEqual(1);
+
+  // The row behind the bars gets a longer text. A row that is partly in sight may grow downwards.
+  await page.evaluate(([top, bars]) => window.scrollBy({ top: top - bars, behavior: "instant" }), [
+    before.top,
+    BARS,
+  ] as const);
+  await expect.poll(async () => Math.abs((await topOf(page, before.index)) - BARS)).toBeLessThan(1);
+  await page.evaluate((index) => {
+    const cell = document.querySelector<HTMLElement>(`tr[data-index="${index}"] > td`);
+    if (cell) cell.style.height = "150px";
+  }, before.index - 1);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (index) => document.querySelector<HTMLElement>(`tr[data-index="${index}"]`)?.offsetHeight,
+        before.index - 1,
+      ),
+    )
+    .toBeGreaterThanOrEqual(150);
+  await expect
+    .poll(async () => Math.abs((await topOf(page, before.index)) - BARS))
+    .toBeLessThanOrEqual(1);
+});
+
+test("Tab and Shift+Tab reach all 200 rows in order", async ({ page, stack, browserName }) => {
+  await storeApps(stack, 200);
+  await page.setViewportSize({ width: 768, height: HEIGHT });
+  await page.goto("/");
+  await expect(table(page)).toBeVisible();
+  await page.getByRole("link", { name: "Skip to main content" }).focus();
+
+  /** The rows in the order in which the focus came to them. */
+  const walk = async (key: string, end: number) => {
+    const rows: number[] = [];
+    for (let presses = 0; presses < 1_500 && rows.at(-1) !== end; presses += 1) {
+      await page.keyboard.press(key);
+      const index = await page.evaluate(() =>
+        Number(document.activeElement?.closest<HTMLElement>("[data-index]")?.dataset.index ?? -1),
+      );
+      if (index >= 0 && index !== rows.at(-1)) rows.push(index);
+    }
+    return rows;
+  };
+  const all = Array.from({ length: 200 }, (_, index) => index);
+  // Safari reaches links with Alt.
+  const alt = browserName === "webkit" ? "Alt+" : "";
+
+  expect(await walk(`${alt}Tab`, 199)).toEqual(all);
+  expect((await walk(`${alt}Shift+Tab`, 0)).filter((index) => index < 199)).toEqual(
+    all.slice(0, -1).toReversed(),
+  );
+});

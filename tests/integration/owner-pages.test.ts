@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import OwnerLayout from "@/app/(owner)/layout";
 import OverviewPage, { generateMetadata } from "@/app/(owner)/page";
@@ -6,7 +7,12 @@ import { createSessionToken, sessionCookie } from "@/features/auth/domain/sessio
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import type * as DatabaseModule from "@/platform/db";
 import type { Database } from "@/platform/db";
+import type { AppList } from "@/features/portfolio/ui/overview-table/app-list";
 import { signInWithLock } from "@/platform/db/instance-lock";
+import { logger } from "@/platform/logging";
+import * as schema from "@/platform/db/schema";
+import { createFactories } from "../factories";
+import { insertRows, writeRows } from "../factories/write";
 import { track } from "../support/deletion-race";
 import { setupPostgres, type TestDatabase } from "./support/postgres";
 import { APP_URL, newClient, OWNER, stubWebSettings } from "./support/web";
@@ -101,4 +107,62 @@ test("the shell gets the time of the database", async () => {
   );
   expect(Number(rows[0]?.late)).toBeGreaterThanOrEqual(0);
   expect(Number(rows[0]?.late)).toBeLessThan(60);
+});
+
+describe("the apps of the overview", () => {
+  const make = createFactories({ now: new Date() });
+
+  /** What the page hands to the browser. */
+  async function readList(): Promise<AppList | null> {
+    from(await signIn());
+    const page = (await OverviewPage()) as ReactElement<{
+      children: ReactElement<{ initial: Promise<AppList | null> }>;
+    }>;
+    return page.props.children.props.initial;
+  }
+
+  test("every visible app comes in one page, with the time of the database", async () => {
+    const apps = Array.from({ length: 201 }, () => make.app());
+    const hidden = make.app({ visibility: "hidden" });
+    await signInWithLock(db, (tx) => tx.update(schema.instanceState).set({ status: "active" }));
+    await writeRows(db, (tx) => insertRows(tx, schema.apps, [...apps, hidden]));
+
+    const list = await readList();
+
+    expect(list?.apps).toHaveLength(201);
+    expect(list?.apps.map(({ id }) => id)).not.toContain(hidden.id);
+    expect(list?.refresh).toBeNull();
+    expect(Math.abs(Date.parse(list?.serverTime ?? "") - Date.now())).toBeLessThan(60_000);
+  });
+
+  test("the active run of the owner comes with the apps that it syncs now", async () => {
+    const [first, second] = [make.app(), make.app()];
+    const run = make.syncRun({ trigger: "manual", status: "running", finishedAt: null });
+    await signInWithLock(db, (tx) => tx.update(schema.instanceState).set({ status: "active" }));
+    await writeRows(db, async (tx) => {
+      await insertRows(tx, schema.apps, [first, second]);
+      await insertRows(tx, schema.syncRuns, [run]);
+      await insertRows(tx, schema.syncRunItems, [
+        make.syncRunItem(run, first, { status: "running" }),
+        make.syncRunItem(run, second, { status: "waiting" }),
+      ]);
+    });
+
+    await expect(readList()).resolves.toMatchObject({
+      refresh: { runId: run.id, appIds: [first.id] },
+    });
+  });
+
+  test("a failure of the database is logged, and the browser gets no list", async () => {
+    const logged = vi.spyOn(logger, "error").mockReturnValue(undefined);
+    await database.owner.execute(sql`alter table apps rename to apps_away`);
+
+    await expect(readList()).resolves.toBeNull();
+
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      "the overview could not be read",
+      {},
+      expect.any(Error),
+    );
+  });
 });

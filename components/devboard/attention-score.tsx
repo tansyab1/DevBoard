@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLinkIcon, RotateCcwIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
@@ -22,7 +22,9 @@ export interface AttentionScoreProps {
   appId: string;
   score: number;
   /** Adds the meter, which is full at this score. Without it the text is "Score 6". */
-  highestScore?: number;
+  highestScore?: number | undefined;
+  /** The breakdown has another score, so `score` is old. Pass a function that stays the same. */
+  onOtherScore?: () => void;
   className?: string;
 }
 
@@ -30,7 +32,13 @@ export interface AttentionScoreProps {
  * The score of an app. A press, and not hover, opens what it is made of (R-014). The breakdown is loaded
  * then, and again when the score has changed.
  */
-export function AttentionScore({ appId, score, highestScore, className }: AttentionScoreProps) {
+export function AttentionScore({
+  appId,
+  score,
+  highestScore,
+  onOtherScore,
+  className,
+}: AttentionScoreProps) {
   const t = useTranslations("attention");
   const [isOpen, setIsOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -64,6 +72,7 @@ export function AttentionScore({ appId, score, highestScore, className }: Attent
         <LoadedBreakdown
           appId={appId}
           score={score}
+          onOtherScore={onOtherScore}
           // The button is about to go, and the focus would go with it.
           onRetry={() => content.current?.focus()}
         />
@@ -75,10 +84,11 @@ export function AttentionScore({ appId, score, highestScore, className }: Attent
 interface LoadedBreakdownProps {
   readonly appId: string;
   readonly score: number;
+  readonly onOtherScore: (() => void) | undefined;
   readonly onRetry: () => void;
 }
 
-function LoadedBreakdown({ appId, score, onRetry }: LoadedBreakdownProps) {
+function LoadedBreakdown({ appId, score, onOtherScore, onRetry }: LoadedBreakdownProps) {
   const t = useTranslations();
   const { data, isFetching, refetch } = useQuery({
     queryKey: ["attention", appId, score],
@@ -90,6 +100,11 @@ function LoadedBreakdown({ appId, score, onRetry }: LoadedBreakdownProps) {
       return answer.data;
     },
   });
+  const isOld = data !== undefined && data.score !== score;
+
+  useEffect(() => {
+    if (isOld) onOtherScore?.();
+  }, [isOld, onOtherScore]);
 
   return (
     <div aria-busy={!data && isFetching} className="flex flex-col gap-2">

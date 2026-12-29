@@ -1,0 +1,101 @@
+/* The style sheet and no script chooses the layout, because the server does not know the width
+   (docs/spikes/overview-table.md). It looks at the room of the list in `rem`, so that at 200% text the
+   cards show, as at 200% zoom.
+
+   - Cards: below 768 px, or if the table has no room for descriptions of 144 px (41rem).
+   - Wide table: from 1440 px, if the list has at least 70rem. Otherwise the compact one. */
+@reference "../../../../app/globals.css";
+
+/* `useRowWindow` keeps the rows in place. The browser must not do it too, with an element around the list. */
+main:has([data-slot="overview-list"]) {
+  overflow-anchor: none;
+}
+
+[data-slot="overview-list"] {
+  container: overview / inline-size;
+}
+
+[data-slot="overview-table"] {
+  display: none;
+}
+
+@variant md {
+  @container overview (width >= --spacing(164)) {
+    [data-view="table"] > [data-slot="overview-table"] {
+      display: block;
+    }
+
+    [data-view="table"] > [data-slot="overview-cards"] {
+      display: none;
+    }
+  }
+}
+
+/* Widths are measured (ux-spec.md S2). The column of the app takes the rest. */
+[data-slot="overview-table"] {
+  & [data-layout="wide"] {
+    display: none;
+  }
+
+  & [data-column="status"] {
+    width: --spacing(28.5);
+  }
+
+  & [data-column="latestRelease"] {
+    width: --spacing(30);
+  }
+
+  & [data-column="prsAndIssues"] {
+    width: --spacing(23);
+  }
+
+  & [data-column="lastCommit"] {
+    width: --spacing(25);
+  }
+
+  & [data-column="actions"] {
+    width: --spacing(18);
+
+    & > span {
+      @apply sr-only;
+    }
+  }
+}
+
+@variant wide {
+  @container overview (width >= --spacing(280)) {
+    [data-slot="overview-table"] {
+      & [data-layout="wide"] {
+        display: revert-layer;
+      }
+
+      & [data-layout="compact"] {
+        display: none;
+      }
+
+      & [data-column="attention"] {
+        width: --spacing(28);
+      }
+
+      & [data-column="openIssues"] {
+        width: --spacing(22);
+      }
+
+      & [data-column="prsToReview"] {
+        width: --spacing(24);
+      }
+
+      & [data-column="lastCommit"] {
+        width: --spacing(28);
+      }
+
+      & [data-column="actions"] {
+        width: --spacing(34);
+
+        & > span {
+          @apply not-sr-only;
+        }
+      }
+    }
+  }
+}

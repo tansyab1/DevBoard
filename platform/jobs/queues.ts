@@ -1,3 +1,4 @@
+import type { Purpose } from "@/platform/github/gateway";
 import type { QueueName } from "@/platform/metrics";
 import { defineJob } from "./define-job";
 import { internalId } from "./fields";
@@ -25,6 +26,21 @@ export const JOBS = {
 /** In `app-sync`, by what asked for the sync. Every other job has 0. */
 export const PRIORITIES = { manual: 10, webhook: 5, import: 3 } as const;
 export type JobPriority = keyof typeof PRIORITIES;
+
+/** Which share of the budget pays for a job of this priority (ADR-0005). */
+const PURPOSES = {
+  manual: "manual",
+  webhook: "webhook",
+  import: "import",
+} as const satisfies Record<JobPriority, Purpose>;
+export type SharedPurpose = (typeof PURPOSES)[JobPriority];
+
+/** The purpose of the stored priority of a job. One without a priority pays as what DevBoard started itself. */
+export function purposeOf(rank: number): SharedPurpose {
+  const names = Object.keys(PRIORITIES) as JobPriority[];
+  const name = names.find((one) => PRIORITIES[one] === rank);
+  return name ? PURPOSES[name] : "webhook";
+}
 
 /** In UTC. `installation-reconcile` runs every sync interval, which is a setting of the instance. */
 export const SCHEDULES = {

@@ -1,15 +1,17 @@
 import { sql } from "drizzle-orm";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { runCommand } from "@/db/migrate";
 import { isSchemaCurrent, openDatabase, type Database } from "@/platform/db";
 import { MIGRATION_NAMES } from "@/platform/db/migration-names";
 import { applyMigrations, rollbackLastMigration } from "@/platform/db/migrator";
 import { OWNER_ROLE, RUNTIME_ROLE, setupPostgres, type TestDatabase } from "./support/postgres";
+import { proxyTo, type CleanUps } from "./support/proxy";
 
 const MARKER = "marker-value";
 const postgres = setupPostgres();
@@ -48,6 +50,18 @@ async function answer(database: Database, statement: ReturnType<typeof sql>): Pr
     return ((error as Error).cause as { code?: unknown }).code;
   }
 }
+
+test("the connection of a migration notices a silent network, because it has no other limit", async () => {
+  const database = await emptyDatabase();
+  const keepAlive = vi.spyOn(Socket.prototype, "setKeepAlive");
+  migration("0001_things", "CREATE TABLE things (id int);", "DROP TABLE things;");
+  await up(database);
+  await down(database);
+  expect(keepAlive.mock.calls).toEqual([
+    [true, 30_000],
+    [true, 30_000],
+  ]);
+});
 
 describe("the migrations of DevBoard", () => {
   test("up, down, up gives the same schema", async () => {
@@ -208,6 +222,34 @@ describe("the runner", () => {
     await expect(up(database)).rejects.toThrow("SQLSTATE 22012");
     migration("0001_a", "CREATE TABLE a (id int);");
     expect(await up(database)).toEqual(["0001_a"]);
+    expect(await up(database)).toEqual([]);
+  });
+
+  test("a migration that loses its connection leaves nothing, and the next run applies it", async () => {
+    const database = await emptyDatabase();
+    const cleanUps: CleanUps = [];
+    onTestFinished(() => cleanUps.toReversed().forEach((cleanUp) => cleanUp()));
+    const proxy = await proxyTo(database.ownerUrl, cleanUps);
+    // The CREATE has run when the connection ends. PostgreSQL still works on the rest, and holds the lock.
+    migration("0001_things", "CREATE TABLE things (id int); SELECT pg_sleep(2);");
+    const lost = expect(up({ ...database, ownerUrl: proxy.url })).rejects.toThrow(
+      "Migration 0001_things failed",
+    );
+    await vi.waitUntil(
+      async () => {
+        const { rows } = await database.owner.execute(sql`
+          SELECT 1 FROM pg_stat_activity WHERE wait_event = 'PgSleep'
+            AND datname = current_database()`);
+        return rows.length === 1;
+      },
+      { timeout: 60_000 },
+    );
+    proxy.disconnect();
+    await lost;
+    expect(await tables(database)).toEqual([]);
+
+    expect(await up(database)).toEqual(["0001_things"]);
+    expect(await tables(database)).toEqual(["things"]);
     expect(await up(database)).toEqual([]);
   });
 

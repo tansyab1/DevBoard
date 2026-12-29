@@ -11,6 +11,13 @@ const LOCK_KEY = 7_305_418_226;
 /** For the wait behind another runner and for locks on tables. Then the run fails and can be repeated. */
 const LOCK_TIMEOUT_MS = 60_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+/**
+ * A migration may take long, so nothing limits it, and on a silent network it would wait for ever. After this
+ * time without a word the kernel asks the other side: with Node.js 24 every second, 10 times. So a dead
+ * connection ends after about 40 seconds, and so does one whose network breaks for about 10 seconds while a
+ * statement runs quietly. PostgreSQL then undoes that migration, and the run can be repeated.
+ */
+const KEEPALIVE_AFTER_MS = 30_000;
 
 interface Session {
   readonly client: Client;
@@ -62,6 +69,8 @@ async function withLock<T>(options: ClientConfig, work: (session: Session) => Pr
     ...options,
     lock_timeout: LOCK_TIMEOUT_MS,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: KEEPALIVE_AFTER_MS,
   });
   // A connection lost between two statements. The next statement fails and reports it.
   client.on("error", () => {});

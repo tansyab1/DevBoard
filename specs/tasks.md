@@ -2,15 +2,15 @@
 
 Ordered by dependency. Each task meets the Definition of Ready (`standards/definition-of-done.md`). `[P]` = can run in parallel (no shared files with other `[P]` tasks in the same group). The column names the group: `M2.3` is the third group of milestone M2. All tasks of a group can start when the earlier groups of the milestone are done; a task may start sooner if its own dependencies are done. A script checked that no task depends on another one of its group, and that two tasks without an order between them declare no common file.
 
-IDs are stable names. T-139 to T-158 were added after the gate reviews, and T-159 to T-169 after the user's decision of 2026-12-29, so numbers do not show the order; the table does.
+IDs are stable names. T-139 to T-158 were added after the gate reviews, and T-159 to T-170 after the user's decision of 2026-12-29, so numbers do not show the order; the table does.
 
 Status legend: `todo` · `in-progress` · `review` · `done` · `blocked`
 
 Sizes: **S** is up to half a day, **M** up to one day. They are estimates for one developer, not measurements. No task is larger.
 
-**Decisions of 2026-12-29.** The user accepted RF-1 to RF-4 (with A-SP2), IF-1 to IF-8, rows A, B, E and F, and DG-1 to DG-6. The record is in the decision tables of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §9, `implementation-findings-m0/proposal.md` §8 and `document-gaps-m0/proposal.md` §8. So the 14 tasks that were `blocked` are `todo`, and T-159 to T-168 are new. T-169 followed after T-042 was built. No task is blocked. The six rows "Gaps closed in any case" (`outage-and-lifecycle-rules` §2) were not put to the user and are still open; no agent may record that decision for the user.
+**Decisions of 2026-12-29.** The user accepted RF-1 to RF-4 (with A-SP2), IF-1 to IF-8, rows A, B, E and F, and DG-1 to DG-6. The record is in the decision tables of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §9, `implementation-findings-m0/proposal.md` §8 and `document-gaps-m0/proposal.md` §8. So the 14 tasks that were `blocked` are `todo`, and T-159 to T-168 are new. T-169 and T-170 followed from what the build showed. No task is blocked. The six rows "Gaps closed in any case" (`outage-and-lifecycle-rules` §2) were not put to the user and are still open; no agent may record that decision for the user.
 
-These tasks can start now, because everything they depend on is done: T-011, T-159, T-160, T-161, T-163, T-165, T-168, T-042, T-156.
+These tasks can start now, because everything they depend on is done: T-011, T-159, T-160, T-161, T-163, T-165, T-168, T-170, T-042, T-156.
 
 **Needs a person or a real account:** T-136 (test GitHub App and account) and T-137 (assistive technology, devices). Every other task runs with fixtures, the fake GitHub, throwaway keys and local containers. No task deploys, costs money or uses real credentials.
 
@@ -76,6 +76,7 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-163 | Each Markdown parse in a process of its own, and the code for HTML that is too large (F-23, F-25) | NR-010, R-018 | T-050 | `platform/markdown/{thread,thread.test,render.worker,render.worker.test,pipeline,pipeline.test}.ts`, `tests/system/markdown-process.test.ts` | M | [P] M2.1 | todo |
 | T-165 | Own connections for pg-boss, and 30 seconds for the stop of `worker` (F-7, F-6) | NR-016, NR-020 | T-038, T-040, T-141 | `worker/run.ts`, `platform/db/index.ts`, `platform/db/index.test.ts`, `compose.yaml`, `tests/integration/boss-pool.test.ts`, `tests/system/compose.test.ts` | S | [P] M2.1 | todo |
 | T-168 | The eight handler and page stubs in the table of this file (IF-4) | NR-021 | T-139, T-040 | `specs/tasks.md`, `tools/stubs/check.test.ts` | S | [P] M2.1 | todo |
+| T-170 | Two unstable browser checks: contrast of the inbox item, and pages that lose files when the network changes | NR-001, NR-019 | T-023, T-093 | `tests/a11y/inbox-item-height.spec.ts`, `tests/a11y/support/axe.ts`, `tests/e2e/support/{navigation,theme,test}.ts`, `tests/e2e/support/harness.spec.ts` | S | [P] M2.1 | todo |
 | T-042 | Installation tokens and permission check | R-003, NR-007 | T-032, T-041, T-021, T-025 | `platform/github/{app-jwt,tokens}.ts`, `platform/github/tokens.test.ts`, `tests/integration/no-token-at-rest.test.ts` | M | [P] M2.2 | todo |
 | T-043 | GitHub gateway: Octokit, validators, retries, answer schemas | R-031, NR-005, NR-016 | T-042, T-139 | `platform/github/{gateway,validators,schemas}.ts`, `platform/github/{breaker,budget}/index.ts`, `platform/github/probe.ts`, `platform/github/gateway.test.ts` | M | [P] M2.3 | todo |
 | T-164 | Wide tables of repository files scroll in a box of their own (DG-5) | NR-019, NR-025, NR-010 | T-163, T-036 | `platform/markdown/`, `components/devboard/prose.tsx`, `components/devboard/prose.test.tsx`, `tests/a11y/prose-table.spec.ts` | S | [P] M2.2 | todo |
@@ -94,7 +95,7 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-141 | TLS between every running service and PostgreSQL | NR-024 | T-152, T-038 | `tests/system/tls-services.test.ts`, `compose.yaml` | S | [P] M2.4 | done |
 | T-153 | Connect the gateway: budget, breaker, test requests, pause records, token requests | R-032, R-037, NR-005 | T-043, T-044, T-045, T-165 | `platform/github/{gateway,probe,tokens}.ts`, `tests/integration/gateway.test.ts`, `worker/context.ts`, `worker/run.ts` | M | [P] M2.5 | todo |
 | T-156 | Schema: `last_attempt_at` and `last_full_sync_at` of an app (RF-1) | R-032, R-031, NR-017 | T-026 | `db/migrations/*_sync_attempts/`, `platform/db/schema/core.ts`, `tests/integration/schema-sync-attempts.test.ts` | S | [P] M2.1 | todo |
-| T-162 | Schema: `renderer_version` and `warning_code` of a release (E-2) | R-021, NR-010, NR-017 | T-026, T-156 | `db/migrations/*_release_notes/`, `platform/db/schema/content.ts`, `tests/integration/schema-release-notes.test.ts` | S | [P] M2.2 | todo |
+| T-162 | Schema: `renderer_version` and `warning_code` of a release (E-2) | R-021, NR-010, NR-017 | T-026, T-156, T-027 | `db/migrations/*_release_notes/`, `platform/db/schema/content.ts`, `tests/integration/schema-release-notes.test.ts`, `platform/db/migration-names.ts`, `tests/factories/index.ts` | S | [P] M2.2 | todo |
 | T-167 | Catalogue: empty states in two parts, a neutral source text, texts for files that cannot be processed (E-3, E-4, F-25) | NR-018, R-004, R-018, R-019, R-021, R-024, R-034 | T-016, T-036, T-164 | `messages/en.json`, `i18n/`, `specs/requirements.md`, `components/devboard/prose.tsx`, `components/devboard/prose.test.tsx` | S | [P] M2.3 | todo |
 | T-047 | Slots, tick, order of the apps, attempts between slots, interval change (RF-1) | R-031, R-032, R-045, R-042, R-003 | T-045, T-046, T-040, T-113, T-153, T-156 | `features/sync/domain/slots.ts`, `worker/handlers/tick.ts`, `features/sync/application/{waiting-items.ts,ports/change-interval.ts}`, `features/sync/domain/slots.test.ts`, `tests/integration/tick.test.ts` | M | [P] M2.6 | todo |
 | T-169 | The worker gives its token back after "Delete all data" | R-039, NR-005 | T-042, T-047, T-153, T-159 | `worker/handlers/tick.ts`, `worker/forget-token.ts`, `platform/github/{tokens,tokens.test,gateway}.ts`, `tests/integration/forget-token.test.ts` | S | [P] M2.7 | todo |
@@ -165,7 +166,7 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-109 | "Delete all data" transaction with the wall-clock deadline (RF-4) | R-039, NR-013, NR-023 | T-031, T-066, T-037, T-058, T-060, T-102, T-086, T-089, T-113, T-033, T-103, T-155, T-097, T-059, T-067, T-158, T-169 | `features/settings/application/delete-all.ts`, `app/api/v1/instance/deletion/route.ts`, `tests/integration/delete-all.test.ts` | M | [P] M8.1 | todo |
 | T-110 | Deletion result without a session | R-040, NR-008, NR-009 | T-109 | `app/api/v1/instance/deletion/[deletionId]/`, `tests/integration/deletion-result.test.ts`, `tests/unit/lock-inventory.test.ts`, `platform/db/instance-lock.ts`, `tests/integration/instance-lock.test.ts` | S | [P] M8.2 | todo |
 | T-111 | Delete dialog, unknown result, notice on S0 | R-039, R-040 | T-110, T-104, T-030 | `app/(owner)/settings/account/_slots/delete-all.tsx`, `features/settings/ui/delete-all/` | M | M8.3 | todo |
-| T-114 | Nightly totals and retention (RF-2) | R-042, NR-013 | T-113, T-040, T-026, T-159, T-162 | `worker/handlers/maintenance.ts`, `features/usage/application/totals.ts`, `features/usage/infrastructure/totals.ts`, `db/migrations/*_totals_done/`, `tests/integration/maintenance.test.ts`, `platform/db/schema/content.ts` | M | [P] M8.1 | todo |
+| T-114 | Nightly totals and retention (RF-2) | R-042, NR-013 | T-113, T-040, T-026, T-159, T-162 | `worker/handlers/maintenance.ts`, `features/usage/application/totals.ts`, `features/usage/infrastructure/totals.ts`, `db/migrations/*_totals_done/`, `tests/integration/maintenance.test.ts`, `platform/db/schema/content.ts`, `platform/db/migration-names.ts` | M | [P] M8.1 | todo |
 | T-115 | Freshness checks with exclusions | R-043 | T-044, T-039, T-047, T-139, T-113 | `features/usage/infrastructure/freshness.ts`, `features/usage/application/ports/record-freshness.ts`, `tests/integration/freshness-metric.test.ts` | S | [P] M8.1 | todo |
 | T-116 | Documented metric queries | R-043 | T-114, T-115 | `docs/operations/metrics.md`, `tests/integration/metric-queries.test.ts` | S | [P] M8.2 | todo |
 | T-117 | Leak test over every table, index and schema | NR-013, R-008, R-039, R-006 | T-068, T-109, T-114, T-089, T-086, T-058 | `tests/integration/leak.test.ts` | M | [P] M8.2 | todo |
@@ -715,6 +716,13 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 - Design refs: `implementation-findings-m0` IF-4
 - Done when: Two rows, in the same commit as the test: T-040 creates `worker/handlers/{tick,installation-reconcile,app-sync,app-enrich,star-backfill,daily-snapshot,maintenance}.ts`, replaced by T-047, T-058, T-053, T-088, T-089, T-088 and T-114; T-104 creates `app/(owner)/settings/apps/page.tsx`, replaced by T-105. The rows alone would fail the test, which is why they are not in the table yet; DoD checklist complete
 
+### T-170 — Two unstable browser checks: contrast of the inbox item, and pages that lose files when the network changes
+- Requirement: NR-001, NR-019
+- Acceptance: enabling task without a scenario of its own; its tests and "Done when" decide
+- Tests first: tests/e2e/support/harness.spec.ts: "a page whose CSS or script ends with net::ERR_NETWORK_CHANGED is loaded again when the network is quiet"; "a CSS file or script that fails for another reason still fails the test"; "after a change of the theme no colour is still changing"; tests/a11y/inbox-item-height.spec.ts, line 186: "axe finds nothing and no focus stop is covered, in both themes" is the failing test
+- Design refs: accessibility.md; `tests/e2e/support/navigation.ts`
+- Done when: `inbox-item-height.spec.ts` passes 20 runs in a row, and so does the harness test that breaks a CSS file and a script on purpose. It measured a contrast of 2.05 instead of 4.5 in 5 of 10 runs, also before T-011. The likely cause is that axe measures while a colour is still changing; the task proves the cause first. If the colour itself is wrong, it stops and reports. No limit of axe is lowered, no rule is switched off, and no failed test is simply repeated; DoD checklist complete
+
 ### T-042 — Installation tokens and permission check
 - Requirement: R-003, NR-007
 - Acceptance: NR-007: "No credential at rest" · R-003: "The App was given write access"; "The token answer lists write access"
@@ -725,9 +733,9 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 ### T-043 — GitHub gateway: Octokit, validators, retries, answer schemas
 - Requirement: R-031, NR-005, NR-016
 - Acceptance: NR-005: "Retries" · R-031: "Two-hour soak"
-- Tests first: platform/github/gateway.test.ts: "a 304 returns unchanged"; "reads are retried twice after 502, 503, 504 and network errors"; "422 is not retried"; "an answer that breaks the schema fails with a code"; "x-github-request-id is logged"; "each request passes reserve, admit, send and settle in this order"; "the stubs let every request pass"
+- Tests first: platform/github/gateway.test.ts: "a 304 returns unchanged"; "reads are retried twice after 502, 503, 504 and network errors"; "422 is not retried"; "an answer that breaks the schema fails with a code"; "x-github-request-id is logged"; "each request passes reserve, admit, send and settle in this order"; "the stubs let every request pass"; "ten requests that fail with the same token call drop() once"
 - Design refs: ADR-0005
-- Done when: No other module imports Octokit. `gateway.ts` defines the interfaces `Budget`, `Breaker`, `Probe` and `PauseRecorder` and calls them through neutral stub files. The retry rule is a table; its rows are set in T-153; DoD checklist complete
+- Done when: No other module imports Octokit. `gateway.ts` defines the interfaces `Budget`, `Breaker`, `Probe` and `PauseRecorder` and calls them through neutral stub files. The retry rule is a table; its rows are set in T-153. After a `401` to a request with an installation token, the gateway calls `drop()` once for each failed token, not once for each caller; DoD checklist complete
 
 ### T-164 — Wide tables of repository files scroll in a box of their own (DG-5)
 - Requirement: NR-019, NR-025, NR-010
@@ -846,7 +854,7 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 - Acceptance: enabling task without a scenario of its own; its tests and "Done when" decide
 - Tests first: tests/integration/schema-release-notes.test.ts: "both columns are empty for existing releases"; "warning_code takes the same codes as repo_documents and refuses a sentence"; "up, down, up gives the same schema"
 - Design refs: architecture §6; ADR-0006; `document-gaps-m0` E-2
-- Done when: Adds two nullable columns with the types and the check of `repo_documents`, and nothing else; DoD checklist complete
+- Done when: Adds two nullable columns with the types and the check of `repo_documents`, and nothing else in the database. The migration follows `0004_sync_attempts` and stands in `migration-names.ts`. The release factory names both columns; DoD checklist complete
 
 ### T-167 — Catalogue: empty states in two parts, a neutral source text, texts for files that cannot be processed (E-3, E-4, F-25)
 - Requirement: NR-018, R-004, R-018, R-019, R-021, R-024, R-034
@@ -865,9 +873,9 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 ### T-169 — The worker gives its token back after "Delete all data"
 - Requirement: R-039, NR-005
 - Acceptance: R-039: "The worker forgets its token"
-- Tests first: tests/integration/forget-token.test.ts, with the real tick, a deletion through `deleteWithLock()` and the fake GitHub: "the first tick after a deletion revokes the held token at GitHub"; "the memory is empty before the request leaves, also when the revocation fails"; "a failed revocation is logged with a code and without the token, is not repeated, and the tick goes on"; "a new sign-in before the tick changes nothing: the old token is revoked"; "without a held token no request leaves"; "a token request that runs during the deletion leaves no token behind"; "during a rate-limit pause no request leaves, and the memory is empty"
+- Tests first: tests/integration/forget-token.test.ts, with the real tick, a deletion through `deleteWithLock()` and the fake GitHub: "the first tick after a deletion revokes the held token at GitHub"; "the memory is empty before the request leaves, also when the revocation fails"; "a failed revocation is logged with a code and without the token, is not repeated, and the tick goes on"; "a new sign-in before the tick changes nothing: the old token is revoked"; "without a held token no request leaves"; "a token request that runs during the deletion leaves no token behind"; "during a rate-limit pause no request leaves, and the memory is empty"; "a 401 to the revocation means that the token is already gone, and is no failure"; "a token that `drop()` names twice is revoked once"
 - Design refs: ADR-0007 (Delete all data, steps 4 and 5); ADR-0002; ADR-0005 (Request gateway)
-- Done when: The tick compares `data_generation` with that of its last run, outside its own transaction. `drop()` of T-042 empties the memory and hands back the token, and `DELETE /installation/token` is sent with it, through the gateway: it is counted in the shared budget, leaves the reserve of the scheduled sync free and has the time limit of 15 seconds. It is no sync request, so its failure starts no test of the breaker. A token that could not be revoked ends by itself, at most 1 hour after it was made. T-109 proves the same with the real endpoint; DoD checklist complete
+- Done when: The tick compares `data_generation` with that of its last run, outside its own transaction. `drop()` of T-042 empties the memory and hands back the token, and `DELETE /installation/token` is sent with it, through the gateway: it is counted in the shared budget, leaves the reserve of the scheduled sync free and has the time limit of 15 seconds. It is no sync request, so its failure starts no test of the breaker. A token that could not be revoked ends by itself, at most 1 hour after it was made. T-109 proves the same with the real endpoint. `drop()` returns a list, which can name a token twice or one that has ended. It waits for token requests that are running, at most 15 seconds; DoD checklist complete
 
 ### T-054 — Sync runs and items: progress, results, retry
 - Requirement: R-005, R-034, R-042
@@ -1270,9 +1278,9 @@ The owner sees how fresh the data is, can refresh it, and controls the instance.
 ### T-102 — Webhook intake
 - Requirement: R-035, NR-009, NR-023
 - Acceptance: R-035: "A signed delivery"; "A refused delivery"; "A repeated delivery"; "No secret is configured"; "Hidden, purged or unknown repository"; "Access changes"; "A burst" · NR-023: "Events" · NR-009: "Deliveries that stop"
-- Tests first: tests/integration/webhooks.test.ts: "valid within 60 seconds"; one test per refused delivery; "a repeated ID does nothing"; "no secret gives 404"; "installation events only queue a reconcile"; "50 deliveries give one more sync"; "a webhook sync runs in the queue app-sync with priority 5"; "a bad signature records one security event"; "while the instance is unconfigured a delivery stores nothing"; "a delivery that waits for a deletion stores nothing"; "an installation delivery with new_permissions_accepted queues a reconcile"; on the real route and a production build: "60 deliveries that stop are closed, and a real one is answered meanwhile"
+- Tests first: tests/integration/webhooks.test.ts: "valid within 60 seconds"; one test per refused delivery; "a repeated ID does nothing"; "no secret gives 404"; "installation events only queue a reconcile"; "50 deliveries give one more sync"; "a webhook sync runs in the queue app-sync with priority 5"; "a bad signature records one security event"; "while the instance is unconfigured a delivery stores nothing"; "a delivery that waits for a deletion stores nothing"; "an installation delivery with new_permissions_accepted queues a reconcile"; on the real route and a production build: "60 deliveries that stop are closed, and a real one is answered meanwhile"; "every method on /api/webhooks/github, with and without X-Hub-Signature-256, gets the security headers or an answer without a body"; "a foreign Host gets 421 there: from proxy.ts without the header, and from the route kit for a POST with it"
 - Design refs: ADR-0005; ADR-0007
-- Done when: Signed with a throwaway secret; live deliveries are T-136. The route uses `access: "signature"` of the route kit; DoD checklist complete
+- Done when: Signed with a throwaway secret; live deliveries are T-136. The route uses `access: "signature"` of the route kit. Until this route exists, a request to its address with the signature header gets the `404` page of Next.js without the headers of `proxy.ts` and without the `Host` check. Next.js itself answers other methods that carry the header, which IF-5b accepts, because these answers hold no data; DoD checklist complete
 
 ### T-103 — Settings and rate-limit API
 - Requirement: R-045, R-037, NR-016, R-039
@@ -1367,7 +1375,7 @@ Everything can be deleted, and nothing stays behind.
 - Acceptance: R-042: "Freshness rows do not hide a missing total"; "Raw events are never deleted before their totals exist"; "Several days were missed"; "A day without events"; "Retention" · NR-013: "Retention"
 - Tests first: tests/integration/maintenance.test.ts: "freshness rows do not count as totals"; "raw events stay without totals_done"; "totals and totals_done are one transaction"; "3 missed nights"; "a second run changes nothing"; "one test per retention period"; "usage_daily_stats accepts totals_done"; "totals that wait for a deletion are not written"; "a batch of the retention and a deletion at the same time do not deadlock"
 - Design refs: RF-2; architecture §6; ADR-0007
-- Done when: The test with existing freshness rows fails with the old rule. The type and the check of `usage_daily_stats.metric` in `content.ts` name `totals_done`, as the migration does. T-162 changes that file first; DoD checklist complete
+- Done when: The test with existing freshness rows fails with the old rule. The type and the check of `usage_daily_stats.metric` in `content.ts` name `totals_done`, as the migration does. T-162 changes that file first. The migration follows the one of T-162 and stands in `migration-names.ts`. It adds no column, so the factories stay as they are; DoD checklist complete
 
 ### T-115 — Freshness checks with exclusions
 - Requirement: R-043
@@ -1418,9 +1426,9 @@ Every non-functional requirement has evidence.
 ### T-166 — Limits for memory and processes of each service (F-17)
 - Requirement: NR-020
 - Acceptance: enabling task without a scenario of its own; its tests and "Done when" decide
-- Tests first: tests/system/compose.test.ts: "each service has a limit for memory and for processes"; "an import of 100 repositories stays below the limits"
+- Tests first: tests/system/compose.test.ts: "each service has a limit for memory and for processes"; "an import of 100 repositories stays below the limits"; "the memory limit of web is at least its measured peak plus 209 MB"
 - Design refs: ADR-0008; `document-gaps-m0` F-17
-- Done when: The values come from the measurements of T-065 and are in the PR with them. Needed before the first release; DoD checklist complete
+- Done when: The values come from the measurements of T-065 and are in the PR with them. Needed before the first release. The 209 MB are for the counters of the rate limiter: T-161 measured them for a flood that fills every counter, which is a theoretical case, against 23 MB with one request per client. Without this room such a flood would end `web`; DoD checklist complete
 
 ### T-120 — Log test over every container, with Caddy's filter
 - Requirement: NR-014, NR-023

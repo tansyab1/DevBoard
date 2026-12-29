@@ -17,6 +17,7 @@ import {
   type GithubRequest,
   type GraphqlRequest,
   type Outcome,
+  type RequestInfo,
   type RestRequest,
   type Suspicion,
 } from "./gateway";
@@ -34,11 +35,15 @@ let tokens: InstallationTokens & { drop: ReturnType<typeof vi.fn<InstallationTok
 let outbound: OutboundFetch;
 let log: Logger;
 let steps: string[];
+/** What the budget heard of each attempt. */
+let attempts: RequestInfo[];
 let outcomes: Outcome[];
 let suspicions: Suspicion[];
 let settle: (outcome: Outcome) => Promise<void>;
 let reserve: (signal: AbortSignal | undefined) => void;
 let breaker: Breaker;
+let sendProbe: Parameters<typeof createProbe>[0]["send"];
+let passed: number;
 
 function gateway() {
   const options = {
@@ -49,16 +54,26 @@ function gateway() {
     }) satisfies OutboundFetch,
     tokens,
     database: {} as Database,
-    clock: { now: () => NOW, wait: () => Promise.resolve() },
+    clock: {
+      now: () => NOW + passed,
+      wait: (ms: number) => {
+        passed += ms;
+        return Promise.resolve();
+      },
+    },
     random: () => 0,
     log,
     onResume: () => {},
   };
   return createGateway(options, {
     createPauseRecorder,
-    createProbe,
+    createProbe: (parts) => {
+      sendProbe = parts.send;
+      return createProbe(parts);
+    },
     createBudget: () => ({
-      reserve: (_request, signal) => {
+      reserve: (request, signal) => {
+        attempts.push(request);
         steps.push("reserve");
         reserve(signal);
         return Promise.resolve({ isGranted: true, settle });
@@ -81,7 +96,8 @@ beforeEach(async () => {
     githubWebUrl: fake.urls.web,
   });
   log = createLogger(() => {});
-  [steps, outcomes, suspicions] = [[], [], []];
+  [steps, attempts, outcomes, suspicions] = [[], [], [], []];
+  passed = 0;
   settle = (outcome) => {
     outcomes.push(outcome);
     return Promise.resolve();
@@ -282,6 +298,21 @@ describe("a token request that fails", () => {
     expect(suspicions).toEqual([]);
   });
 
+  test("on a retry, the time of the first failure counts", async () => {
+    const get = vi.fn(tokens.get).mockRejectedValue(new TokenError("refused", 503));
+    get.mockImplementationOnce(tokens.get);
+    tokens = { ...tokens, get };
+    answerWith(502);
+
+    const failure = await failureOf(gateway().rest(read()));
+
+    expect(failure).toMatchObject({ status: 503, isAppFailure: false });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(attempts).toHaveLength(1);
+    expect(passed).toBeGreaterThan(0);
+    expect(suspicions).toMatchObject([{ failedAt: NOW, request: { route: "GET /rate_limit" } }]);
+  });
+
   test("only a failure of the request itself counts for the app", () => {
     const codes = [
       "network",
@@ -294,6 +325,83 @@ describe("a token request that fails", () => {
       "network",
       "refused",
     ]);
+  });
+});
+
+describe("whether a failure counts for the app", () => {
+  const appRequest = read({ mayRetry: false });
+  const failWith = (kind: "network" | number) => {
+    if (typeof kind === "number") return void answerWith(kind);
+    outbound = () => Promise.reject(new OutboundError("network", "api.github.com"));
+  };
+
+  test.each(["scheduled", "webhook", "manual", "import", "reconcile"] as const)(
+    "it does for a request of the kind %s with a repository",
+    async (purpose) => {
+      answerWith(404);
+      const error = await failureOf(gateway().rest({ ...appRequest, purpose }));
+      expect(error).toMatchObject({ code: "not_found", isAppFailure: true });
+    },
+  );
+
+  test.each([
+    ["network", "network"],
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [404, "not_found"],
+    [422, "refused"],
+    [500, "server_error"],
+  ] as const)("it does not without a repository (%s, R-032 rule 10)", async (kind, code) => {
+    failWith(kind);
+    const request = { ...appRequest, route: "GET /installation/repositories" as const };
+    const error = await failureOf(gateway().rest({ ...request, repository: undefined }));
+    expect(error).toMatchObject({ code, isAppFailure: false });
+    if (typeof kind === "number") expect(error.status).toBe(kind);
+    else expect(error.cause).toBeInstanceOf(OutboundError);
+  });
+
+  test("it does not without a repository, also if the request or a query is wrong", async () => {
+    const parameters = { url: "x" };
+    const wrong = { ...appRequest, route: "GET /rate_limit" as const, parameters };
+    const error = await failureOf(gateway().rest({ ...wrong, repository: undefined }));
+    expect(error).toMatchObject({ code: "invalid_request", isAppFailure: false });
+
+    answerWith(200, { body: { errors: [{ type: "NOT_FOUND" }] } });
+    expect(await failureOf(gateway().graphql(query()))).toMatchObject({
+      code: "graphql_errors",
+      errorTypes: ["NOT_FOUND"],
+      isAppFailure: false,
+    });
+  });
+
+  test.each(["enrich", "star_history", "probe", "revoke"] as const)(
+    "it does not for %s, which is no sync request (rule 11)",
+    async (purpose) => {
+      answerWith(404);
+      const one = gateway();
+      const errors = [
+        await failureOf(one.rest({ ...appRequest, purpose })),
+        await failureOf(one.graphql({ ...query(), purpose, repository: REPOSITORY })),
+      ];
+      expect(errors.map(({ code }) => code)).toEqual(["not_found", "not_found"]);
+      expect(errors.map(({ isAppFailure }) => isAppFailure)).toEqual([false, false]);
+    },
+  );
+});
+
+describe("a request on behalf of a test", () => {
+  test.each([
+    ["REST", () => read({ mayRetry: true })],
+    ["GraphQL", () => ({ ...query(), mayRetry: true, repository: REPOSITORY })],
+  ] as const)("%s leaves once, as `probe`, whatever the probe says", async (_name, request) => {
+    answerWith(502);
+    gateway();
+
+    const failure = await failureOf(sendProbe(request()));
+
+    expect(failure).toMatchObject({ code: "server_error", status: 502, isAppFailure: false });
+    expect(attempts).toMatchObject([{ purpose: "probe", repository: REPOSITORY }]);
+    expect(suspicions).toEqual([]);
   });
 });
 
@@ -465,25 +573,37 @@ describe("a pause while the token expires, with the real breaker and the real to
       from: () => Promise.resolve([{ id: INSTALLATION_ID, status: "connected" }]),
     }),
   } as unknown as Database;
-  let passed: number;
   let onResume: ReturnType<typeof vi.fn<() => void>>;
-  /** Ends the wait for the next test of an open breaker. */
-  let nextTest: (() => void) | undefined;
+  /** Everything that waits, until its time has come or its signal has ended it. */
+  let waits: readonly { readonly due: number; readonly resolve: () => void }[];
 
+  const now = () => Date.now() + passed;
+  const wait = (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const entry = { due: now() + ms, resolve };
+      waits = [...waits, entry];
+      signal?.addEventListener("abort", () => {
+        waits = waits.filter((other) => other !== entry);
+        reject(signal.reason as Error);
+      });
+    });
+  /** A test that runs has its deadline later than this. */
+  const isNextTestPlanned = () => waits.some(({ due }) => due <= now() + PAUSE_MS);
+  /** Wakes nothing. Like a timer, `wakeUp` can come late. */
   const pass = (ms: number) => {
     passed += ms;
     fake.control.advanceClock({ ms });
   };
+  const wakeUp = () => {
+    const isDue = ({ due }: { due: number }) => due <= now();
+    const ready = waits.filter(isDue);
+    waits = waits.filter((entry) => !isDue(entry));
+    for (const { resolve } of ready) resolve();
+  };
   const tokenRequests = () => fake.control.requests({ kind: "token" }).length;
 
   function connected() {
-    const clock = {
-      now: () => Date.now() + passed,
-      wait: (ms: number) =>
-        ms < PAUSE_MS / 2
-          ? Promise.resolve()
-          : new Promise<void>((resolve) => (nextTest = resolve)),
-    };
+    const clock = { now, wait };
     const options = { database, clock, random: () => 0, log, onResume, fetch: outbound };
     return createGateway(
       {
@@ -493,7 +613,7 @@ describe("a pause while the token expires, with the real breaker and the real to
           ...options,
           config: { githubAppId: Number(fake.credentials.appId), githubApiUrl: fake.urls.api },
           appKey: createPrivateKey(fake.credentials.privateKey),
-          now: clock.now,
+          now,
         }),
       },
       {
@@ -509,10 +629,10 @@ describe("a pause while the token expires, with the real breaker and the real to
             },
           };
         },
-        // What T-153 has to build: one attempt, as a request of the kind `probe`.
+        // What T-153 has to build.
         createProbe: ({ send }) => {
           const ask = (request: GithubRequest) =>
-            send({ ...request, purpose: "probe", mayRetry: false }).then(
+            send(request).then(
               () => true,
               (error: unknown) => !isOutageFailure(error),
             );
@@ -529,30 +649,28 @@ describe("a pause while the token expires, with the real breaker and the real to
 
   async function runTest() {
     const requests = fake.control.requests({}).length;
-    const run = nextTest;
-    nextTest = undefined;
     pass(PAUSE_MS);
-    run?.();
+    wakeUp();
     await vi.waitFor(() => {
       expect(fake.control.requests({}).length).toBeGreaterThan(requests);
-      if (onResume.mock.calls.length === 0) expect(nextTest).toBeDefined();
+      if (onResume.mock.calls.length === 0) expect(isNextTestPlanned()).toBe(true);
     });
   }
 
   beforeEach(() => {
-    passed = 0;
-    nextTest = undefined;
+    waits = [];
     onResume = vi.fn<() => void>();
   });
 
   test("a pause ends although the token expired during it", async () => {
     const one = connected();
-    const request = read({ repository: APP });
+    // Without retries, nothing waits but the breaker.
+    const request = read({ repository: APP, mayRetry: false });
     await one.rest(read({ route: "GET /rate_limit" }));
     expect(tokenRequests()).toBe(1);
     answerWith(502);
     expect((await failureOf(one.rest(request))).code).toBe("github_unavailable");
-    await vi.waitFor(() => expect(nextTest).toBeDefined());
+    await vi.waitFor(() => expect(isNextTestPlanned()).toBe(true));
     pass(2 * 60 * 60_000);
 
     // A sync asks for no token during the pause.
@@ -585,7 +703,7 @@ describe("a pause while the token expires, with the real breaker and the real to
     expect(error).toMatchObject({ code: "github_unavailable", isAppFailure: false });
     // The request, and the same once more as the test (R-032 rule 10).
     expect(tokenRequests()).toBeGreaterThanOrEqual(2);
-    await vi.waitFor(() => expect(nextTest).toBeDefined());
+    await vi.waitFor(() => expect(isNextTestPlanned()).toBe(true));
     fake.control.clearFaults();
     await runTest();
     await vi.waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));

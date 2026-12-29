@@ -128,7 +128,7 @@ export type GatewayErrorCode =
   | "no_budget"
   /** GitHub's limit: in this answer, or in an earlier one, and then nothing was sent. */
   | "rate_limited"
-  /** The breaker is open, or this failure opened it. */
+  /** The breaker is open, or its test of this failure got no answer or could not be made. */
   | "github_unavailable"
   | "network"
   | "timeout"
@@ -163,17 +163,18 @@ export class GatewayError extends Error {
   readonly errorTypes: readonly string[];
   /**
    * Whether it counts as a failure of the app that was asked for (R-032). `no_budget`, `rate_limited` and
-   * `github_unavailable` do not, and neither does a failed request for a token (rule 10).
+   * `github_unavailable` do not. Neither does a failure of a request without a repository, such as one for
+   * a token (rule 10), or of one that is no sync request (rule 11).
    */
   readonly isAppFailure: boolean;
 
   constructor(
     readonly code: GatewayErrorCode,
     details: {
-      readonly status?: number;
+      readonly status?: number | undefined;
       readonly expectedAt?: Date | undefined;
       readonly errorTypes?: readonly string[];
-      readonly cause?: OutboundError;
+      readonly cause?: OutboundError | undefined;
       readonly isAppFailure?: boolean;
     } = {},
   ) {
@@ -239,7 +240,10 @@ export interface Breaker {
    * token is, and once more after the reservation, because that can wait.
    */
   readonly admit: (request: RequestInfo) => boolean;
-  /** A sync request got no answer, also not to its retries. Ends when the test has a result. */
+  /**
+   * A sync request got no answer, also not to its retries. `open`: the test got none either, or it could
+   * not be made, and then the breaker can still be closed. In both cases it is no failure of the app.
+   */
   readonly test: (suspicion: Suspicion) => Promise<"closed" | "open">;
 }
 
@@ -289,7 +293,7 @@ export interface PartOptions {
 export type CreatePauseRecorder = (options: PartOptions) => PauseRecorder;
 export type CreateProbe = (
   options: PartOptions & {
-    /** One attempt of a request. Its purpose must be `probe`, so that its failure starts no test. */
+    /** Sends a request once, always as `probe`, so that its failure starts no test. */
     readonly send: (request: GithubRequest) => Promise<unknown>;
   },
 ) => Probe;
@@ -631,6 +635,15 @@ function tokenFailure(error: unknown): GatewayError | undefined {
   return new GatewayError("server_error", { status, isAppFailure });
 }
 
+/** Only a sync request for a repository can fail for its app (R-032 rules 10 and 11). */
+function withoutApp(error: unknown, { purpose, repository }: GithubRequest): unknown {
+  const isForApp = repository !== undefined && SYNC_PURPOSES.has(purpose);
+  if (isForApp || !(error instanceof GatewayError)) return error;
+  const { code, status, expectedAt, errorTypes } = error;
+  const cause = error.cause as OutboundError | undefined;
+  return new GatewayError(code, { status, expectedAt, errorTypes, cause, isAppFailure: false });
+}
+
 /** The only way to GitHub's API for the worker (ADR-0005). There is one for the whole process. */
 export function createGateway(options: GatewayOptions, parts: GatewayParts = PARTS): GithubGateway {
   const { config, clock, random, log, tokens, fetch } = options;
@@ -640,7 +653,10 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
   const budget = parts.createBudget({ ...options, pauses });
   const probe = parts.createProbe({
     ...options,
-    send: async (request) => (isRest(request) ? run(restCall(request)) : run(graphqlCall(request))),
+    send: (request) => {
+      const once = { ...request, purpose: "probe", mayRetry: false } as const;
+      return isRest(once) ? rest(once) : graphql(once);
+    },
   });
   const breaker = parts.createBreaker({ ...options, pauses, probe });
 
@@ -711,9 +727,22 @@ export function createGateway(options: GatewayOptions, parts: GatewayParts = PAR
     }
   }
 
-  return {
-    // Without a validator, `read` never gives `Unchanged`.
-    rest: async <T>(request: RestRequest<T>) => (await run(restCall(request))) as Changed<T>,
-    graphql: (request) => run(graphqlCall(request)),
-  };
+  async function rest<T>(request: RestRequest<T>): Promise<Changed<T>> {
+    try {
+      // Without a validator, `read` never gives `Unchanged`.
+      return (await run(restCall(request))) as Changed<T>;
+    } catch (error) {
+      throw withoutApp(error, request);
+    }
+  }
+
+  async function graphql<T>(request: GraphqlRequest<T>): Promise<T> {
+    try {
+      return await run(graphqlCall(request));
+    } catch (error) {
+      throw withoutApp(error, request);
+    }
+  }
+
+  return { rest, graphql };
 }

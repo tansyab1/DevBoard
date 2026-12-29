@@ -1,0 +1,212 @@
+import "server-only";
+import type { KeyObject } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
+import type { Config } from "@/platform/config";
+import type { Database } from "@/platform/db";
+import { githubConnection } from "@/platform/db/schema";
+import type { OutboundFetch } from "@/platform/http/outbound";
+import { signAppJwt } from "./app-jwt";
+
+/** Everything that DevBoard asks for and accepts (ADR-0002). */
+export const READ_PERMISSIONS = {
+  metadata: "read",
+  contents: "read",
+  issues: "read",
+  pull_requests: "read",
+} as const;
+
+/**
+ * Whether these are the four read permissions, no more and no fewer.
+ *
+ * The answer to a token request lists what the token may do, and DevBoard asks for read access. So it does
+ * not show what the App may do: only the permissions of the installation do, which
+ * `installation-reconcile` checks with this function.
+ */
+export const hasOnlyReadPermissions = (permissions: unknown): boolean =>
+  isDeepStrictEqual(permissions, READ_PERMISSIONS);
+
+export type TokenErrorCode =
+  /** No installation is stored. */
+  | "not_connected"
+  /** The last check of the installation found too many permissions. Nothing was asked for. */
+  | "excess_permissions"
+  /** The token itself has other permissions than those asked for. It is discarded. */
+  | "wrong_permissions"
+  /** GitHub gave no token. `status` says more. */
+  | "refused"
+  | "invalid_answer"
+  /** The connection changed during every attempt of this call. The next call may have more luck. */
+  | "connection_changed";
+
+/** Why there is no token. Holds no word of GitHub's answer, because that can hold a token. */
+export class TokenError extends Error {
+  override readonly name = "TokenError";
+
+  constructor(
+    readonly code: TokenErrorCode,
+    readonly status?: number,
+  ) {
+    super(`No access to the installation: ${code}`);
+  }
+}
+
+export interface TokenOptions {
+  readonly config: Pick<Config<"worker">, "githubAppId" | "githubApiUrl">;
+  readonly appKey: KeyObject;
+  readonly database: Pick<Database, "select">;
+  /** Sends the token requests, so that they can share the budget of all others. */
+  readonly fetch: OutboundFetch;
+  /** The date in milliseconds. */
+  readonly now?: () => number;
+}
+
+export interface InstallationTokens {
+  /**
+   * A token that is valid for some minutes more. Ask again for each request and do not keep it: every call
+   * reads the stored status of the connection. Fails with `TokenError`, or with the error of `fetch`.
+   */
+  readonly get: () => Promise<string>;
+  /**
+   * Forgets every token at once, before this returns its promise. For "Delete all data" (ADR-0007) and for
+   * a token that GitHub answers with 401. `get()` asks GitHub for a new one, if the connection still allows.
+   *
+   * The promise gives the forgotten tokens, so that the caller can revoke them: those in memory and those
+   * of requests that were still in flight. No caller of `get()` receives one of the latter. The promise
+   * waits for these requests, so up to the time limit of `fetch`, and never rejects: a request that fails
+   * gives no token. This function sends nothing to GitHub.
+   */
+  readonly drop: () => Promise<readonly string[]>;
+}
+
+/** One request for a token. All callers for the same installation share it. */
+interface TokenRequest {
+  readonly installationId: number;
+  readonly token: Promise<Token>;
+}
+
+interface Token {
+  readonly text: string;
+  readonly expiresAt: number;
+}
+
+const MINUTE = 60_000;
+const CREATED = 201;
+/** Far above the 15 seconds of a request with its repetitions, so no token ends on its way. */
+const RENEW_BEFORE_END_MS = 5 * MINUTE;
+/**
+ * GitHub's tokens live one hour. The rest is room for clocks that do not agree. A later end is shortened and
+ * not refused: a clock that is some minutes slow must not stop the sync, and to renew early is always safe.
+ */
+const LONGEST_LIFE_MS = 65 * MINUTE;
+/** Of one call. One is normal, and two if the App was installed anew or `drop()` was called meanwhile. */
+const MAX_ATTEMPTS = 3;
+
+/** GitHub sends more fields. Nothing checks the form of the token, because GitHub changes it. */
+const answerSchema = z.looseObject({
+  token: z.string().min(1),
+  expires_at: z.iso.datetime({ offset: true }),
+  permissions: z.record(z.string(), z.string()),
+});
+
+/** The tokens of the one installation. They exist only in the memory of `worker` (ADR-0002). */
+export function createInstallationTokens(options: TokenOptions): InstallationTokens {
+  const { database, now = Date.now } = options;
+  /** By installation, so that a late answer for an old one does not push out a token that lives. */
+  const held = new Map<number, Token>();
+  /** Requests in flight. `drop()` takes them out, and then their tokens do not reach the memory. */
+  const requests = new Set<TokenRequest>();
+  let drops = 0;
+
+  function request(installationId: number): Promise<Token> {
+    const shared = [...requests].find((other) => other.installationId === installationId);
+    if (shared) return shared.token;
+    const own: TokenRequest = {
+      installationId,
+      token: requestToken(options, installationId, now())
+        .then((token) => {
+          if (requests.has(own)) held.set(installationId, token);
+          return token;
+        })
+        .finally(() => requests.delete(own)),
+    };
+    requests.add(own);
+    return own.token;
+  }
+
+  return {
+    async get() {
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        const dropsBefore = drops;
+        const installationId = await readInstallation(database);
+        // What was read may be older than the deletion that called `drop()`.
+        if (drops !== dropsBefore) continue;
+        const known = held.get(installationId);
+        if (known && isUsable(known, now())) return known.text;
+
+        const { text } = await request(installationId);
+        // Read last, so a check that finds too much during the request stops its token too.
+        const idNow = await readInstallation(database);
+        if (idNow === installationId && drops === dropsBefore) return text;
+      }
+      throw new TokenError("connection_changed");
+    },
+    async drop() {
+      const inMemory = [...held.values()].map(({ text }) => text);
+      const inFlight = [...requests];
+      held.clear();
+      requests.clear();
+      drops++;
+      const ended = await Promise.allSettled(inFlight.map(({ token }) => token));
+      return [
+        ...inMemory,
+        ...ended.flatMap((end) => (end.status === "fulfilled" ? [end.value.text] : [])),
+      ];
+    },
+  };
+}
+
+const isUsable = ({ expiresAt }: Token, now: number): boolean =>
+  expiresAt - RENEW_BEFORE_END_MS > now;
+
+/** The stored installation, unless its status forbids every token. */
+async function readInstallation(database: TokenOptions["database"]): Promise<number> {
+  const [connection] = await database
+    .select({ id: githubConnection.installationId, status: githubConnection.status })
+    .from(githubConnection);
+  if (connection?.status === "excess_permissions") throw new TokenError("excess_permissions");
+  if (typeof connection?.id !== "number") throw new TokenError("not_connected");
+  return connection.id;
+}
+
+async function requestToken(
+  { config, appKey, fetch }: TokenOptions,
+  installationId: number,
+  now: number,
+): Promise<Token> {
+  const jwt = await signAppJwt(config.githubAppId, appKey, now);
+  const response = await fetch(
+    `${config.githubApiUrl}/app/installations/${installationId}/access_tokens`,
+    {
+      method: "POST",
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: `Bearer ${jwt}`,
+        "content-type": "application/json",
+        "user-agent": "DevBoard",
+        "x-github-api-version": "2026-03-10",
+      },
+      body: JSON.stringify({ permissions: READ_PERMISSIONS }),
+    },
+  );
+  if (response.status !== CREATED) throw new TokenError("refused", response.status);
+
+  // The errors of both parsers are dropped, because they can quote the answer.
+  const answer = answerSchema.safeParse(await response.json().catch(() => undefined)).data;
+  if (!answer) throw new TokenError("invalid_answer");
+  if (!hasOnlyReadPermissions(answer.permissions)) throw new TokenError("wrong_permissions");
+  const expiresAt = Math.min(Date.parse(answer.expires_at), now + LONGEST_LIFE_MS);
+  const token = { text: answer.token, expiresAt };
+  if (!isUsable(token, now)) throw new TokenError("invalid_answer");
+  return token;
+}

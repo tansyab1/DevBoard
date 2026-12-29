@@ -2,15 +2,15 @@
 
 Ordered by dependency. Each task meets the Definition of Ready (`standards/definition-of-done.md`). `[P]` = can run in parallel (no shared files with other `[P]` tasks in the same group). The column names the group: `M2.3` is the third group of milestone M2. All tasks of a group can start when the earlier groups of the milestone are done; a task may start sooner if its own dependencies are done. A script checked that no task depends on another one of its group, and that two tasks without an order between them declare no common file.
 
-IDs are stable names. T-139 to T-158 were added after the gate reviews, and T-159 to T-168 after the user's decision of 2026-12-29, so numbers do not show the order; the table does.
+IDs are stable names. T-139 to T-158 were added after the gate reviews, and T-159 to T-169 after the user's decision of 2026-12-29, so numbers do not show the order; the table does.
 
 Status legend: `todo` · `in-progress` · `review` · `done` · `blocked`
 
 Sizes: **S** is up to half a day, **M** up to one day. They are estimates for one developer, not measurements. No task is larger.
 
-**Decisions of 2026-12-29.** The user accepted RF-1 to RF-4 (with A-SP2), IF-1 to IF-8, rows A, B, E and F, and DG-1 to DG-6. The record is in the decision tables of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §9, `implementation-findings-m0/proposal.md` §8 and `document-gaps-m0/proposal.md` §8. So the 14 tasks that were `blocked` are `todo`, and T-159 to T-168 are new. No task is blocked. The six rows "Gaps closed in any case" (`outage-and-lifecycle-rules` §2) were not put to the user and are still open; no agent may record that decision for the user.
+**Decisions of 2026-12-29.** The user accepted RF-1 to RF-4 (with A-SP2), IF-1 to IF-8, rows A, B, E and F, and DG-1 to DG-6. The record is in the decision tables of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §9, `implementation-findings-m0/proposal.md` §8 and `document-gaps-m0/proposal.md` §8. So the 14 tasks that were `blocked` are `todo`, and T-159 to T-168 are new. T-169 followed after T-042 was built. No task is blocked. The six rows "Gaps closed in any case" (`outage-and-lifecycle-rules` §2) were not put to the user and are still open; no agent may record that decision for the user.
 
-These tasks can start now, because everything they depend on is done: T-011, T-159, T-160, T-161, T-163, T-165, T-168, T-042, T-156, T-039, T-114.
+These tasks can start now, because everything they depend on is done: T-011, T-159, T-160, T-161, T-163, T-165, T-168, T-042, T-156.
 
 **Needs a person or a real account:** T-136 (test GitHub App and account) and T-137 (assistive technology, devices). Every other task runs with fixtures, the fake GitHub, throwaway keys and local containers. No task deploys, costs money or uses real credentials.
 
@@ -73,7 +73,7 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-159 | A waiting deletion makes new writers queue behind it (DG-6) | R-046, R-039, NR-016 | T-031, T-155 | `platform/db/instance-lock.ts`, `tests/integration/instance-lock.test.ts` | S | [P] M2.1 | todo |
 | T-160 | Reference proxy: foreign hosts, `TRACE`, slow and large bodies (IF-5) | NR-009, NR-011 | T-152 | `ops/caddy/Caddyfile`, `tests/system/tls.test.ts` | S | [P] M2.1 | todo |
 | T-161 | Separate memories for IPv4 and IPv6 in the rate limiter (DG-4) | NR-009 | T-015 | `platform/http/rate-limit.ts`, `platform/http/rate-limit.test.ts` | S | [P] M2.1 | todo |
-| T-163 | Each Markdown parse in a process of its own, and the code for HTML that is too large (F-23, F-25) | NR-010, R-018 | T-050 | `platform/markdown/{thread,thread.test,render.worker,render.worker.test,pipeline,pipeline.test}.ts` | M | [P] M2.1 | todo |
+| T-163 | Each Markdown parse in a process of its own, and the code for HTML that is too large (F-23, F-25) | NR-010, R-018 | T-050 | `platform/markdown/{thread,thread.test,render.worker,render.worker.test,pipeline,pipeline.test}.ts`, `tests/system/markdown-process.test.ts` | M | [P] M2.1 | todo |
 | T-165 | Own connections for pg-boss, and 30 seconds for the stop of `worker` (F-7, F-6) | NR-016, NR-020 | T-038, T-040, T-141 | `worker/run.ts`, `platform/db/index.ts`, `platform/db/index.test.ts`, `compose.yaml`, `tests/integration/boss-pool.test.ts`, `tests/system/compose.test.ts` | S | [P] M2.1 | todo |
 | T-168 | The eight handler and page stubs in the table of this file (IF-4) | NR-021 | T-139, T-040 | `specs/tasks.md`, `tools/stubs/check.test.ts` | S | [P] M2.1 | todo |
 | T-042 | Installation tokens and permission check | R-003, NR-007 | T-032, T-041, T-021, T-025 | `platform/github/{app-jwt,tokens}.ts`, `platform/github/tokens.test.ts`, `tests/integration/no-token-at-rest.test.ts` | M | [P] M2.2 | todo |
@@ -92,11 +92,12 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-038 | Worker process: lock, standby, shutdown, `/healthz` | R-033, NR-020, NR-016 | T-037, T-012 | `worker/main.ts`, `worker/lock.ts`, `worker/health.ts`, `worker/tick-clock.ts`, `worker/{heartbeat,register,metrics}.ts`, `tests/integration/worker-start.test.ts`, `tests/integration/worker-lock.test.ts` | M | [P] M2.3 | done |
 | T-040 | Queue registration with one stub handler per queue | R-033, NR-016 | T-038, T-139 | `worker/register.ts`, `worker/handlers/`, `worker/register.test.ts`, `tests/integration/worker-queues.test.ts` | S | [P] M2.4 | done |
 | T-141 | TLS between every running service and PostgreSQL | NR-024 | T-152, T-038 | `tests/system/tls-services.test.ts`, `compose.yaml` | S | [P] M2.4 | done |
-| T-153 | Connect the gateway: budget, breaker, test requests, pause records, token requests | R-032, R-037, NR-005 | T-043, T-044, T-045 | `platform/github/{gateway,probe,tokens}.ts`, `tests/integration/gateway.test.ts` | M | [P] M2.5 | todo |
+| T-153 | Connect the gateway: budget, breaker, test requests, pause records, token requests | R-032, R-037, NR-005 | T-043, T-044, T-045, T-165 | `platform/github/{gateway,probe,tokens}.ts`, `tests/integration/gateway.test.ts`, `worker/context.ts`, `worker/run.ts` | M | [P] M2.5 | todo |
 | T-156 | Schema: `last_attempt_at` and `last_full_sync_at` of an app (RF-1) | R-032, R-031, NR-017 | T-026 | `db/migrations/*_sync_attempts/`, `platform/db/schema/core.ts`, `tests/integration/schema-sync-attempts.test.ts` | S | [P] M2.1 | todo |
 | T-162 | Schema: `renderer_version` and `warning_code` of a release (E-2) | R-021, NR-010, NR-017 | T-026, T-156 | `db/migrations/*_release_notes/`, `platform/db/schema/content.ts`, `tests/integration/schema-release-notes.test.ts` | S | [P] M2.2 | todo |
 | T-167 | Catalogue: empty states in two parts, a neutral source text, texts for files that cannot be processed (E-3, E-4, F-25) | NR-018, R-004, R-018, R-019, R-021, R-024, R-034 | T-016, T-036, T-164 | `messages/en.json`, `i18n/`, `specs/requirements.md`, `components/devboard/prose.tsx`, `components/devboard/prose.test.tsx` | S | [P] M2.3 | todo |
 | T-047 | Slots, tick, order of the apps, attempts between slots, interval change (RF-1) | R-031, R-032, R-045, R-042, R-003 | T-045, T-046, T-040, T-113, T-153, T-156 | `features/sync/domain/slots.ts`, `worker/handlers/tick.ts`, `features/sync/application/{waiting-items.ts,ports/change-interval.ts}`, `features/sync/domain/slots.test.ts`, `tests/integration/tick.test.ts` | M | [P] M2.6 | todo |
+| T-169 | The worker gives its token back after "Delete all data" | R-039, NR-005 | T-042, T-047, T-153, T-159 | `worker/handlers/tick.ts`, `worker/forget-token.ts`, `platform/github/{tokens,tokens.test,gateway}.ts`, `tests/integration/forget-token.test.ts` | S | [P] M2.7 | todo |
 | T-054 | Sync runs and items: progress, results, retry | R-005, R-034, R-042 | T-052, T-139, T-047, T-113 | `features/sync/{application/runs.ts,infrastructure/runs.ts}`, `features/sync/application/ports/start-run.ts`, `features/sync/application/waiting-items.ts`, `tests/integration/sync-runs.test.ts` | S | [P] M2.7 | todo |
 | T-150 | Simulation harness; pacing and stop cases | R-031, R-033, R-037, NR-005, R-032 | T-047 | `tests/simulation/{support/,pacing.sim.ts,stop.sim.ts}` | M | [P] M2.7 | todo |
 | T-055 | Outage and failing-app simulations: the limit within 10% (RF-1) | R-031, R-032 | T-150, T-046, T-140 | `tests/simulation/{outage,broken}.sim.ts`, `.github/workflows/ci.yml` | M | [P] M2.8 | todo |
@@ -104,7 +105,7 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-053 | `app-sync` job | R-031, R-034, NR-015, R-042, R-032, R-018, R-012, R-003, NR-016 | T-047, T-049, T-051, T-052, T-054, T-113, T-157 | `worker/handlers/app-sync.ts`, `features/sync/application/sync-app.ts`, `features/sync/application/ports/queue-app.ts`, `tests/integration/app-sync.test.ts` | M | [P] M2.8 | todo |
 | T-057 | Restart and conditional-request tests | R-033, R-031, NR-016 | T-053, T-150 | `tests/integration/restart.test.ts` | S | [P] M2.9 | todo |
 | T-158 | Heartbeat, and closing of pause rows that a killed worker left open | R-033, NR-016 | T-038 | `worker/heartbeat.ts`, `worker/worker-stop.ts`, `tests/integration/heartbeat.test.ts` | S | [P] M2.4 | done |
-| T-039 | Recording of worker stops (RF-3) | R-033 | T-158 | `worker/worker-stop.ts`, `tests/integration/worker-stop.test.ts` | S | [P] M2.5 | todo |
+| T-039 | Recording of worker stops (RF-3) | R-033 | T-158, T-159 | `worker/worker-stop.ts`, `tests/integration/worker-stop.test.ts` | S | [P] M2.5 | todo |
 | T-056 | Two-worker test | R-033, NR-016 | T-039, T-053 | `tests/integration/two-workers.test.ts` | S | [P] M2.9 | todo |
 | T-064 | Hide and unhide API | R-007 | T-052, T-028, T-053 | `app/api/v1/apps/[appId]/route.ts`, `features/portfolio/application/visibility.ts`, `tests/integration/visibility.test.ts` | S | M3.1 | todo |
 | T-066 | Purge transaction | R-008, NR-013, NR-004, NR-023 | T-064, T-031, T-027, T-033 | `features/portfolio/application/purge.ts`, `app/api/v1/apps/[appId]/purge/`, `features/portfolio/application/ports/delete-app-data.ts`, `tests/integration/purge.test.ts` | M | M3.2 | todo |
@@ -119,7 +120,7 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-068 | Races of purge with sync and reconcile | R-008, R-006, NR-013 | T-066, T-058 | `tests/integration/purge-races.test.ts` | S | [P] M3.4 | todo |
 | T-069 | Status rules | R-011 | T-026 | `features/portfolio/domain/status.ts`, `features/portfolio/domain/status.test.ts` | S | M4.1 | done |
 | T-070 | Attention score, breakdown, flag, tie-breaks | R-013, R-015 | T-069 | `features/portfolio/domain/attention.ts`, `features/portfolio/domain/attention.test.ts` | S | M4.2 | done |
-| T-071 | Overview query and `GET /v1/apps` | R-010, R-013, NR-004 | T-070, T-028, T-027, T-046 | `app/api/v1/apps/route.ts`, `features/portfolio/{application/list.ts,infrastructure/overview.ts}`, `tests/integration/overview.test.ts` | M | M4.3 | todo |
+| T-071 | Overview query and `GET /v1/apps` | R-010, R-013, NR-004, R-032 | T-070, T-028, T-027, T-046 | `app/api/v1/apps/route.ts`, `features/portfolio/{application/list.ts,infrastructure/overview.ts}`, `tests/integration/overview.test.ts` | M | M4.3 | todo |
 | T-072 | Score breakdown popover (A-UX13) | R-014 | T-071, T-008, T-036 | `app/api/v1/apps/[appId]/attention/`, `components/devboard/attention-score.tsx`, `components/devboard/attention-score.test.tsx` | S | [P] M4.4 | todo |
 | T-149 | Spike: rows that grow in a virtualised native table | R-010 | T-071, T-036 | `docs/spikes/overview-table.md` | S | [P] M4.4 | todo |
 | T-073 | Overview table, wide and compact, virtualised with sticky header | R-010, NR-004, NR-001, R-042 | T-071, T-036, T-149, T-034, T-113, T-009 | `app/(owner)/page.tsx`, `features/portfolio/ui/overview-table/`, `features/portfolio/ui/slots/` | M | M4.5 | todo |
@@ -147,10 +148,10 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-095 | Inbox page: filters, list, empty states | R-028, R-042 | T-093, T-094, T-113, T-034 | `app/(owner)/inbox/`, `features/inbox/ui/{list,filters}/`, `features/inbox/ui/slots/`, `app/(owner)/_slots/inbox-badge.tsx`, `features/inbox/ui/*.test.tsx` | M | M6.3 | todo |
 | T-096 | Time to first response | R-030 | T-092, T-094, T-091, T-095, T-079 | `features/inbox/domain/median.ts`, `features/inbox/ui/response-time.tsx`, `features/inbox/infrastructure/response-time.ts`, `features/inbox/ui/slots/response-time.tsx`, `app/(owner)/apps/[owner]/[repo]/_slots/response-time.tsx`, `features/inbox/domain/median.test.ts` | M | [P] M6.4 | todo |
 | T-097 | Dismiss and restore (Could; first to be dropped) | R-029 | T-095 | `app/api/v1/inbox-items/[itemId]/dismissal/`, `features/inbox/ui/dismiss/`, `features/inbox/ui/slots/dismiss.tsx`, `tests/integration/dismissal.test.ts` | S | [P] M6.4 | todo |
-| T-099 | `GET /v1/sync-status` and the freshness clock | R-036, R-005, R-034 | T-054, T-046, T-017, T-034, T-060 | `app/api/v1/sync-status/`, `features/sync/ui/use-freshness.ts`, `app/(owner)/_slots/freshness.tsx`, `tests/integration/sync-status.test.ts` | M | [P] M7.1 | todo |
+| T-099 | `GET /v1/sync-status` and the freshness clock | R-036, R-005, R-034, R-032 | T-054, T-046, T-017, T-034, T-060 | `app/api/v1/sync-status/`, `features/sync/ui/use-freshness.ts`, `app/(owner)/_slots/freshness.tsx`, `tests/integration/sync-status.test.ts` | M | [P] M7.1 | todo |
 | T-098 | Inbox: load error and "apps failed to sync" | R-028 | T-095, T-099 | `features/inbox/ui/states/`, `features/inbox/ui/slots/states.tsx` | S | [P] M7.2 | todo |
 | T-100 | Refresh API: start, progress, retry | R-034, R-032 | T-054, T-047, T-028, T-044 | `app/api/v1/sync-runs/`, `tests/integration/refresh.test.ts` | S | [P] M7.1 | todo |
-| T-101 | Sync center S6 and the stale banner of S2, S3 and S4 | R-034, R-036 | T-099, T-100, T-034, T-073, T-079, T-095, T-077, T-078, T-167 | `features/sync/ui/sync-center/`, `features/sync/ui/stale-banner/`, `app/(owner)/_slots/{sync-center,stale-banner}.tsx`, `app/(owner)/_slots/refresh-all.tsx`, `app/(owner)/_slots/refresh-action.tsx` | M | [P] M7.2 | todo |
+| T-101 | Sync center S6 and the stale banner of S2, S3 and S4 | R-034, R-036, R-003 | T-099, T-100, T-034, T-073, T-079, T-095, T-077, T-078, T-167 | `features/sync/ui/sync-center/`, `features/sync/ui/stale-banner/`, `app/(owner)/_slots/{sync-center,stale-banner}.tsx`, `app/(owner)/_slots/refresh-all.tsx`, `app/(owner)/_slots/refresh-action.tsx` | M | [P] M7.2 | todo |
 | T-102 | Webhook intake | R-035, NR-009, NR-023 | T-053, T-058, T-015, T-100, T-033, T-011 | `app/api/webhooks/github/`, `features/sync/application/webhooks.ts`, `tests/integration/webhooks.test.ts` | M | [P] M7.2 | todo |
 | T-103 | Settings and rate-limit API | R-045, R-037, NR-016, R-039 | T-045, T-028, T-047, T-031, T-157 | `app/api/v1/{settings,rate-limits}/`, `features/settings/application/settings.ts`, `tests/integration/settings-api.test.ts` | S | [P] M7.1 | todo |
 | T-104 | Settings › Sync and Appearance, BudgetMeter | R-045, R-041 | T-103, T-035, T-034, T-144 | `app/(owner)/settings/{layout.tsx,sync/,appearance/page.tsx}`, `components/devboard/budget-meter.tsx`, `features/settings/ui/sync/`, `app/(owner)/settings/{apps,account}/page.tsx`, `app/(owner)/settings/account/_slots/` | M | [P] M7.2 | todo |
@@ -161,10 +162,10 @@ These tasks can start now, because everything they depend on is done: T-011, T-1
 | T-112 | Sign-out | R-038, NR-023 | T-028, T-034, T-145, T-033 | `app/api/v1/session/`, `features/auth/ui/sign-out.tsx`, `app/(owner)/_slots/owner-menu.tsx`, `tests/integration/sign-out.test.ts` | S | [P] M7.1 | done |
 | T-155 | "Sign out everywhere": endpoint and notice cookie | R-046, NR-008, NR-023 | T-028, T-030, T-033, T-112, T-031 | `app/api/v1/sessions/`, `features/auth/application/sign-out-everywhere.ts`, `tests/integration/sign-out-everywhere.test.ts` | S | [P] M7.2 | done |
 | T-154 | Settings › Account: GitHub connection, sign-out and "Sign out everywhere" | R-003, R-038, R-046 | T-059, T-104, T-112, T-155 | `app/(owner)/settings/account/_slots/{connection,sign-out}.tsx`, `features/onboarding/ui/connection-card.tsx`, `features/auth/ui/sign-out-everywhere.tsx`, `features/onboarding/ui/connection-card.test.tsx`, `features/auth/ui/sign-out-everywhere.test.tsx` | S | [P] M7.3 | todo |
-| T-109 | "Delete all data" transaction with the wall-clock deadline (RF-4) | R-039, NR-013, NR-023 | T-031, T-066, T-037, T-058, T-060, T-102, T-086, T-089, T-113, T-033, T-103, T-155, T-097, T-059, T-067, T-158 | `features/settings/application/delete-all.ts`, `app/api/v1/instance/deletion/route.ts`, `tests/integration/delete-all.test.ts` | M | [P] M8.1 | todo |
-| T-110 | Deletion result without a session | R-040, NR-008, NR-009 | T-109 | `app/api/v1/instance/deletion/[deletionId]/`, `tests/integration/deletion-result.test.ts`, `tests/unit/lock-inventory.test.ts` | S | [P] M8.2 | todo |
+| T-109 | "Delete all data" transaction with the wall-clock deadline (RF-4) | R-039, NR-013, NR-023 | T-031, T-066, T-037, T-058, T-060, T-102, T-086, T-089, T-113, T-033, T-103, T-155, T-097, T-059, T-067, T-158, T-169 | `features/settings/application/delete-all.ts`, `app/api/v1/instance/deletion/route.ts`, `tests/integration/delete-all.test.ts` | M | [P] M8.1 | todo |
+| T-110 | Deletion result without a session | R-040, NR-008, NR-009 | T-109 | `app/api/v1/instance/deletion/[deletionId]/`, `tests/integration/deletion-result.test.ts`, `tests/unit/lock-inventory.test.ts`, `platform/db/instance-lock.ts`, `tests/integration/instance-lock.test.ts` | S | [P] M8.2 | todo |
 | T-111 | Delete dialog, unknown result, notice on S0 | R-039, R-040 | T-110, T-104, T-030 | `app/(owner)/settings/account/_slots/delete-all.tsx`, `features/settings/ui/delete-all/` | M | M8.3 | todo |
-| T-114 | Nightly totals and retention (RF-2) | R-042, NR-013 | T-113, T-040, T-026 | `worker/handlers/maintenance.ts`, `features/usage/application/totals.ts`, `features/usage/infrastructure/totals.ts`, `db/migrations/*_totals_done/`, `tests/integration/maintenance.test.ts` | M | [P] M8.1 | todo |
+| T-114 | Nightly totals and retention (RF-2) | R-042, NR-013 | T-113, T-040, T-026, T-159, T-162 | `worker/handlers/maintenance.ts`, `features/usage/application/totals.ts`, `features/usage/infrastructure/totals.ts`, `db/migrations/*_totals_done/`, `tests/integration/maintenance.test.ts`, `platform/db/schema/content.ts` | M | [P] M8.1 | todo |
 | T-115 | Freshness checks with exclusions | R-043 | T-044, T-039, T-047, T-139, T-113 | `features/usage/infrastructure/freshness.ts`, `features/usage/application/ports/record-freshness.ts`, `tests/integration/freshness-metric.test.ts` | S | [P] M8.1 | todo |
 | T-116 | Documented metric queries | R-043 | T-114, T-115 | `docs/operations/metrics.md`, `tests/integration/metric-queries.test.ts` | S | [P] M8.2 | todo |
 | T-117 | Leak test over every table, index and schema | NR-013, R-008, R-039, R-006 | T-068, T-109, T-114, T-089, T-086, T-058 | `tests/integration/leak.test.ts` | M | [P] M8.2 | todo |
@@ -219,6 +220,7 @@ Every shared entry point, the parts that others build for it, and the task that 
 | `worker/main.ts` | Heartbeat, end of open pause rows | T-158 | T-158 | `worker/heartbeat.ts` | "the real entry point writes seen_at…" |
 | `worker/heartbeat.ts` | Recording of a worker stop | T-039 | T-039 | `worker/worker-stop.ts` | "the real entry point records a stop…" |
 | `worker/main.ts` | Queues and schedules | T-040 | T-040 | `worker/register.ts` | "the real entry point takes a job of each queue…" |
+| `worker/run.ts` | One gateway and one token memory for all handlers | T-153 | T-153 | `worker/run.ts` | "every handler of the worker gets the same gateway and the same token memory…" |
 | `worker/run.ts` | Connections of pg-boss | T-165 | T-165 | `worker/run.ts` | "pg-boss uses its own 4 connections in the real entry point…" |
 | `worker/main.ts` | Metrics endpoint | T-119 | T-119 | `worker/metrics.ts` | "changes every metric on /metrics of the real entry point…" |
 | `worker/register.ts` | `schedule-tick` | T-047 | T-047 | `worker/handlers/tick.ts` | "an app that is due reaches the queue app-sync-scheduled…" |
@@ -236,6 +238,7 @@ Every shared entry point, the parts that others build for it, and the task that 
 | `platform/github/gateway.ts` | Token requests | T-042 | T-153 | `platform/github/tokens.ts` | "a token request and a repository list use the same budget…" |
 | `platform/github/gateway.ts` | Request metrics | T-139 | T-153 | `platform/github/gateway.ts` | "requests and the 304 ratio reach the metrics…" |
 | Tick | Next attempt after a failure | T-046 | T-047 | `worker/handlers/tick.ts` | "the app whose last attempt started longest ago goes first…" |
+| Tick | Token after "Delete all data" | T-169 | T-169 | `worker/handlers/tick.ts` | "the first tick after a deletion revokes the held token at GitHub…" |
 | Tick | Waiting run items | T-054 | T-054 | `features/sync/application/waiting-items.ts` | "the tick queues a waiting item when there is room…" |
 | Tick | Freshness checks | T-115 | T-115 | `features/usage/application/ports/record-freshness.ts` | "budget delay fails the check…" |
 | App sync | REST and GraphQL reads, store, usage events | T-052 | T-053 | `features/sync/application/sync-app.ts` | "stores all parts…" |
@@ -266,6 +269,8 @@ Every shared entry point, the parts that others build for it, and the task that 
 | `.github/workflows/ci.yml` | Contract, db, e2e, a11y, visual, system, size | T-024 | T-140 | `.github/workflows/ci.yml` | "runs in a job…" |
 | `.github/workflows/ci.yml` | Simulations | T-055 | T-055 | `.github/workflows/ci.yml` | "outage.sim.ts…" |
 | `.github/workflows/ci.yml` | Lighthouse and load | T-024 | T-129 | `.github/workflows/ci.yml` | "reads under 300 ms…" |
+
+The four read permissions are listed twice, in `tools/github-app/app-manifest.ts` (T-041) and in `platform/github/tokens.ts` (T-042). A test in `platform/github/tokens.test.ts` fails if the two differ, so a change needs both files.
 
 A handler that is still a stub ends its job without work, so an earlier milestone stays green.
 
@@ -525,7 +530,7 @@ A running, tested, empty application with all quality checks.
 - Acceptance: NR-011: "Headers"; "Foreign host"; "Host with a port or upper case"; "A delivery for another host"; "The exception fits one address only" · NR-009: "A large body"; "A large body behind proxy.ts"; "Unfinished requests elsewhere"
 - Tests first: platform/http/security-headers.test.ts: "a new nonce for each request"; "HSTS except on localhost"; tests/integration/host-check.test.ts: "foreign Host gives 421"; "/healthz and /readyz are exempt"; "port and upper case are normalised"; "a production page runs without a CSP violation"; "TRACE is refused"; "a signed delivery with a foreign Host gets 421 from the kit, with all security headers"; "every other spelling of the webhook address gets 421 or an answer of Next.js without data"; "a body over 64 KB gives 413 behind proxy.ts, also in small pieces"; "unfinished bodies on an unknown path do not raise the memory by more than their limit"; "no header is sent twice"
 - Design refs: ADR-0006; architecture §8; `implementation-findings-m0` IF-5, IF-8 (text of the matcher); docs/spikes/csp-proxy.md §5
-- Done when: The three `Host` scenarios of NR-011 pass against `next build`. "TRACE is refused" means a status of 400 or higher, and no request header comes back. `next.config.ts` has `images.unoptimized`, `skipTrailingSlashRedirect` and a `proxyClientMaxBodySize` of 128 KB. The matcher has the two entries of IF-5b. `proxy.ts` and the route kit call the same functions of `security-headers.ts`. With this mark M0 ends, so `ci.yml` must say `stubs:check M1`; the coordinator changes that line; DoD checklist complete
+- Done when: All scenarios listed under "Acceptance" pass against `next build`; the last line of "Unfinished requests elsewhere" is about the reference proxy and belongs to T-160. "TRACE is refused" means a status of 400 or higher, and no request header comes back. `next.config.ts` has `images.unoptimized`, `skipTrailingSlashRedirect` and a `proxyClientMaxBodySize` of 128 KB. The matcher has the two entries of IF-5b. `proxy.ts` and the route kit call the same functions of `security-headers.ts`. With this mark M0 ends, so `ci.yml` must say `stubs:check M1`; the coordinator changes that line; DoD checklist complete
 
 ### T-152 — TLS of the proxy and of PostgreSQL
 - Requirement: NR-011, NR-024
@@ -543,7 +548,7 @@ A running, tested, empty application with all quality checks.
 
 ### T-024 — Lighthouse CI, size-limit and k6 harness
 - Requirement: NR-002, NR-003, NR-004
-- Acceptance: NR-002: "A budget is exceeded"
+- Acceptance: NR-002: "A budget is exceeded" · NR-003: "A budget is exceeded"
 - Tests first: tests/unit/budgets.test.ts: "the configured budgets equal constitution §3"; "200 KB of extra JavaScript fails"
 - Design refs: architecture §8 (budgets)
 - Done when: `pnpm size` succeeds; T-140 adds it to CI; DoD checklist complete
@@ -604,7 +609,7 @@ The owner can sign in to an empty, navigable application, and nobody else can.
 ### T-031 — `instance_state` lock and data generation
 - Requirement: NR-016, R-039
 - Acceptance: R-039: "Nothing writes data back"
-- Tests first: tests/integration/instance-lock.test.ts: "an insert waits for a deletion"; "a writer with an old generation is refused"; "three modes: share, no key update, update"; "in share mode only a sign-in and the result of a deletion may skip the check"; "in web a wait of more than 5 seconds fails and writes nothing"; tests/unit/lock-inventory.test.ts: "a file that writes to a table outside the lock module fails, except the entries of plan.md section 4.2"
+- Tests first: tests/integration/instance-lock.test.ts: "an insert waits for a deletion"; "a writer with an old generation is refused"; "three modes: share, no key update, update"; "in share mode only a sign-in may skip the check"; "in web a wait of more than 5 seconds fails and writes nothing"; tests/unit/lock-inventory.test.ts: "a file that writes to a table outside the lock module fails, except the entries of plan.md section 4.2"
 - Design refs: ADR-0007
 - Done when: Every insert that ADR-0007 names takes the lock through this module, in `web` and in `worker`: sessions, usage events, settings, imports, webhook deliveries, job rows, heartbeat, budget and synced data. `plan.md` §4.2 lists every writer with its test. `tests/support/deletion-race.ts` runs any writer against a deletion, in both orders; DoD checklist complete
 
@@ -678,7 +683,7 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 ### T-160 — Reference proxy: foreign hosts, `TRACE`, slow and large bodies (IF-5)
 - Requirement: NR-009, NR-011
 - Acceptance: NR-011: "A foreign host at the reference proxy" · NR-009: "Unfinished requests elsewhere"
-- Tests first: tests/system/tls.test.ts: "the proxy answers 421 to a foreign host, also for //x, a full URL and TRACE"; "TRACE to the own host gives 405"; "the right host still reaches web"; "the proxy ends a body that stops"; "a body above the limit of its path is refused, and a webhook of 5 MB passes"
+- Tests first: tests/system/tls.test.ts: "the proxy answers 421 to a foreign host, also for //x, a full URL, TRACE and /_next/data/<build id>/…"; "TRACE to the own host gives 405"; "the right host still reaches web"; "the proxy ends a body that stops"; "a body above the limit of its path is refused, and a webhook of 5 MB passes"
 - Design refs: ADR-0008; `implementation-findings-m0` IF-5a, IF-5b
 - Done when: `read_body` is 10 s instead of 60 s. The size limit is a little above 5 MB for `/api/webhooks/github` and a little above 64 KB for every other path, so `web` keeps the exact limits; DoD checklist complete
 
@@ -692,7 +697,7 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 ### T-163 — Each Markdown parse in a process of its own, and the code for HTML that is too large (F-23, F-25)
 - Requirement: NR-010, R-018
 - Acceptance: NR-010: "A file uses up the memory"; "Limits" · R-018: "A file that cannot be processed"
-- Tests first: platform/markdown/thread.test.ts: "one endless list ends the child, and the caller gets a code"; "a parse over 5 s is ended with SIGKILL"; "the child gets no environment variables"; "the next parse works"; pipeline.test.ts: "more than 5 MB of HTML gives failed"
+- Tests first: platform/markdown/thread.test.ts: "one endless list ends the child, and the caller gets a code"; "a parse over 5 s is ended with SIGKILL"; "the child gets no environment variables"; "the next parse works"; pipeline.test.ts: "more than 5 MB of HTML gives failed"; tests/system/markdown-process.test.ts: "a parse and a parse that is ended both work in the read-only production image"
 - Design refs: ADR-0006; architecture §10; threat model T13; `document-gaps-m0` F-23, F-25
 - Done when: The child has a heap limit of 512 MB. It works in the production image, which is read-only. T-051 need not wait for it. Needed before the first release; DoD checklist complete
 
@@ -825,9 +830,9 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 ### T-153 — Connect the gateway: budget, breaker, test requests, pause records, token requests
 - Requirement: R-032, R-037, NR-005
 - Acceptance: R-037: "Secondary limit"; "No time is given"; "Two jobs at the edge"; "A 304 is free" · R-032: "One type of request fails for every app"; "One good answer keeps the breaker closed"; "No good answer opens the breaker"; "Requests without a repository"; "A background read fails"; "The budget of the test requests"; "A rate-limit pause" · NR-005: "Retries"
-- Tests first: tests/integration/gateway.test.ts, against the fake GitHub: "two jobs at the edge send one request"; "a failure that the rules call suspicious sends test requests, and the fake receives them"; "the failing sync waits for the test, and its failure counts only after an answer"; "an open breaker lets no sync request out and writes one row"; "tests repeat every 30 seconds and the first answer starts the tick"; "test requests use the shared budget, then scheduled tokens"; "a failed background read sends no test"; "retry-after 600 writes one rate_limit row and nothing leaves"; "a token request and a repository list use the same budget and breaker"; "a secondary limit reaches the usage event"; "requests and the 304 ratio reach the metrics"; "after a restart the breaker starts closed"; "the repeated test asks new apps"; "a pause that waits for a deletion is not recorded"
+- Tests first: tests/integration/gateway.test.ts, against the fake GitHub: "two jobs at the edge send one request"; "a failure that the rules call suspicious sends test requests, and the fake receives them"; "the failing sync waits for the test, and its failure counts only after an answer"; "an open breaker lets no sync request out and writes one row"; "tests repeat every 30 seconds and the first answer starts the tick"; "test requests use the shared budget, then scheduled tokens"; "a failed background read sends no test"; "retry-after 600 writes one rate_limit row and nothing leaves"; "a token request and a repository list use the same budget and breaker"; "a secondary limit reaches the usage event"; "requests and the 304 ratio reach the metrics"; "after a restart the breaker starts closed"; "the repeated test asks new apps"; "a pause that waits for a deletion is not recorded"; "every handler of the worker gets the same gateway and the same token memory"
 - Design refs: ADR-0005; openspec/changes/outage-and-lifecycle-rules; ADR-0007
-- Done when: No stub is left under `platform/github/`. The rules are those of RF-1; DoD checklist complete
+- Done when: No stub is left under `platform/github/`. The rules are those of RF-1. The worker makes one gateway and one token memory, in `worker/run.ts`, and hands them on in `WorkerContext`; DoD checklist complete
 
 ### T-156 — Schema: `last_attempt_at` and `last_full_sync_at` of an app (RF-1)
 - Requirement: R-032, R-031, NR-017
@@ -856,6 +861,13 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 - Tests first: features/sync/domain/slots.test.ts: "slots spread the apps"; "a changed interval recalculates all due times"; tests/integration/tick.test.ts: "the app whose last attempt started longest ago goes first"; "the tick runs at once when the breaker closes"; "attempts after failures 1 to 4 run in app-sync and take no scheduled token"; "without room in the shared budget the app waits for its slot"; "20 failing apps with old data do not go before a healthy app that is due"; "each tick with new limit numbers stores rate_limit_sampled"; "an app that is due reaches the queue app-sync-scheduled"; "the freshness port is called once per tick"; "an app without last_attempt_at goes first"; "an app without room that is due at its slot goes to app-sync-scheduled"; "a tick and a change of the interval at the same time do not deadlock"; "no sync is queued while the connection has too many permissions"
 - Design refs: ADR-0005; openspec/changes/outage-and-lifecycle-rules; ADR-0007
 - Done when: One run of the tick is one transaction; DoD checklist complete
+
+### T-169 — The worker gives its token back after "Delete all data"
+- Requirement: R-039, NR-005
+- Acceptance: R-039: "The worker forgets its token"
+- Tests first: tests/integration/forget-token.test.ts, with the real tick, a deletion through `deleteWithLock()` and the fake GitHub: "the first tick after a deletion revokes the held token at GitHub"; "the memory is empty before the request leaves, also when the revocation fails"; "a failed revocation is logged with a code and without the token, is not repeated, and the tick goes on"; "a new sign-in before the tick changes nothing: the old token is revoked"; "without a held token no request leaves"; "a token request that runs during the deletion leaves no token behind"; "during a rate-limit pause no request leaves, and the memory is empty"
+- Design refs: ADR-0007 (Delete all data, steps 4 and 5); ADR-0002; ADR-0005 (Request gateway)
+- Done when: The tick compares `data_generation` with that of its last run, outside its own transaction. `drop()` of T-042 empties the memory and hands back the token, and `DELETE /installation/token` is sent with it, through the gateway: it is counted in the shared budget, leaves the reserve of the scheduled sync free and has the time limit of 15 seconds. It is no sync request, so its failure starts no test of the breaker. A token that could not be revoked ends by itself, at most 1 hour after it was made. T-109 proves the same with the real endpoint; DoD checklist complete
 
 ### T-054 — Sync runs and items: progress, results, retry
 - Requirement: R-005, R-034, R-042
@@ -887,8 +899,8 @@ One worker keeps all apps of the fake GitHub fresh within the budget, and surviv
 
 ### T-053 — `app-sync` job
 - Requirement: R-031, R-034, NR-015, R-042, R-032, R-018, R-012, R-003, NR-016
-- Acceptance: R-031: "The daily full pass"; "One broken repository"; "The age starts at the start of the sync"; "The full pass finds what has no new date" · R-018: "Milestone changes without a push" · R-032: "The next attempt" · R-012: "The file reaches the overview" · NR-016: "An item changes during a sync"; "A part of the items cannot be read"; "GraphQL is behind the probe"
-- Tests first: tests/integration/app-sync.test.ts: "stores all parts"; "last_synced_at is the start time"; "one bad file does not stop the sync"; "the daily full pass ignores validators"; "one broken repository does not delay others"; "a stored sync gives sync_completed and a failed one sync_failed, with trigger and duration"; "sync_failed holds a fixed code only"; "both sync queues run the same handler"; "documents, waiting items and events are called through their ports"; "a sync that found changes queues app-enrich"; "duration and failures reach the metrics"; "a failed sync stores its result through the real handler, and the next tick after 1 minute queues the app again"; "a sync ended by a pause leaves the row of the app unchanged"; "24 hours after last_full_sync_at the next scheduled sync is a full pass"; "the second sync sends the stored validators"; "a sync that ends after a deletion queues no job"; "the daily full pass calls trends/queue-backfill"; "a sync without a token because of too many permissions counts no failure"; "the settings of .devboard.yml are applied through their port right after the documents, in the same transaction, at every stored sync"; "items are read from last_synced_at minus 10 minutes, and all open items when it is empty"; "the start time is taken before the first request whose answer is stored"; "the daily full pass ignores the limit too, and reads missing open items by number"
+- Acceptance: R-031: "The daily full pass"; "One broken repository"; "The age starts at the start of the sync"; "The full pass finds what has no new date" · R-018: "Milestone changes without a push" · R-032: "The next attempt" · R-012: "The file reaches the overview" · NR-016: "An item changes during a sync"; "A part of the items cannot be read"; "GraphQL is behind the probe" · R-003: "A sync is running when the access is found"; "The token answer lists write access"
+- Tests first: tests/integration/app-sync.test.ts: "stores all parts"; "last_synced_at is the start time"; "one bad file does not stop the sync"; "the daily full pass ignores validators"; "one broken repository does not delay others"; "a stored sync gives sync_completed and a failed one sync_failed, with trigger and duration"; "sync_failed holds a fixed code only"; "both sync queues run the same handler"; "documents, waiting items and events are called through their ports"; "a sync that found changes queues app-enrich"; "duration and failures reach the metrics"; "a failed sync stores its result through the real handler, and the next tick after 1 minute queues the app again"; "a sync ended by a pause leaves the row of the app unchanged"; "24 hours after last_full_sync_at the next scheduled sync is a full pass"; "the second sync sends the stored validators"; "a sync that ends after a deletion queues no job"; "the daily full pass calls trends/queue-backfill"; "a sync without a token because of too many permissions counts no failure"; "the settings of .devboard.yml are applied through their port right after the documents, in the same transaction, at every stored sync"; "items are read from last_synced_at minus 10 minutes, and all open items when it is empty"; "the start time is taken before the first request whose answer is stored"; "the daily full pass ignores the limit too, and reads missing open items by number"; "a sync that is running when the status becomes excess_permissions stores nothing and counts no failure"; "a token that is refused with wrong_permissions ends the sync: nothing is stored, and its error code is connection_error"
 - Design refs: ADR-0004, ADR-0005; ADR-0007
 - Done when: An app with 500 open items syncs in under 30 s against the fake. The settings are applied also when no file changed or the file is gone; DoD checklist complete
 
@@ -940,15 +952,15 @@ The owner can connect, import, hide and purge repositories.
 
 ### T-058 — `installation-reconcile`: new grants, revoked access, suspended App
 - Requirement: R-006, R-003, NR-013, R-042, R-004
-- Acceptance: R-006: "Access is revoked"; "A failed listing deletes nothing"; "The App is uninstalled"; "A request during a running reconcile is not lost"; "A renamed repository" · R-004: "An organisation repository is ignored" · R-003: "The installation is found"; "The installation is suspended"; "The App was given write access"; "The permissions are read-only again"; "The permission check fails"; "A change waits for the owner"
-- Tests first: tests/integration/reconcile.test.ts: "a missing page deletes nothing"; "revoked access deletes the app's data"; "404 of the installation deletes all apps"; "an excluded ID is not imported"; "five requests give one more run"; "an organisation repository is ignored"; "the first accepted installation stores one github_connected"; "revoked access uses the same deletion as a purge"; "a reconcile that waits for a deletion writes nothing"; "a write permission of the installation stops before the listing"; "correct permissions connect again"; "a failed check keeps the status"; "a waiting change does not stop the sync"
+- Acceptance: R-006: "Access is revoked"; "A failed listing deletes nothing"; "The App is uninstalled"; "A request during a running reconcile is not lost"; "A renamed repository" · R-004: "An organisation repository is ignored" · R-003: "The installation is found"; "The installation is suspended"; "The App was given write access"; "The permissions are read-only again"; "The permission check fails"; "A change waits for the owner"; "The first connection cannot be checked"
+- Tests first: tests/integration/reconcile.test.ts: "a missing page deletes nothing"; "revoked access deletes the app's data"; "404 of the installation deletes all apps"; "an excluded ID is not imported"; "five requests give one more run"; "an organisation repository is ignored"; "the first accepted installation stores one github_connected"; "revoked access uses the same deletion as a purge"; "a reconcile that waits for a deletion writes nothing"; "a write permission of the installation stops before the listing"; "correct permissions connect again"; "a failed check keeps the status"; "a waiting change does not stop the sync"; "a first connection whose check fails is not connected"; "the installation ID is committed before the first token is asked for"; "excess_permissions stays until a check has found exactly the four read permissions, and no token is given out during the check"
 - Design refs: ADR-0002, ADR-0007
-- Done when: All scenarios of R-006 have a test. The check reads the installation that this job reads anyway, so it sends no extra request; DoD checklist complete
+- Done when: All scenarios of R-006 have a test. The check reads the installation that this job reads anyway, so it sends no extra request. The order is: read the installation with the JWT of the App, check its permissions, commit the installation ID and the status, and only then ask for a token, because the token module reads both from the database. `excess_permissions` never becomes `checking`, because every other status lets the token module give out tokens again; DoD checklist complete
 
 ### T-059 — Connection API and return from the installation
 - Requirement: R-003, NR-008
 - Acceptance: R-003: "The installation is found"; "A foreign or forged installation"; "The App was given write access"; "Return from GitHub without a session"
-- Tests first: tests/integration/connection-api.test.ts: "a foreign installation_id is ignored"; "an installation of another account is refused"; "missing, suspended and too many permissions are reported"; "a connection that waits for a deletion is not stored"; "/github/setup without a session gives 303 to /sign-in"; "the link for too many permissions leads to the registration of the App"
+- Tests first: tests/integration/connection-api.test.ts: "a foreign installation_id is ignored"; "an installation of another account is refused"; "missing, suspended and too many permissions are reported"; "a connection that waits for a deletion is not stored"; "/github/setup without a session gives 303 to /sign-in"; "the link for too many permissions leads to the registration of the App"; "Check again while the status is excess_permissions does not change the status"
 - Design refs: specs/api/openapi.yaml; ADR-0007
 - Done when: Contract test passes. The redirect is an option of the route kit, which is critical code: 100% of its lines and branches have tests; DoD checklist complete
 
@@ -961,8 +973,8 @@ The owner can connect, import, hide and purge repositories.
 
 ### T-061 — Onboarding step Connect with Stepper
 - Requirement: R-003, R-004
-- Acceptance: R-003: "The permission summary"; "The installation did not finish"; "The installation is suspended" · R-004: "The personal-account limit is stated"
-- Tests first: features/onboarding/ui/connect-step.test.tsx: "lists the four read permissions"; "states the personal-account limit"; "checking, failed and suspended states"
+- Acceptance: R-003: "The permission summary"; "The installation did not finish"; "The installation is suspended"; "The App was given write access" · R-004: "The personal-account limit is stated"
+- Tests first: features/onboarding/ui/connect-step.test.tsx: "lists the four read permissions"; "states the personal-account limit"; "checking, failed and suspended states"; "too many permissions: the message with the link to the App settings"
 - Design refs: ux-spec.md S1; constraint 7
 - Done when: Axe finds nothing in any state. One slot file per later step; DoD checklist complete
 
@@ -1020,9 +1032,9 @@ S2 answers "what needs me" at every width.
 - Done when: Pure function; DoD checklist complete
 
 ### T-071 — Overview query and `GET /v1/apps`
-- Requirement: R-010, R-013, NR-004
-- Acceptance: R-010: "Open issues do not include PRs" · R-013: "Default order and tie-break" · NR-004: "The number of queries does not grow"; "Page limits"
-- Tests first: tests/integration/overview.test.ts: "same number of queries for 10 and 200 apps"; "open issues without PRs"; "hidden apps only with visibility=hidden"; "limit above 200 gives 422"; "an app in the sync error state is marked, one failed sync is not"; "the status of .devboard.yml comes through its port"
+- Requirement: R-010, R-013, NR-004, R-032
+- Acceptance: R-010: "Open issues do not include PRs" · R-013: "Default order and tie-break" · NR-004: "The number of queries does not grow"; "Page limits" · R-032: "Every app of a small instance is broken"
+- Tests first: tests/integration/overview.test.ts: "same number of queries for 10 and 200 apps"; "open issues without PRs"; "hidden apps only with visibility=hidden"; "limit above 200 gives 422"; "an app in the sync error state is marked, one failed sync is not"; "the status of .devboard.yml comes through its port"; "after 30 minutes of a partial outage every visible app is in the sync error state and has the 4 points for it, and at 29 minutes none is"
 - Design refs: architecture §7
 - Done when: Contract test passes; p95 under 300 ms with the load fixture; DoD checklist complete
 
@@ -1228,9 +1240,9 @@ S4 shows what waits for the owner.
 The owner sees how fresh the data is, can refresh it, and controls the instance.
 
 ### T-099 — `GET /v1/sync-status` and the freshness clock
-- Requirement: R-036, R-005, R-034
-- Acceptance: R-036: "The sync error state"; "The global age"; "The browser clock is wrong"; "The worker is stopped"; "The status cannot be read" · R-005: "Leaving the page" · R-034: "An automatic sync runs"
-- Tests first: tests/integration/sync-status.test.ts: "the oldest visible app decides"; "error state after 3 failures or an access error"; use-freshness.test.tsx: "keeps growing without answers"; "is corrected every 60 s"; "unavailable"; "reads Importing 37 of 100 at every width while an import runs"; "a scheduled run alone gives an empty activeRun"
+- Requirement: R-036, R-005, R-034, R-032
+- Acceptance: R-036: "The sync error state"; "The global age"; "The browser clock is wrong"; "The worker is stopped"; "The status cannot be read" · R-005: "Leaving the page" · R-034: "An automatic sync runs" · R-032: "Every app of a small instance is broken"
+- Tests first: tests/integration/sync-status.test.ts: "the oldest visible app decides"; "error state after 3 failures or an access error"; use-freshness.test.tsx: "keeps growing without answers"; "is corrected every 60 s"; "unavailable"; "reads Importing 37 of 100 at every width while an import runs"; "a scheduled run alone gives an empty activeRun"; "after 30 minutes of a partial outage every visible app is in the sync error state with the reason github_unavailable"
 - Design refs: architecture §7
 - Done when: Contract test passes; DoD checklist complete
 
@@ -1249,9 +1261,9 @@ The owner sees how fresh the data is, can refresh it, and controls the instance.
 - Done when: Contract test passes; one app with 500 items in under 30 s; DoD checklist complete
 
 ### T-101 — Sync center S6 and the stale banner of S2, S3 and S4
-- Requirement: R-034, R-036
-- Acceptance: R-034: "One app"; "All apps"; "One app fails"; "Waiting for the budget"; "Twice in a row"; "Nothing to refresh"; "A failed sync names no number" · R-036: "The sync error state"; "Stale banner"
-- Tests first: features/sync/ui/sync-center/*.test.tsx: "syncing, failed, deferred and empty"; "start and end are announced, single results are not"; "GitHub isn't responding text"; "Retry"; stale-banner.test.tsx: "above 30 minutes on S2, S3 and S4 only"; "names no cause"; "Refresh all and Sync details work"; refresh-action.test.tsx: "the row menu of S2 and the header of S3 refresh one app"; "Refresh all in the top bar shows Syncing"
+- Requirement: R-034, R-036, R-003
+- Acceptance: R-034: "One app"; "All apps"; "One app fails"; "Waiting for the budget"; "Twice in a row"; "Nothing to refresh"; "A failed sync names no number" · R-036: "The sync error state"; "Stale banner" · R-003: "The App was given write access"
+- Tests first: features/sync/ui/sync-center/*.test.tsx: "syncing, failed, deferred and empty"; "start and end are announced, single results are not"; "GitHub isn't responding text"; "Retry"; stale-banner.test.tsx: "above 30 minutes on S2, S3 and S4 only"; "names no cause"; "Refresh all and Sync details work"; refresh-action.test.tsx: "the row menu of S2 and the header of S3 refresh one app"; "Refresh all in the top bar shows Syncing"; "too many permissions: S6 shows the message with the link to the App settings"
 - Design refs: ux-spec.md S6; ux-spec.md §6 (empty states)
 - Done when: All scenarios of R-034 pass; DoD checklist complete
 
@@ -1332,16 +1344,16 @@ Everything can be deleted, and nothing stays behind.
 ### T-109 — "Delete all data" transaction with the wall-clock deadline (RF-4)
 - Requirement: R-039, NR-013, NR-023
 - Acceptance: R-039: "Delete everything"; "Wrong confirmation"; "A failure halfway"; "The deadline uses the wall clock of the database"; "Nothing writes data back"; "The worker forgets its token"; "A sign-in that finishes after the deletion"; "A job fails during the deletion"; "Job rows keep coming back" · NR-023: "Events"
-- Tests first: tests/integration/delete-all.test.ts: "a wait behind a lock until after the deadline is refused"; "the same test fails with now()"; "a failure halfway keeps every row"; "wrong login gives 422"; "old and future IDs give deletion_id_expired"; "one test per kind of running work of plan.md section 4.2, among them a sign-in and a usage event"; "a sign-in that waits for the deletion is a new one with an empty instance"; "a failed file delete is reported"; "the token cache of the worker is emptied"; "a completed deletion records one security event that stays in the log"; "a job that fails during the deletion leaves no row"; "a row that is left after the 10th pass gives rolled_back and keeps everything"; "the deadline is checked after both locks"
+- Tests first: tests/integration/delete-all.test.ts: "a wait behind a lock until after the deadline is refused"; "the same test fails with now()"; "a failure halfway keeps every row"; "wrong login gives 422"; "old and future IDs give deletion_id_expired"; "one test per kind of running work of plan.md section 4.2, among them a sign-in and a usage event"; "a sign-in that waits for the deletion is a new one with an empty instance"; "a failed file delete is reported"; "the tick after a real deletion revokes the token and empties the memory of the worker"; "a completed deletion records one security event that stays in the log"; "a job that fails during the deletion leaves no row"; "a row that is left after the 10th pass gives rolled_back and keeps everything"; "the deadline is checked after both locks"
 - Design refs: ADR-0007; RF-4
 - Done when: T-114, T-115 and T-039 are not needed first: each proves its own case with its own test of plan.md section 4.2. Contract test passes. The job rows go last and are checked again, at most 10 times, as in ADR-0007; DoD checklist complete
 
 ### T-110 — Deletion result without a session
 - Requirement: R-040, NR-008, NR-009
 - Acceptance: R-040: "A deletion that has already failed can read "running""; "`not_completed` is final"; "Without a session"; "Many readers"; "The result is asked for while the deletion waits"
-- Tests first: tests/integration/deletion-result.test.ts: "running for up to 30 s after a failed deletion, then not_completed"; "not_completed is final, also behind a 9-second writer"; "an unknown ID gives one of three words"; "the third waiting reader gets 429"; "running after 1 second while a deletion waits, and not_completed after the deadline"; "it takes FOR KEY SHARE without the check, and writes nothing"
+- Tests first: tests/integration/deletion-result.test.ts: "running for up to 30 s after a failed deletion, then not_completed"; "not_completed is final, also behind a 9-second writer"; "an unknown ID gives one of three words"; "the third waiting reader gets 429"; "running after 1 second while a deletion waits, and not_completed after the deadline"; "it takes FOR KEY SHARE without the check, and writes nothing"; tests/integration/instance-lock.test.ts: "in share mode only a sign-in and the result of a deletion may skip the check"; "the read of a deletion result waits at most 1 second for the lock"
 - Design refs: ADR-0007; RF-4; plan.md §4.2 (the only reader)
-- Done when: Listed in the public routes with its reason; DoD checklist complete
+- Done when: Listed in the public routes with its reason. `instance-lock.ts` gets one more function, for this read only: `FOR KEY SHARE`, a wait of 1 second, no check of the generation. `tests/unit/lock-inventory.test.ts` lists its one caller. Critical code: 100% of lines and branches; DoD checklist complete
 
 ### T-111 — Delete dialog, unknown result, notice on S0
 - Requirement: R-039, R-040
@@ -1355,7 +1367,7 @@ Everything can be deleted, and nothing stays behind.
 - Acceptance: R-042: "Freshness rows do not hide a missing total"; "Raw events are never deleted before their totals exist"; "Several days were missed"; "A day without events"; "Retention" · NR-013: "Retention"
 - Tests first: tests/integration/maintenance.test.ts: "freshness rows do not count as totals"; "raw events stay without totals_done"; "totals and totals_done are one transaction"; "3 missed nights"; "a second run changes nothing"; "one test per retention period"; "usage_daily_stats accepts totals_done"; "totals that wait for a deletion are not written"; "a batch of the retention and a deletion at the same time do not deadlock"
 - Design refs: RF-2; architecture §6; ADR-0007
-- Done when: The test with existing freshness rows fails with the old rule; DoD checklist complete
+- Done when: The test with existing freshness rows fails with the old rule. The type and the check of `usage_daily_stats.metric` in `content.ts` name `totals_done`, as the migration does. T-162 changes that file first; DoD checklist complete
 
 ### T-115 — Freshness checks with exclusions
 - Requirement: R-043
@@ -1524,8 +1536,8 @@ Every non-functional requirement has evidence.
 
 ### T-129 — Lighthouse, bundle and load results
 - Requirement: NR-002, NR-003, NR-004
-- Acceptance: NR-002: "Budgets hold" · NR-004: "Load"
-- Tests first: "budgets of constitution §3 on S2, S3 and S4"; "reads under 300 ms and writes under 500 ms with 200 apps"; "INP under 200 ms"
+- Acceptance: NR-002: "Budgets hold" · NR-004: "Load" · NR-003: "Budgets hold"
+- Tests first: "budgets of constitution §3 on S2, S3 and S4"; "reads under 300 ms and writes under 500 ms with 200 apps"; "INP under 200 ms"; "the bundle budgets hold on every page of the build, also on the sign-in page"
 - Design refs: constitution §3
 - Done when: Measured numbers are in the PR; DoD checklist complete
 

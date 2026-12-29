@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import * as limitsRoute from "@/app/api/v1/rate-limits/route";
 import * as settingsRoute from "@/app/api/v1/settings/route";
+import type * as RequireOwnerModule from "@/features/auth/application/require-owner";
 import { sessionCookie } from "@/features/auth/domain/session";
 import { createSession } from "@/features/auth/infrastructure/sessions";
 import { changeSyncInterval } from "@/features/sync/application/ports/change-interval";
@@ -53,6 +54,17 @@ vi.mock("@/platform/db", async (importOriginal) => ({
 vi.mock("@/features/sync/application/ports/change-interval", async (importOriginal) => {
   const original = await importOriginal<typeof ChangeInterval>();
   return { changeSyncInterval: vi.fn(original.changeSyncInterval) };
+});
+
+const { afterCheck } = vi.hoisted(() => ({ afterCheck: vi.fn(async () => {}) }));
+// Lets something happen between a check of the session and the write.
+vi.mock("@/features/auth/application/require-owner", async (importOriginal) => {
+  const original = await importOriginal<typeof RequireOwnerModule>();
+  return {
+    ...original,
+    requireOwner: (...given: Parameters<typeof original.requireOwner>) =>
+      original.requireOwner(...given).then(afterCheck),
+  };
 });
 
 const SETTINGS = "/api/v1/settings";
@@ -349,6 +361,18 @@ describe("at the same time", () => {
     await refuse(present(answer), "PATCH", 401, "unauthenticated");
     expect(await storedInterval()).toBe(15);
     expect(left).toEqual([]);
+  });
+
+  test("a deletion and a new setup after the last check of the session refuse the change", async () => {
+    // The first check is that of the kit.
+    afterCheck.mockResolvedValueOnce().mockImplementationOnce(async () => {
+      await deleteWithLock(db, deleteEverything);
+      await db.update(instanceState).set({ status: "active" });
+    });
+
+    await refuse(await change(5), "PATCH", 401, "unauthenticated");
+
+    expect(await storedInterval()).toBe(15);
   });
 
   test("a change that has the lock first is undone by the deletion", async () => {

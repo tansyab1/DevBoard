@@ -170,7 +170,15 @@ test.describe("a change of the machine's network", () => {
       page,
       faults,
       name = CHANGED,
-    }: { page: Page; faults: Record<string, Fault>[]; name?: string },
+      head = "",
+      policy,
+    }: {
+      page: Page;
+      faults: Record<string, Fault>[];
+      name?: string;
+      head?: string;
+      policy?: string;
+    },
     visit: (url: string, loads: () => number) => Promise<void>,
   ) {
     let loads = 0;
@@ -184,9 +192,11 @@ test.describe("a change of the machine's network", () => {
       if (fault === "missing" || (file === undefined && path !== "/")) {
         return void response.writeHead(404).end();
       }
-      const html =
-        '<link rel="stylesheet" href="/page.css"><h1>Seeded</h1><script src="/page.js"></script>';
-      response.writeHead(200, { "Content-Type": file?.type ?? "text/html" });
+      const html = `${head}<link rel="stylesheet" href="/page.css"><h1>Seeded</h1><script src="/page.js"></script>`;
+      response.writeHead(200, {
+        "Content-Type": file?.type ?? "text/html",
+        ...(policy && { "Content-Security-Policy": policy }),
+      });
       response.end(file?.text ?? html);
     }).listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -272,6 +282,64 @@ test.describe("a change of the machine's network", () => {
       );
       expect(loads()).toBe(1);
     });
+  });
+
+  test.describe("without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+    // As in the pages of the product. Chromium refuses it with the reason that it also gives for a policy.
+    const PRELOAD = '<link rel="preload" href="/page.js" as="script">';
+
+    test("a page is loaded again, although Chromium refuses its scripts", async ({ page }) => {
+      const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }];
+      const refused: string[] = [];
+      page.on("requestfailed", (request) => {
+        if (request.resourceType() === "script") refused.push(request.failure()?.errorText ?? "");
+      });
+      await withFaultyFiles({ page, faults, head: PRELOAD }, async (url, loads) => {
+        await withSteadyNavigation(page, QUIET).goto(url);
+        expect(loads()).toBe(2);
+        expect(refused).toEqual(["csp", "csp"]);
+        await expect(page.locator("h1")).toHaveCSS("color", "rgb(1, 2, 3)");
+      });
+    });
+
+    test("a file that is missing still fails the test", async ({ page }) => {
+      const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }];
+      const head = `${PRELOAD}<link rel="stylesheet" href="/other.css">`;
+      await withFaultyFiles({ page, faults, head }, async (url, loads) => {
+        const error = await withSteadyNavigation(page, QUIET)
+          .goto(url)
+          .catch((reason: unknown) => String(reason));
+        expect(error).toMatch(/page\.css: net::ERR_NETWORK_CHANGED.*other\.css: 404/s);
+        expect(error).not.toContain("page.js");
+        expect(loads()).toBe(1);
+      });
+    });
+  });
+
+  test("a file that the policy refuses is not hidden by another one that the network took", async ({
+    browser,
+  }) => {
+    const other = '<link rel="stylesheet" href="http://127.0.0.2/other.css">';
+    for (const [javaScriptEnabled, policy, head, refused] of [
+      [true, "script-src 'none'", "", "page.js"],
+      [true, "style-src 'self'", other, "other.css"],
+      [false, "style-src 'self'", other, "other.css"],
+    ] as const) {
+      // Its own context, because the one of the fixture fails the test for each violation.
+      const context = await browser.newContext({ javaScriptEnabled });
+      const page = await context.newPage();
+      const faults: Record<string, Fault>[] = [{ "/page.css": "cut" }];
+      await withFaultyFiles({ page, faults, head, policy }, async (url, loads) => {
+        const error = await withSteadyNavigation(page, QUIET)
+          .goto(url)
+          .catch((reason: unknown) => String(reason));
+        expect(error).toMatch(/page\.css: net::ERR_NETWORK_CHANGED/);
+        expect(error).toContain(`${refused}: csp`);
+        expect(loads()).toBe(1);
+      });
+      await context.close();
+    }
   });
 
   test("a page that loses a file at every load is loaded a limited number of times", async ({

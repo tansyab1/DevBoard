@@ -16,10 +16,10 @@ export function Freshness({ onOpen }: { onOpen?: () => void }) {
   if (!freshness) {
     return (
       <span aria-busy="true">
-        <Skeleton className="w-24" />
+        <Skeleton className="w-24 @max-2xs:w-7" />
       </span>
     );
   }
-  if (!onOpen) return <FreshnessIndicator {...freshness} />;
-  return <FreshnessIndicator {...freshness} onOpen={onOpen} iconOnly={isMobile} />;
+  if (!onOpen) return <FreshnessIndicator {...freshness} isInTopBar />;
+  return <FreshnessIndicator {...freshness} isInTopBar onOpen={onOpen} iconOnly={isMobile} />;
 }

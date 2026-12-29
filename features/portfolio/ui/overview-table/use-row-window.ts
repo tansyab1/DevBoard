@@ -1,6 +1,11 @@
 "use client";
 
-import { defaultRangeExtractor, type Range, useWindowVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  type Range,
+  useWindowVirtualizer,
+  windowScroll,
+} from "@tanstack/react-virtual";
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { heightOfBars, SMALLEST_MOVE } from "./scroll-place";
 import { mountedRows, NEIGHBOURS } from "./mounted-rows";
@@ -57,6 +62,13 @@ export function useRowWindow({
     // This part starts in a page that is open, and may be scrolled.
     initialRect: { width: window.innerWidth, height: window.innerHeight },
     initialOffset: () => window.scrollY,
+    // The library starts with a scroll to where the page is. WebKit scrolls to a new focus some frames
+    // later, and any scroll before that cancels it, so the focus would stay out of sight.
+    scrollToFn: (offset, options, instance) => {
+      if (offset + (options.adjustments ?? 0) !== window.scrollY) {
+        windowScroll(offset, options, instance);
+      }
+    },
     rangeExtractor: useCallback(
       (range: Range) => mountedRows(defaultRangeExtractor(range), range.count, focused),
       [focused],

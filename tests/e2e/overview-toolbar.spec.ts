@@ -49,10 +49,12 @@ test("the address decides from the first paint on, and no other row shows", asyn
   expect(names.length).toBeGreaterThan(0);
   expect(names.filter((name) => !name.includes("app-5"))).toEqual([]);
 
-  const before = await rows(page).allInnerTexts();
+  // Only the names, because the scripts add the exact time to each row a moment later.
+  const shown = rows(page).locator("[data-slot=app-link]");
+  const before = await shown.allInnerTexts();
+  expect(before).toHaveLength(9);
   await page.reload();
-  await expect(rows(page)).toHaveCount(9);
-  expect(await rows(page).allInnerTexts()).toEqual(before);
+  await expect(shown).toHaveText(before);
 });
 
 test("an address of anybody shows the overview with the defaults", async ({ page, stack }) => {

@@ -39,7 +39,7 @@ export function SearchField({ fieldRef, query, onType, onLeave }: SearchFieldPro
   useFocusHandover(fieldRef);
 
   return (
-    <div className="flex flex-col gap-1 md:flex-row md:items-center md:gap-2">
+    <div className="flex max-w-full flex-col gap-1 md:flex-row md:items-center md:gap-2">
       <Label htmlFor={id} className="shrink-0">
         {t("overview.toolbar.filter")}
       </Label>
@@ -54,7 +54,7 @@ export function SearchField({ fieldRef, query, onType, onLeave }: SearchFieldPro
         clearLabel={t("common.clearSearch")}
         autoComplete="off"
         spellCheck={false}
-        className="md:w-64 max-md:[&_input]:h-(--density-control-lg)"
+        className="min-w-0 md:w-64 max-md:[&_input]:h-(--density-control-lg)"
       />
     </div>
   );

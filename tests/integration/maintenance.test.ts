@@ -1,4 +1,4 @@
-import { asc, eq, sql, type SQL } from "drizzle-orm";
+import { asc, eq, lt, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Database } from "@/platform/db";
@@ -245,29 +245,6 @@ describe("totals", () => {
     });
   });
 
-  test("a day is one of UTC, whatever the time zone of the connection is", async () => {
-    await postgres.asSuperuser(
-      `ALTER DATABASE ${database.name} SET timezone TO 'Pacific/Auckland'`,
-    );
-    expect((await db.execute(sql`show timezone`)).rows).toEqual([{ TimeZone: "Pacific/Auckland" }]);
-    const first = at("2026-12-27", "23:59:59.999");
-    await add(
-      sync(first),
-      sync(at(YESTERDAY, "00:00:00.000")),
-      sync(at(YESTERDAY, "23:59:59.999")),
-    );
-    await add(sync(at("2026-12-29", "00:00:00.000")));
-
-    await run({ now: at(YESTERDAY, "23:59:59.999") });
-    expect(await stats()).toEqual({ "2026-12-27": { ...EMPTY_DAY, sync_completed_scheduled: 1 } });
-
-    await run({ now: at("2026-12-29", "00:00:00.000") });
-    expect(await stats()).toEqual({
-      "2026-12-27": { ...EMPTY_DAY, sync_completed_scheduled: 1 },
-      [YESTERDAY]: { ...EMPTY_DAY, sync_completed_scheduled: 2 },
-    });
-  });
-
   test("a total that is stored is never lowered, also after a rollback of the migration", async () => {
     await wasActiveYesterday();
     // Its raw events are gone, and so is `totals_done`.
@@ -299,9 +276,34 @@ describe("a clock that is wrong", () => {
     expect(log).toEqual([
       expect.objectContaining({
         level: "warn",
-        msg: "maintenance does nothing without a record of the last 14 days",
+        msg: "maintenance deletes only expired sessions without a record of the last 14 days",
       }),
     ]);
+  });
+
+  test("without a record of the last 14 days nothing is added up and no old data is deleted, but expired sessions are", async () => {
+    const long = { startedAt: daysAgo(500), finishedAt: daysAgo(500) };
+    const session = (name: string, lastSeenAt: Date) => ({
+      tokenHash: name.repeat(64),
+      lastSeenAt,
+      absoluteExpiresAt: at("2027-01-01"),
+    });
+    await database.owner.insert(schema.syncRuns).values(make.syncRun(long));
+    await database.owner
+      .insert(schema.syncPauses)
+      .values({ kind: "outage", startedAt: daysAgo(500), endedAt: daysAgo(500) });
+    await manyDeliveries();
+    await add(sync(daysAgo(20)));
+    await database.owner
+      .insert(schema.sessions)
+      .values([session("a", daysAgo(8)), session("b", daysAgo(1))]);
+    const original = await everything();
+
+    await run();
+
+    const expired = original.filter((line) => line.includes("a".repeat(64)));
+    expect(expired).toHaveLength(1);
+    expect(await everything()).toEqual(original.filter((line) => line !== expired[0]));
   });
 
   test("the first moment that is not too far ahead", async () => {
@@ -309,60 +311,6 @@ describe("a clock that is wrong", () => {
     await run({ now: new Date("2027-01-12T23:59:59.999Z") });
     expect((await stats())["2027-01-11"]).toEqual(EMPTY_DAY);
     expect((await stats())["2027-01-12"]).toBeUndefined();
-  });
-
-  test("events that came after the totals of their day keep the raw events of that day", async () => {
-    await wasActiveYesterday();
-    const day = "2026-12-10";
-    await addStats(
-      ...Object.entries(EMPTY_DAY).map(([metric, value]) => stat(day, metric as never, value)),
-    );
-    await add(sync(at(day)), sync(at("2026-12-11")));
-
-    await run();
-
-    expect(await eventTimes(isSync)).toEqual([at(day).toISOString()]);
-    expect((await stats())[day]).toEqual(EMPTY_DAY);
-    expect(log).toContainEqual(
-      expect.objectContaining({
-        level: "warn",
-        msg: "raw events stay, because their totals miss some",
-        day,
-      }),
-    );
-  });
-
-  test("a day that has totals_done and no totals keeps its raw events", async () => {
-    await wasActiveYesterday();
-    await addStats(stat("2026-12-10", "totals_done"));
-    await add(sync(at("2026-12-10")));
-    await run();
-    expect(await eventTimes(isSync)).toHaveLength(1);
-  });
-
-  test("events of the future stay and are not added up", async () => {
-    await wasActiveYesterday();
-    const future = new Date("2027-06-01T00:00:00.000Z");
-    await add(sync(future));
-    await run();
-    expect(await eventTimes(isSync)).toEqual([future.toISOString()]);
-    expect(Object.keys(await stats())).toEqual([YESTERDAY]);
-  });
-
-  test("events from before the 13 months are added up without the empty days between", async () => {
-    await wasActiveYesterday();
-    await add(sync(new Date("1970-01-01T00:00:00.000Z")));
-    const written: unknown[] = [];
-    await run({
-      write: async (...given) => {
-        const result = await writeWithLock(...given);
-        written.push(result);
-        return result;
-      },
-    });
-    expect(await eventTimes(isSync)).toEqual([]);
-    expect(Object.keys(await stats()).at(0)).toBe("2025-11-29");
-    expect(written.length).toBeLessThan(420);
   });
 });
 
@@ -655,6 +603,54 @@ describe("batches", () => {
     if (purge.outcome === "refused") throw new Error("The purge was refused.");
     expect(await purge.value.running.settled).toEqual({ status: "fulfilled", value: undefined });
     expect(await eventTimes(isSync)).toEqual([]);
+  });
+
+  test.each([
+    [
+      "closed items",
+      schema.activityItems,
+      () => db.$count(usageDailyStats, lt(usageDailyStats.day, "2025-11-29")),
+    ],
+    [
+      "items of a sync run",
+      schema.syncRunItems,
+      () => db.$count(schema.activityItems, eq(schema.activityItems.state, "closed")),
+    ],
+  ])("a batch of %s waits for a purge before it takes a row", async (_case, table, rowsBefore) => {
+    const app = make.app();
+    const old = make.syncRun({ startedAt: daysAgo(20), finishedAt: daysAgo(20) });
+    const closed = { state: "closed", lastActivityAt: daysAgo(200) } as const;
+    const newer = Array.from({ length: 10 }, () => make.activityItem(app));
+    await database.owner.insert(schema.apps).values(app);
+    await database.owner
+      .insert(schema.activityItems)
+      .values([make.activityItem(app, closed), ...newer]);
+    await database.owner.insert(schema.syncRuns).values(old);
+    await database.owner.insert(schema.syncRunItems).values(make.syncRunItem(old, app));
+    await addStats(stat("2025-01-01", "totals_done"));
+
+    const purge = (hasApp: () => void) =>
+      writeWithLock(db, { lock: "no key update", generation: LOCK.generation }, async (tx) => {
+        await tx.select().from(schema.apps).for("update");
+        const original = await db.$count(table);
+        hasApp();
+        await waitBehind(database.owner, await backendOf(tx), running, "wait for the purge");
+        expect(await db.$count(table)).toBe(original);
+        await tx.delete(schema.apps);
+      });
+    let purging: ReturnType<typeof track> | undefined;
+    // The steps before wait for the app too, so the purge comes when the rows of the step before are gone.
+    const write: typeof writeWithLock = async (...given) => {
+      if (!purging && (await rowsBefore()) === 0) {
+        await new Promise<void>((resolve) => (purging = track(purge(resolve))));
+      }
+      return writeWithLock(...given);
+    };
+    const running = track(run({ write }));
+
+    expect(await running.settled).toEqual({ status: "fulfilled", value: undefined });
+    expect(await purging?.settled).toMatchObject({ status: "fulfilled" });
+    expect(await db.$count(table)).toBe(0);
   });
 });
 

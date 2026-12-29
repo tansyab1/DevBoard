@@ -9,23 +9,26 @@ class ProbeDeadlineError extends Error {
   readonly code = "probe_deadline";
 }
 
-/** A probe whose calls fail at the deadline. What comes after it is ignored. */
+/**
+ * A probe whose calls fail at the deadline. Their signal ends then too, so that nothing leaves later. The
+ * database cannot be stopped, but its queries have limits of their own.
+ */
 export function withDeadline(probe: Probe, clock: GatewayClock): Probe {
-  async function limit<T>(call: () => Promise<T>): Promise<T> {
+  async function limit<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const done = new AbortController();
     const deadline = async () => {
       await clock.wait(PROBE_DEADLINE_MS, done.signal);
       throw new ProbeDeadlineError("A test request took too long");
     };
     try {
-      return await Promise.race([call(), deadline()]);
+      return await Promise.race([call(done.signal), deadline()]);
     } finally {
       done.abort();
     }
   }
   return {
     apps: () => limit(() => probe.apps()),
-    ask: (request, repository) => limit(() => probe.ask(request, repository)),
-    askRateLimit: () => limit(() => probe.askRateLimit()),
+    ask: (request, repository) => limit((signal) => probe.ask({ ...request, signal }, repository)),
+    askRateLimit: () => limit((signal) => probe.askRateLimit(signal)),
   };
 }

@@ -21,8 +21,10 @@ export interface TestOptions {
 const FIRST_STEP = 2;
 const SECOND_STEP = 3;
 const REPEATED_STEP = 5;
-/** With fewer, one broken app looks like an outage. */
-const ENOUGH_HEALTHY_APPS = 2;
+/** With fewer, one broken app looks like an outage. Those whose own request failed are not counted. */
+const ENOUGH_OTHER_APPS = 2;
+/** With so many, it does not matter how many of them failed: all apps of one tick can fail together. */
+const ENOUGH_HEALTHY_APPS = 3;
 
 const ANSWERED: TestResult = { isAnswered: true };
 const NOT_ANSWERED: TestResult = { isAnswered: false, isRateLimitAnswered: undefined };
@@ -48,8 +50,8 @@ async function askAll(
 interface Plan {
   /** How many apps each step asks. */
   readonly steps: readonly number[];
-  /** Asked again before each step. */
-  readonly isLeftOut: (app: ProbeApp) => boolean;
+  /** Whether its own request failed. Asked again before each step, because more can fail meanwhile. */
+  readonly hasFailed: (app: ProbeApp) => boolean;
   readonly isDuringPause: boolean;
 }
 
@@ -57,20 +59,22 @@ interface Plan {
  * Sends the request to healthy apps, one step after the other, and none twice. Fails if the apps cannot be
  * read, or if nobody answers and not everybody could be asked. During a pause there are two exceptions:
  * - One app that was asked and gave no answer is enough for a failed test (rule 5).
- * - With fewer than 2 healthy apps `GET /rate_limit` decides (rule 4), or one app that cannot be asked
- *   would keep the pause for ever.
+ * - Without enough healthy apps `GET /rate_limit` decides (rule 4), or one app that cannot be asked would
+ *   keep the pause for ever.
+ *
+ * What is enough is the same in both tests. Otherwise a pause could go on in a state in which none begins.
  */
 async function testApps(
   { probe, random, onProblem }: TestOptions,
   request: GithubRequest,
-  { steps, isLeftOut, isDuringPause }: Plan,
+  { steps, hasFailed, isDuringPause }: Plan,
 ): Promise<TestResult> {
   const healthy = (await probe.apps()).filter(isHealthy);
   let unasked = healthy;
   let problems: readonly unknown[] = [];
   let tried = 0;
   for (const count of steps) {
-    const candidates = unasked.filter((app) => !isLeftOut(app));
+    const candidates = isDuringPause ? unasked : unasked.filter((app) => !hasFailed(app));
     const chosen = chooseApps(candidates, count, random);
     unasked = unasked.filter((app) => !chosen.includes(app));
     const step = await askAll(chosen.map((app) => probe.ask(request, app)));
@@ -78,7 +82,8 @@ async function testApps(
     tried += chosen.length;
     problems = [...problems, ...step.problems];
   }
-  const hasEnough = healthy.length >= ENOUGH_HEALTHY_APPS;
+  const others = healthy.filter((app) => !hasFailed(app));
+  const hasEnough = healthy.length >= ENOUGH_HEALTHY_APPS || others.length >= ENOUGH_OTHER_APPS;
   const hasProblem = problems.length > 0;
   const isNobodyAsked = tried === problems.length;
   if (hasProblem && (!isDuringPause || (hasEnough && isNobodyAsked))) throw problems[0];
@@ -87,6 +92,9 @@ async function testApps(
   if (hasEnough) return NOT_ANSWERED;
   return { isAnswered: false, isRateLimitAnswered: false };
 }
+
+const isOneOf = (repositories: readonly Repository[]) => (app: ProbeApp) =>
+  repositories.some((repository) => isSameApp(app, repository));
 
 const repeatRequest = async (
   { probe }: TestOptions,
@@ -105,20 +113,24 @@ export const testFirst = (
   request.repository
     ? testApps(options, request, {
         steps: [FIRST_STEP, SECOND_STEP],
-        isLeftOut: (app) => waiting().some((repository) => isSameApp(app, repository)),
+        hasFailed: (app) => isOneOf(waiting())(app),
         isDuringPause: false,
       })
     : repeatRequest(options, request);
 
 /**
  * The test during a pause (rule 4): 5 of all healthy apps at once. The app that failed is one of them,
- * because it may be the one that works again.
+ * because it may be the one that works again. `failed` gives those whose failure opened the breaker.
  */
-export const testAgain = (options: TestOptions, request: GithubRequest): Promise<TestResult> =>
+export const testAgain = (
+  options: TestOptions,
+  request: GithubRequest,
+  failed: readonly Repository[],
+): Promise<TestResult> =>
   request.repository
     ? testApps(options, request, {
         steps: [REPEATED_STEP],
-        isLeftOut: () => false,
+        hasFailed: isOneOf(failed),
         isDuringPause: true,
       })
     : repeatRequest(options, request);

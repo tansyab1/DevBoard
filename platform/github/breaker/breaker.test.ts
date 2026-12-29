@@ -223,7 +223,10 @@ describe("the first test", () => {
 
     expect(requests).toHaveLength(5);
     // The signal belongs to the sync that failed, and a test must not end with it.
-    for (const sent of requests) expect(sent).toEqual({ ...request, signal: undefined });
+    for (const sent of requests) {
+      expect(sent).toEqual({ ...request, signal: expect.any(AbortSignal) as unknown });
+      expect(sent.signal).not.toBe(signal);
+    }
   });
 
   test("only healthy apps are asked: hidden, failing and never synced apps and the app itself are not", async () => {
@@ -290,15 +293,6 @@ describe("the first test", () => {
     expect(rows).toEqual([]);
   });
 
-  test("with 2 healthy apps, the failed one among them, rate_limit cannot keep it closed", async () => {
-    apps = healthyApps(2);
-    answersRateLimit = () => true;
-    await expect(fail(breaker())).resolves.toBe("open");
-    await settled();
-    expect(asked).toEqual(["app-1", "rate_limit"]);
-    expect(rows).toEqual([["started", "outage_partial", at(0)]]);
-  });
-
   test("a token, installation or list request is tested by repeating it", async () => {
     answersRateLimit = () => true;
     apps = [];
@@ -321,9 +315,10 @@ describe("while it is open", () => {
   test("only sync waits: tests, background reads and the end of a token may leave", async () => {
     const target = breaker();
     await fail(target);
-    const purposes: Purpose[] = ["scheduled", "webhook", "manual", "import", "reconcile"];
+    const purposes: Purpose[] = ["scheduled", "webhook", "manual", "import"];
     expect(purposes.filter((purpose) => admits(target, purpose))).toEqual([]);
-    const others: Purpose[] = ["probe", "enrich", "star_history", "revoke"];
+    // `reconcile` is the only job that can find the permissions correct again.
+    const others: Purpose[] = ["reconcile", "probe", "enrich", "star_history", "revoke"];
     expect(others.filter((purpose) => admits(target, purpose))).toEqual(others);
   });
 
@@ -393,9 +388,11 @@ describe("while it is open", () => {
   test.each([
     [0, true],
     [1, true],
-    [2, false],
+    // One of them is the app that failed, so there is only one other (decision H).
+    [2, true],
+    [3, false],
   ])(
-    "with fewer than 2 healthy apps an answer of rate_limit closes it; with 2 it does not (%i)",
+    "with fewer than 2 other healthy apps an answer of rate_limit closes it; with 2 it does not (%i)",
     async (count, isClosed) => {
       apps = healthyApps(count);
       const target = breaker();
@@ -656,7 +653,7 @@ describe("several failures at once", () => {
 describe("a test that cannot be made", () => {
   /** The sync gets the result that is no failure and no attempt, and the others go on. */
   async function expectNoResult(target: Breaker, result: Promise<unknown>) {
-    await expect(result).resolves.toBe("open");
+    await expect(result).resolves.toBe("not_tested");
     expect(admits(target)).toBe(true);
     expect(rows).toEqual([]);
     expect(lines.join()).toContain("A test of GitHub could not be made");
@@ -715,6 +712,8 @@ describe("a test that cannot be made", () => {
       await pass(45 * SECOND);
       await expectNoResult(target, result);
       expect(lines.join()).toContain("deadline");
+      // So nothing of it leaves later.
+      expect(requests.every((request) => request.signal?.aborted)).toBe(true);
 
       late.reject(new Error("late"));
       await settled();

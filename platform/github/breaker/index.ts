@@ -1,4 +1,11 @@
-import type { CreateBreaker, GithubRequest, Purpose, Repository, Suspicion } from "../gateway";
+import type {
+  CreateBreaker,
+  GithubRequest,
+  Purpose,
+  Repository,
+  Suspicion,
+  TestEnd,
+} from "../gateway";
 import { withDeadline } from "./deadline";
 import { testAgain, testFirst, type TestResult } from "./github-test";
 import { createWrites } from "./writes";
@@ -11,7 +18,8 @@ const IS_PAUSED: Readonly<Record<Purpose, boolean>> = {
   webhook: true,
   manual: true,
   import: true,
-  reconcile: true,
+  // The only job that can find the permissions correct again (R-003).
+  reconcile: false,
   enrich: false,
   star_history: false,
   probe: false,
@@ -23,7 +31,7 @@ interface FirstTest {
   failedAt: number;
   /** Their repositories. */
   waiting: readonly Repository[];
-  readonly result: Promise<"closed" | "open">;
+  readonly result: Promise<TestEnd>;
 }
 
 const kindOf = (request: GithubRequest): string =>
@@ -33,8 +41,7 @@ const kindOf = (request: GithubRequest): string =>
  * Pauses the sync while GitHub is out, fully or for one kind of request (R-032, ADR-0005). It is closed at
  * the start of a process, and all of its state is in memory. Time, chance and requests come from outside.
  *
- * `test()` never fails. It also gives `open`, although the breaker stays closed, if the test could not be
- * made: then nobody knows whose failure it was, so it counts for no app (rule 2).
+ * `test()` never fails. `not_tested`: nobody knows whose failure it was, so it counts for no app (rule 2).
  */
 export const createBreaker: CreateBreaker = (options) => {
   const { clock, log, onResume, pauses } = options;
@@ -66,7 +73,12 @@ export const createBreaker: CreateBreaker = (options) => {
     );
 
   /** From the test that opened the breaker to the first answer. */
-  async function pause(request: GithubRequest, startedAt: number, first: TestResult) {
+  async function pause(
+    request: GithubRequest,
+    startedAt: number,
+    failed: readonly Repository[],
+    first: TestResult,
+  ) {
     let kind: "outage" | "outage_partial" | undefined;
     let result: TestResult | undefined = first;
     while (!result?.isAnswered) {
@@ -85,7 +97,7 @@ export const createBreaker: CreateBreaker = (options) => {
         store(() => pauses.becamePartial());
       }
       if (!(await pauseEnd)) return close(startedAt);
-      result = await tryTest(() => testAgain(testOptions, request));
+      result = await tryTest(() => testAgain(testOptions, request, failed));
     }
     close(startedAt);
     log.info("GitHub answers again, and the sync goes on");
@@ -104,14 +116,12 @@ export const createBreaker: CreateBreaker = (options) => {
     store(() => pauses.ended("outage", new Date(endedAt)));
   }
 
-  async function runFirst(
-    request: GithubRequest,
-    getOwn: () => FirstTest,
-  ): Promise<"closed" | "open"> {
+  async function runFirst(request: GithubRequest, getOwn: () => FirstTest): Promise<TestEnd> {
     const openingsBefore = openings;
     const result = await tryTest(() => testFirst(testOptions, request, () => getOwn().waiting));
     // Another kind of request may have opened it meanwhile. That pause ends this sync too.
-    if (!result || isOpen) return "open";
+    if (isOpen) return "open";
+    if (!result) return "not_tested";
     if (result.isAnswered) return "closed";
     // If that pause is over already, the missing answers are from before its end, and prove nothing now.
     if (openings !== openingsBefore) return "open";
@@ -119,13 +129,14 @@ export const createBreaker: CreateBreaker = (options) => {
     openings++;
     log.warn("GitHub does not answer, and the sync pauses", { kind: kindOf(request) });
     // Rows do not overlap. An end that is still to come is from before the clock was set back.
-    const { failedAt } = getOwn();
+    const { failedAt, waiting } = getOwn();
     const hasEndPassed = lastEndedAt <= clock.now();
-    void pause(request, hasEndPassed ? Math.max(failedAt, lastEndedAt) : failedAt, result);
+    const startedAt = hasEndPassed ? Math.max(failedAt, lastEndedAt) : failedAt;
+    void pause(request, startedAt, waiting, result);
     return "open";
   }
 
-  function test({ request, failedAt }: Suspicion): Promise<"closed" | "open"> {
+  function test({ request, failedAt }: Suspicion): Promise<TestEnd> {
     if (isOpen) return Promise.resolve("open");
     const kind = kindOf(request);
     const waiting = request.repository ? [request.repository] : [];

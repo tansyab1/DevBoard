@@ -31,9 +31,13 @@ export interface Pause {
  * (ADR-0005). It stops every request, for REST and for GraphQL.
  */
 export function createPause(
-  options: Pick<PartOptions, "clock" | "log" | "onResume"> & { readonly pauses: PauseRecorder },
+  options: Pick<PartOptions, "clock" | "log" | "onResume"> & {
+    readonly pauses: PauseRecorder;
+    /** The pause is over. Called before `onResume`. */
+    readonly onEnd: () => void;
+  },
 ): Pause {
-  const { clock, log, onResume, pauses } = options;
+  const { clock, log, onEnd, onResume, pauses } = options;
   const store = createWrites(options);
   let until = 0;
   /** What was left when the end was last set. */
@@ -87,6 +91,7 @@ export function createPause(
       rowStartedAt = undefined;
       store(() => pauses.ended("rate_limit", endedAt));
     }
+    onEnd();
     log.info("The pause for the limit of GitHub is over");
     try {
       onResume();

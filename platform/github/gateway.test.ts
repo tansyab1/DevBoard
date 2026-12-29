@@ -7,7 +7,6 @@ import type { Database } from "@/platform/db";
 import { createOutboundFetch, OutboundError, type OutboundFetch } from "@/platform/http/outbound";
 import { createLogger } from "@/platform/logging";
 import { startFakeGithub, type FakeGithub } from "@/tools/fake-github/server";
-import { createBreaker } from "./breaker";
 import {
   createGateway,
   GatewayError,
@@ -392,28 +391,6 @@ describe("the parts", () => {
       { isSent: true, status: 502, numbers: null, hit: null },
       { isSent: true, status: 200, numbers, hit: null },
     ]);
-  });
-
-  test("the stubs let every request pass", async () => {
-    const stubs = createGateway(options(), { ...parts, createProbe, createBreaker });
-    await expect(stubs.rest(readRepository())).resolves.toMatchObject({ isChanged: true });
-
-    // Without a test that failed, a failure is one of the app.
-    fail({ type: "answer", status: 502 });
-    expect(await failureOf(stubs.rest(readRepository()))).toMatchObject({ code: "server_error" });
-
-    const [pauses, probe] = [
-      createPauseRecorder(options()),
-      createProbe({ ...options(), send: () => Promise.reject(new Error("sent")) }),
-    ];
-    await expect(probe.apps()).resolves.toEqual([]);
-    await expect(probe.ask(readRepository())).resolves.toBe(true);
-    await expect(probe.askRateLimit()).resolves.toBe(true);
-    await expect(pauses.started("outage", new Date(NOW))).resolves.toBeUndefined();
-    await expect(pauses.becamePartial()).resolves.toBeUndefined();
-    await expect(pauses.ended("outage", new Date(NOW))).resolves.toBeUndefined();
-    const breakerStub = createBreaker({ ...options(), pauses, probe });
-    expect(breakerStub.admit({} as RequestInfo)).toBe(true);
   });
 
   test("the budget of the product lets nothing leave without a database", async () => {

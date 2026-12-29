@@ -110,7 +110,17 @@ test("it starts heartbeat, queues and metrics once, after it holds the lock", as
   ]);
   const [context] = vi.mocked(startHeartbeat).mock.calls[0] ?? [];
   expect(Object.keys(context as WorkerContext).toSorted()).toEqual(
-    ["appKey", "clock", "config", "database", "jobs", "log", "ticks"].toSorted(),
+    [
+      "appKey",
+      "clock",
+      "config",
+      "database",
+      "gateway",
+      "jobs",
+      "log",
+      "ticks",
+      "tokens",
+    ].toSorted(),
   );
 });
 

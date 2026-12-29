@@ -295,6 +295,93 @@ describe("the pace", () => {
     await settled;
   });
 
+  describe("what runs after the syncs waits behind them (R-005)", () => {
+    const LATER: readonly Purpose[] = ["enrich", "star_history"];
+
+    test.each(LATER)(
+      "%s leaves after all others that wait, also those that come later",
+      async (purpose) => {
+        world.rows = { rest: restRow() };
+        const left: Purpose[] = [];
+        const ask = (one: Purpose) =>
+          world.budget.reserve(request(one)).then(async (reservation) => {
+            left.push(one);
+            await granted(reservation).settle(answer());
+          });
+        await reserve("reconcile");
+        const all = [ask(purpose), ask("import"), ask(purpose), ask("import")];
+        await pass(100);
+        all.push(ask("scheduled"), ask("manual"), ask("webhook"), ask("reconcile"), ask("probe"));
+        await pass(MINUTE);
+        await Promise.all(all);
+        expect(left.slice(0, 3)).toEqual(["import", "probe", "import"]);
+        expect(left.slice(3, 7).toSorted()).toEqual([
+          "manual",
+          "reconcile",
+          "scheduled",
+          "webhook",
+        ]);
+        expect(left.slice(7)).toEqual([purpose, purpose]);
+      },
+    );
+
+    test("among themselves, the first one that came goes first", async () => {
+      world.rows = { rest: restRow() };
+      const left: number[] = [];
+      const all = [0, 1, 2, 3].map((name) =>
+        world.budget
+          .reserve(request(LATER[name % 2] as Purpose))
+          .then((reservation) => (left.push(name), granted(reservation).settle(answer()))),
+      );
+      await pass(SECOND);
+      await Promise.all(all);
+      expect(left).toEqual([0, 1, 2, 3]);
+    });
+
+    test("they are not starved: 200 apps every 5 minutes, all their probes and a full import beside", async () => {
+      // 200 apps with 4 probes each in a period of 4 minutes are 1 request every 300 ms. The import adds one every
+      // 200 ms. Together they need 8.3 of the 10 requests that may leave in a second.
+      world.rows = { rest: restRow({ limit: 12_500, scheduledTokens: 150 }) };
+      const waits: number[] = [];
+      const others: Promise<unknown>[] = [];
+      const send = (purpose: Purpose) =>
+        world.budget
+          .reserve(request(purpose))
+          .then((reservation) => granted(reservation).settle(answer()));
+      let later: Promise<unknown> = Promise.resolve();
+      for (let step = 0; step < 300; step++) {
+        if (step % 3 === 0) others.push(send("scheduled"));
+        if (step % 2 === 0) others.push(send("import"));
+        if (step % 10 === 0) {
+          const since = world.time;
+          later = send("enrich").then(() => waits.push(world.time - since));
+        }
+        await pass(100);
+      }
+      await pass(5 * SECOND);
+      await Promise.all([...others, later]);
+      expect(waits).toHaveLength(30);
+      expect(Math.max(...waits)).toBeLessThanOrEqual(SECOND);
+    });
+
+    test("a job that ends while it waits takes no step from the others, and gets its cost back", async () => {
+      world.rows = { rest: restRow() };
+      const job = new AbortController();
+      await reserve("import");
+      const waiting = world.budget.reserve(request("enrich"), job.signal);
+      const next = world.budget.reserve(request("import"));
+      await flush();
+      expect(used()).toBe(3);
+      job.abort(new Error("timeout"));
+      await expect(waiting).rejects.toThrow("timeout");
+      expect(used()).toBe(2);
+      const before = world.time;
+      await pass(100);
+      expect((await next).isGranted).toBe(true);
+      expect(world.time - before).toBe(100);
+    });
+  });
+
   test("a test request goes before all others that wait", async () => {
     const others = Array.from({ length: 200 }, () => world.budget.reserve(request("enrich")));
     await flush();

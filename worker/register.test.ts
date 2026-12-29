@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 import { readInstanceState, writeWithLock } from "@/platform/db/instance-lock";
 import { JOBS, type JobContext, type JobHandler, type Jobs } from "@/platform/jobs";
+import type { Logger } from "@/platform/logging";
 import type { WorkerContext } from "./context";
+import { isMaintenanceDue } from "./handlers/maintenance";
+import type * as MaintenanceModule from "./handlers/maintenance";
 import { registerQueues } from "./register";
 import { createTickClock } from "./tick-clock";
 
@@ -11,6 +14,11 @@ import { createTickClock } from "./tick-clock";
 vi.mock("@/platform/db/instance-lock", () => ({
   readInstanceState: vi.fn(),
   writeWithLock: vi.fn(),
+}));
+
+vi.mock("./handlers/maintenance", async (importOriginal) => ({
+  ...(await importOriginal<typeof MaintenanceModule>()),
+  isMaintenanceDue: vi.fn(),
 }));
 
 /** The table of ADR-0004, and the workers of each queue. */
@@ -32,6 +40,7 @@ let now: number;
 beforeEach(() => {
   [handlers, schedules, now] = [[], {}, 0];
   vi.mocked(readInstanceState).mockResolvedValue({ status: "active", dataGeneration: 7 });
+  vi.mocked(isMaintenanceDue).mockResolvedValue(false);
   vi.mocked(writeWithLock).mockImplementation(async (_db, _options, write) => ({
     outcome: "written",
     value: await write("transaction" as never, { status: "active", dataGeneration: 7 }),
@@ -47,7 +56,7 @@ const only = <T extends object>(parts: Partial<T>, name: string): T =>
     },
   });
 
-async function register(minutes: number | null = 15) {
+async function register(minutes: number | null = 15, log: Partial<Logger> = {}) {
   const ticks = createTickClock(() => now);
   ticks.begin();
   const send = vi.fn<Jobs["send"]>().mockResolvedValue("queued");
@@ -67,7 +76,10 @@ async function register(minutes: number | null = 15) {
     },
     "jobs",
   );
-  const context = only<WorkerContext>({ jobs, ticks, database: database as never }, "context");
+  const context = only<WorkerContext>(
+    { jobs, ticks, database: database as never, log: only<Logger>(log, "log") },
+    "context",
+  );
   const stop = await registerQueues(context);
   isRegistering = false;
   return { stop, send, ticks, context };
@@ -89,11 +101,12 @@ test("each stub ends its job without work", async () => {
     write: write as never,
   };
   vi.mocked(writeWithLock).mockClear();
-  for (const { job, run } of handlers) {
+  const stubs = handlers.filter(({ job }) => job.queue !== "maintenance");
+  for (const { job, run } of stubs) {
     const payload = job.key === undefined ? null : { appId: randomUUID() };
     await expect(run(payload, context), job.queue).resolves.toBeUndefined();
   }
-  expect(handlers).toHaveLength(QUEUES.length);
+  expect(stubs).toHaveLength(QUEUES.length - 1);
   expect(write).not.toHaveBeenCalled();
   expect(writeWithLock).not.toHaveBeenCalled();
 });
@@ -105,7 +118,7 @@ test("only a tick that has ended keeps /healthz from failing", async () => {
       .find(({ job }) => job.queue === queue)
       ?.run(null, { jobId: "", signal: new AbortController().signal, write: writeWithLock });
   now = 180_000;
-  await run("maintenance");
+  await run("daily-snapshot");
   expect(ticks.isLate()).toBe(true);
   await run("schedule-tick");
   expect(ticks.isLate()).toBe(false);
@@ -130,6 +143,28 @@ test("a tick is queued at once, with the lock and the generation", async () => {
     [context.database, { lock: "key share", generation: 7 }, expect.any(Function)],
   ]);
   expect(send.mock.calls).toEqual([["transaction", JOBS.scheduleTick, null]]);
+});
+
+test("a missed run of maintenance is queued at once, with the lock and the generation", async () => {
+  vi.mocked(isMaintenanceDue).mockResolvedValue(true);
+  const { send, context } = await register();
+  expect(vi.mocked(writeWithLock).mock.calls[1]).toEqual([
+    context.database,
+    { lock: "key share", generation: 7 },
+    expect.any(Function),
+  ]);
+  expect(send.mock.calls[1]).toEqual(["transaction", JOBS.maintenance, null]);
+});
+
+test("the worker starts also when nobody can say whether a run was missed", async () => {
+  const failure = new Error("no answer");
+  vi.mocked(isMaintenanceDue).mockRejectedValue(failure);
+  const error = vi.fn();
+  const { send } = await register(15, { error });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(error.mock.calls).toEqual([
+    ["a missed run was not queued", { queue: "maintenance" }, failure],
+  ]);
 });
 
 test("a database without its settings ends the start", async () => {

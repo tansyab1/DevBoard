@@ -9,6 +9,7 @@ import { runNested } from "./nested/run";
 import { withSteadyNavigation } from "./navigation";
 import { withSeededPage } from "./seeded-page";
 import { askForBrowsers } from "./services";
+import { setTheme, waitUntilStill } from "./theme";
 import { expectNoOverflow, WIDTHS } from "./widths";
 import { startOutsideProxy, watchPolicy } from "./watch";
 
@@ -283,6 +284,31 @@ test.describe("a change of the machine's network", () => {
       );
       expect(loads()).toBe(6);
     });
+  });
+});
+
+test("after a change of the theme no colour is still changing", async ({ page }) => {
+  const head = `<style>
+    @keyframes turn { to { rotate: 360deg } }
+    h1 { color: rgb(0, 0, 0); transition: color 400ms linear }
+    .dark h1 { color: rgb(200, 200, 200) }
+    p { animation: turn 1s linear infinite }
+  </style>`;
+  await withSeededPage({ head, body: "<h1>Seeded</h1><p>Never ends</p>" }, async (url) => {
+    await page.goto(url);
+    const colour = () => page.locator("h1").evaluate((title) => getComputedStyle(title).color);
+    await setTheme(page, "dark");
+    expect(await colour()).toBe("rgb(200, 200, 200)");
+    await setTheme(page, "light");
+    expect(await colour()).toBe("rgb(0, 0, 0)");
+  });
+});
+
+test("a change that takes too long is named", async ({ page }) => {
+  const head = "<style>@keyframes fade { to { opacity: 0 } } h1 { animation: fade 60s }</style>";
+  await withSeededPage({ head, body: "<h1>Seeded</h1>" }, async (url) => {
+    await page.goto(url);
+    await expect(waitUntilStill(page, 200)).rejects.toThrow("after 0.2 s: fade of <h1>");
   });
 });
 

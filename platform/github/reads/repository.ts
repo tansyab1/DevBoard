@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { GatewayError, type GithubGateway, type RestRequest } from "../gateway";
+import { GatewayError, type GithubGateway, type Purpose, type RestRequest } from "../gateway";
 import { count, id, ownerLogin, repositoryName, text, time, webAddress } from "./fields";
-import { PAGE_SIZE, readPages, requestOptions, type Probed, type ProbeOptions } from "./pages";
+import { readPages, requestOptions, type Probed, type ProbeOptions } from "./pages";
 
 const MOST_TOPICS = 100;
 /** GitHub found a licence text, but does not know which one it is. */
@@ -44,6 +44,19 @@ const repositorySchema = z
   }));
 export type RepositoryFacts = Readonly<z.infer<typeof repositorySchema>>;
 
+/** R-032 rule 11: only a sync request can fail for its app. The gateway does not see this failure. */
+const IS_SYNC: Readonly<Record<Purpose, boolean>> = {
+  scheduled: true,
+  webhook: true,
+  manual: true,
+  import: true,
+  reconcile: true,
+  enrich: false,
+  star_history: false,
+  probe: false,
+  revoke: false,
+};
+
 /**
  * The facts about a repository. GitHub leads an old name to the new one, so the names can differ from those
  * that were asked for.
@@ -67,7 +80,9 @@ export async function readRepository(
   });
   if (!answer.isChanged) return answer;
   const { data, validator } = answer;
-  if (data.id !== options.repositoryId) throw new GatewayError("not_found");
+  if (data.id !== options.repositoryId) {
+    throw new GatewayError("not_found", { isAppFailure: IS_SYNC[options.purpose] });
+  }
   return { isChanged: true, data, validator };
 }
 
@@ -78,8 +93,9 @@ const listSchema = z
 /**
  * Every repository that the owner granted. No `appId` is known here, so a failure is never one of an app.
  *
- * `isComplete` is `false` if GitHub counts more than it listed, for example because the grant changed during
- * the read. A repository that is missing from such a list may still be granted.
+ * `isComplete` is `false` if the counts of GitHub and the list do not fit, because the grant changed during the
+ * read. It stays `true` if one repository left and another came between two answers: then one that is still
+ * granted can be missing. So confirm each missing repository by itself before its data is deleted.
  */
 export async function readInstallationRepositories(
   gateway: GithubGateway,
@@ -91,7 +107,6 @@ export async function readInstallationRepositories(
     mayRetry,
     signal,
     route: "GET /installation/repositories",
-    parameters: { per_page: PAGE_SIZE },
     schema: listSchema,
   });
   return { repositories: items, isComplete };

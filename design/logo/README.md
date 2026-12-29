@@ -1,17 +1,17 @@
-# DevBoard logo: proposal
+# DevBoard logo
 
-Status: a proposal. The owner has not chosen a direction, and the app does not use these files.
+Status: the user chose direction **A** on 2026-12-29 (`openspec/changes/open-questions-2026-12-29`, L). The app does not use these files yet; T-173 builds them in. **No trademark search has been made.**
 See `overview.png` or open `overview.html`: every direction, light and dark, at 16, 32, 64 and 256 px.
 
 ## Directions
 
 | Direction | Idea | Weak point |
 |---|---|---|
-| **A. Rows** (recommended) | Three rows form a D. The middle row ends in a dot: the one app that needs you. | The D is cut up; some people may first see an E or a list. |
-| **B. Focus** | A square bracket and a curve frame one point. Together they read as a D. | Its thin lines make it the lightest mark at 16 px. |
-| **C. Flap** | One tile of a departure board. Its fold and a terminal prompt sign meet as an arrow: what is next. | The arrow is read before the board and is close to a sign-in icon. The fold is blurred at 16 px. |
+| **A. Rows** (chosen) | Three rows form a D. The middle row ends in a dot: the one app that needs you. | The D is cut up; some people may first see an E or a list. |
+| **B. Focus** (not chosen) | A square bracket and a curve frame one point. Together they read as a D. | Its thin lines make it the lightest mark at 16 px. |
+| **C. Flap** (not chosen) | One tile of a departure board. Its fold and a terminal prompt sign meet as an arrow: what is next. | The arrow is read before the board and is close to a sign-in icon. The fold is blurred at 16 px. |
 
-**Recommendation: A.** It shows what the product does: many apps in rows, one of them marked. It follows the design direction "one primary signal, everything else quiet", works in one colour because the dot is separated by a gap, and is the clearest of the three at 16 px.
+**Why A.** It shows what the product does: many apps in rows, one of them marked. It follows the design direction "one primary signal, everything else quiet", works in one colour because the dot is separated by a gap, and is the clearest of the three at 16 px.
 
 ## Files (direction A)
 

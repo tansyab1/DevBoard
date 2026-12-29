@@ -130,6 +130,7 @@ Every page has a unique `<title>` (`{Page} · DevBoard`, for example "owner/repo
   Nothing flashes more than 3 times per second, and no motion is needed to understand state (2.3.3 is honoured where feasible).
 - **Captions/transcripts:** N/A. DevBoard has no video or audio content. Repo Markdown media is not embedded in the MVP (images and media render as links, A-UX8).
 - **Charts (non-text content):** every `Chart` has a text summary (`aria-label`, for example "Stars over time: 1,204 total, up 86 in the last 30 days, partial history, starts 3 Dec 2026") and a Chart/Table toggle exposing the same data as a native table (FR-18, NFR-4).
+- **Logo:** an image with the accessible name "DevBoard", in the sidebar, on S0, S0b and S1. It is not a link and never the only heading of a page. Its dot is a part of the logo and never shows a status. Contrast, although WCAG exempts logos: the dot has 5.79:1 or more and the rows and the name 16.30:1 or more on `background` and `sidebar`, in both themes; the mark on the tile of the browser tab icon has 6.05:1. The tile itself has 2.5:1 against a dark browser tab, where the light mark carries the recognition.
 - **Images:** avatars next to a visible login use `alt=""`; standalone avatars have a descriptive accessible name; the decorative sign-in preview and dot-grid texture are `aria-hidden`.
 
 ## 6. Forms & errors

@@ -17,7 +17,7 @@ afterAll(() => stack.remove(), STACK_HOOK_MS);
 /** What each program below can use: the real parent side, and a look at the processes. */
 const TOOLS = `
   import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-  import { LIMITS, renderInThread, threadFile } from "@/platform/markdown/thread";
+  import { LIMITS, renderInProcess, childFile } from "@/platform/markdown/thread";
   const file = { owner: "octo", repo: "app", ref: "main", path: "README.md" };
   const patient = { ...LIMITS, timeMs: ${PATIENT_MS} };
   const slow = "> ".repeat(500_000);
@@ -73,15 +73,15 @@ test("a parse and a parse that is ended both work in the read-only production im
   const seen = await inWorker(`
     let isReadOnly = false;
     try { writeFileSync("/app/dist/worker/marker", ""); } catch { isReadOnly = true; }
-    const ended = renderInThread(slow, file);
+    const ended = renderInProcess(slow, file);
     const isOwnProcess = (await busy()) !== "no process";
     print({
       isReadOnly,
       isOwnProcess,
       user: process.getuid?.(),
       ended: await ended,
-      memory: await renderInThread("- a\\n".repeat(250_000), file, { ...patient, memoryMb: 32 }),
-      shown: await renderInThread("*hi*", file, patient),
+      memory: await renderInProcess("- a\\n".repeat(250_000), file, { ...patient, memoryMb: 32 }),
+      shown: await renderInProcess("*hi*", file, patient),
       left: parses(),
     });
   `);
@@ -98,7 +98,7 @@ test("a parse and a parse that is ended both work in the read-only production im
 
 test("the child has no variable of a worker that has secrets", async () => {
   const seen = await inWorker(`
-    const result = renderInThread(slow, file);
+    const result = renderInProcess(slow, file);
     const pid = await busy();
     print({
       ownSecret: Boolean(process.env.DATABASE_URL),
@@ -146,9 +146,9 @@ test("code in the child reaches no secret, writes nothing and starts nothing", a
     const attempt = (path: string) => {
       try { return readFileSync(path, "utf8").length > 0; } catch { return false; }
     };
-    const { url, execArgv } = threadFile(import.meta.url);
+    const { url, execArgv } = childFile(import.meta.url);
     const probe = "data:text/javascript," + encodeURIComponent(${JSON.stringify(reach)});
-    const result = await renderInThread("", file, patient, { url, execArgv: [...execArgv, "--import", probe] });
+    const result = await renderInProcess("", file, patient, { url, execArgv: [...execArgv, "--import", probe] });
     writeFileSync("/tmp/marker-parent", "");
     print({
       // The same is possible for the program that starts the child, so each refusal means something.
@@ -211,7 +211,7 @@ test("the end of the worker ends a parse in its container", async () => {
   ).trim();
   // It has far more time than the test waits, and a process bound that the test does not reach.
   const parse = inWorker(
-    `await renderInThread(slow, file, { ...LIMITS, timeMs: 3_600_000 });`,
+    `await renderInProcess(slow, file, { ...LIMITS, timeMs: 3_600_000 });`,
   ).then(
     () => "ended by itself",
     () => "ended from outside",

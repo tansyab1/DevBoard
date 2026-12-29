@@ -397,7 +397,7 @@ Scenario: GitHub controls the grant
 Scenario: No repository was granted
   Given GitHub granted 0 repositories
   When the Scope step opens
-  Then it shows "No repositories were shared with DevBoard. Adjust the GitHub App's repository access, then come back." with "Open GitHub App settings"
+  Then it shows "No repositories were shared with DevBoard" and "Adjust the GitHub App's repository access, then come back.", with "Open GitHub App settings"
 
 Scenario: An organisation repository is ignored
   Given a listing that contains a repository whose owner is not the instance owner
@@ -1007,7 +1007,7 @@ Scenario: Milestone changes without a push
   Then the change shows within one sync interval
 
 Scenario: No source
-  Then the section says "No roadmap found. DevBoard looked in ROADMAP.md, docs/roadmap.md, docs/product/roadmap.md, the PRD's Release plan, and GitHub milestones."
+  Then the section says "No roadmap found" and "DevBoard looked in ROADMAP.md, docs/roadmap.md, docs/product/roadmap.md, the PRD's Release plan, and GitHub milestones."
 
 Scenario: A file that is too large or takes too long
   Given `ROADMAP.md` is larger than 1 MB, or its parse takes more than 5 seconds
@@ -1046,7 +1046,7 @@ Scenario Outline: Other files
     | docs/design/ux-spec.md     |
 
 Scenario: No file
-  Then the section says "No user journeys found. Checked docs/product/prd.md, docs/ux/user-journeys.md, docs/design/ux-spec.md."
+  Then the section says "No user journeys found" and "Checked docs/product/prd.md, docs/ux/user-journeys.md, docs/design/ux-spec.md."
 
 Scenario: Hostile cell content
   Given a cell with a script tag
@@ -1118,7 +1118,7 @@ Scenario: Long notes
   Then they are cut to 6 lines with "Show more", which works by keyboard and has `aria-expanded`
 
 Scenario: No release
-  Then the tab says "No published releases yet. Releases you publish on GitHub appear here."
+  Then the tab says "No published releases yet" and "Releases you publish on GitHub appear here."
 
 Scenario: A deleted release
   When a release is deleted on GitHub
@@ -1227,7 +1227,7 @@ Scenario: Avatars are blocked
   Then initials show in the same size and nothing moves
 
 Scenario: Nothing there
-  Then the tab says "No open issues or pull requests."
+  Then the tab says "No open issues or pull requests" and "New issues and pull requests appear here after the next sync."
 
 Scenario: An unknown author
   Given an issue whose GitHub account was deleted
@@ -1897,7 +1897,7 @@ Scenario: A more urgent request
 
 Scenario: Nothing to refresh
   Given no visible app
-  Then "Refresh all" is disabled and S6 says "No apps to sync. Import repositories, or unhide an app, to start syncing."
+  Then "Refresh all" is disabled and S6 says "No apps to sync" and "Import repositories, or unhide an app, to start syncing."
 ```
 
 **UI states:** default · syncing · success · error · deferred · empty

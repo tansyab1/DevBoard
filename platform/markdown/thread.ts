@@ -172,6 +172,3 @@ export async function renderInProcess(
     await ended;
   }
 }
-
-/** The old names, which tests/system/markdown-process.test.ts still imports. */
-export { childFile as threadFile, renderInProcess as renderInThread };

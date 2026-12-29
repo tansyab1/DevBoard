@@ -627,6 +627,7 @@
       "intervalHelp": "Minimum 5 minutes",
       "intervalInvalid": "Interval must be 5 minutes or more.",
       "intervalFailed": "Couldn't save the sync interval.",
+      "intervalSaved": "Sync interval saved.",
       "webhooks": "Webhooks",
       "webhooksReceiving": "Receiving webhooks — last delivery {age} · {at, date, moment}",
       "webhooksNotConfigured": "Webhooks not configured. Scheduled sync normally keeps data fresh within 15 minutes.",

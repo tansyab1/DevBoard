@@ -22,7 +22,7 @@ const HTML = `
 const SOURCE = "https://github.com/octo/app/blob/main/docs/roadmap.md";
 
 const page = (
-  <IntlProvider messages={{ appDetail: CATALOGUE.appDetail, common: CATALOGUE.common }}>
+  <IntlProvider messages={{ common: CATALOGUE.common }}>
     <Prose html={HTML} sourcePath="docs/roadmap.md" sourceHref={SOURCE} />
   </IntlProvider>
 );
@@ -45,6 +45,18 @@ describe.each(THEMES)("Prose in the %s theme", (theme) => {
     expect(first).toHaveAttribute("rel", "noopener noreferrer");
     expect(first?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(second).toHaveAccessibleName("the plan");
+  });
+
+  it("the source label comes from common.source", () => {
+    const common = { ...CATALOGUE.common, source: "source: {source}" as "from {source}" };
+    renderInTheme(
+      theme,
+      <IntlProvider messages={{ common }}>
+        <Prose html={HTML} sourcePath="v1.2.0" sourceHref={SOURCE} />
+      </IntlProvider>,
+    );
+
+    expect(screen.getByRole("link", { name: "source: v1.2.0 (opens GitHub)" })).toBeVisible();
   });
 
   it("axe finds nothing", async () => {
@@ -147,7 +159,7 @@ describe("the box around a table", () => {
     const { rerender } = renderInTheme("light", page);
     const other = HTML.replace("One", "Two") as SanitisedHtml;
     rerender(
-      <IntlProvider messages={{ appDetail: CATALOGUE.appDetail, common: CATALOGUE.common }}>
+      <IntlProvider messages={{ common: CATALOGUE.common }}>
         <Prose html={other} sourcePath="docs/roadmap.md" sourceHref={SOURCE} />
       </IntlProvider>,
     );

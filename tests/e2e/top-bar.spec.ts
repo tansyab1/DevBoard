@@ -130,3 +130,71 @@ test("every page has room for its bar", async ({ page, stack }) => {
   }
   expect(problems).toEqual([]);
 });
+
+/** What is wrong with the settings page at one width: too wide, or a link of the menu cut off or covered. */
+const settingsProblems = (page: Page) =>
+  page.getByRole("navigation", { name: "Settings" }).evaluate((menu) => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    const sections = menu.nextElementSibling?.getBoundingClientRect();
+    const isBeside = !!sections && sections.top < menu.getBoundingClientRect().bottom;
+    const end = isBeside ? sections.left : clientWidth;
+    const cut = [...menu.querySelectorAll("a")].filter(
+      (link) => link.scrollWidth > link.clientWidth || link.getBoundingClientRect().right > end,
+    );
+    return {
+      isBeside,
+      wrong: [
+        ...(scrollWidth > clientWidth ? [`the page is ${scrollWidth - clientWidth} px wider`] : []),
+        ...cut.map((link) => `"${link.textContent}" is cut off`),
+      ],
+    };
+  });
+
+/** Every problem of the open settings page. */
+async function allSettingsProblems(page: Page): Promise<string[]> {
+  const problems: string[] = [];
+  for (const textSize of ["100%", "200%"]) {
+    await page.evaluate((size) => (document.documentElement.style.fontSize = size), textSize);
+    for (const width of [...WIDTHS, 767]) {
+      await page.setViewportSize({ width, height: 900 });
+      const { isBeside, wrong } = await settingsProblems(page);
+      problems.push(...wrong.map((problem) => `${width} px, ${textSize}: ${problem}`));
+      // The menu is beside the sections from 1024 px (ux-spec.md, S5).
+      if (textSize === "100%" && isBeside !== width >= 1024)
+        problems.push(`${width} px: the menu is ${isBeside ? "beside" : "above"} the sections`);
+    }
+  }
+  return problems;
+}
+
+for (const name of ["Sync", "Apps", "Appearance", "Account"]) {
+  test(`Settings › ${name} has room at every width and text size`, async ({ page }) => {
+    await page.goto(`/settings/${name.toLowerCase()}`);
+    await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+    if (name === "Sync") await expect(page.getByRole("combobox")).toBeVisible();
+    expect(await allSettingsProblems(page)).toEqual([]);
+  });
+}
+
+test("Settings › Sync has room while it loads and after a failure", async ({ page }) => {
+  const answers = Promise.withResolvers<undefined>();
+  await page.route(/\/api\/v1\/(settings|rate-limits)$/, async (route) => {
+    await answers.promise;
+    const problem = { type: "about:blank", title: "", status: 403, code: "forbidden" };
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      body: JSON.stringify({ ...problem, requestId: "r" }),
+    });
+  });
+  await page.goto("/settings/sync");
+  await expect(page.getByRole("group", { name: "Sync interval" })).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  expect(await allSettingsProblems(page)).toEqual([]);
+
+  answers.resolve(undefined);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(2);
+  expect(await allSettingsProblems(page)).toEqual([]);
+});

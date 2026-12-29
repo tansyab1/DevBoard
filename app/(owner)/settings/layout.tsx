@@ -12,9 +12,12 @@ export default async function SettingsLayout({ children }: { children: ReactNode
     <ClientMessages namespaces={["app", "common", "settings", "shell", "sync", "time"]}>
       <div className="grid gap-6">
         <h1>{CATALOGUE.settings.heading}</h1>
-        <div className="grid items-start gap-6 lg:grid-cols-12">
-          <SettingsNav className="lg:col-span-3" />
-          <div className="grid min-w-0 gap-8 lg:col-span-9">{children}</div>
+        {/* From 1024 px side by side, but not where large text leaves too little room for the menu. */}
+        <div className="@container">
+          <div className="grid items-start gap-6 lg:@xl:grid-cols-12">
+            <SettingsNav className="lg:@xl:col-span-3" />
+            <div className="grid min-w-0 gap-8 lg:@xl:col-span-9">{children}</div>
+          </div>
         </div>
       </div>
     </ClientMessages>

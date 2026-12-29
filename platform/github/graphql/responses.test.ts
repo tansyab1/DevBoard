@@ -255,6 +255,14 @@ describe("the first response of the owner", () => {
       });
     });
 
+    test("no page is read after a comment at the very time of the review", async () => {
+      const long = [...comments(19), ...at(ANSWERED, 60)];
+      expect(await read({ comments: long }, ANSWERED)).toEqual({
+        at: new Date(ANSWERED),
+        pages: 0,
+      });
+    });
+
     test("the review counts if the comments end without one of the owner", async () => {
       expect(await read({ comments: comments(30) }, LATER)).toEqual({
         at: new Date(LATER),

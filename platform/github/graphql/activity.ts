@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GatewayError, type GithubGateway } from "../gateway";
 import { id, itemNumber } from "../reads/fields";
+import { MOST_PAGES, PAGE_SIZE } from "../reads/pages";
 import {
   ISSUE_FIELDS,
   issueSchema,
@@ -26,6 +27,8 @@ import { ownerSchema, withResponse, type ActivityItem, type ActivityOptions } fr
  */
 const ITEMS = 33;
 const COST = 1;
+/** As many items as a list of REST may have, whose pages are larger. */
+const MOST_ITEM_PAGES = Math.ceil((MOST_PAGES * PAGE_SIZE) / ITEMS);
 
 const ISSUES_QUERY = `query Issues(
   $owner: String!, $name: String!, $after: String, $filter: IssueFilters!
@@ -145,7 +148,8 @@ export async function readActivity(
   // One number belongs to one item. The version that was read last stays.
   const byNumber = new Map<number, ItemNode>();
   for (const pages of [issuePages, pullRequestPages]) {
-    for await (const nodes of pagesOf(pages(gateway, options, limit))) {
+    const read = pages(gateway, options, limit);
+    for await (const nodes of pagesOf(read, null, MOST_ITEM_PAGES)) {
       for (const node of nodes) byNumber.set(node.facts.number, node);
     }
   }

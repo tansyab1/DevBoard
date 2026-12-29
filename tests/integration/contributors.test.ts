@@ -268,7 +268,6 @@ describe("closed items", () => {
             number: 2,
             readyAt: null,
             firstOwnerResponseAt: null,
-            earlierItemsOfAuthor: null,
           },
         ],
       },

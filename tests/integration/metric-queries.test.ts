@@ -65,7 +65,7 @@ const stats = (day: string, values: Partial<Record<string, number>>) =>
 
 /**
  * Runs a query as the owner of the instance would: with the runtime role, in a transaction that may only
- * read. The session has a time zone far from UTC, and `now()` answers NOW.
+ * read. The session has a time zone far from UTC, and `now()` answers the time of `setUp`.
  */
 async function run({ app }: TestDatabase, query: string): Promise<Record<string, unknown>[]> {
   const client = await app.$client.connect();
@@ -85,13 +85,13 @@ async function asText(client: PoolClient, text: string): Promise<Record<string, 
   return (await client.query<Record<string, unknown>>(config)).rows;
 }
 
-async function setUp() {
+async function setUp(now = NOW) {
   const database = await postgres.createDatabase();
   // Before `pg_catalog` in the search path, so the queries find this clock first.
   await database.owner.$client.query(`
     create schema test_clock;
     create function test_clock.now() returns timestamptz language sql stable
-      as $$ select '${NOW.toISOString()}'::timestamptz $$;
+      as $$ select '${now.toISOString()}'::timestamptz $$;
     grant usage on schema test_clock to public`);
   return {
     app: database.app,
@@ -107,7 +107,7 @@ async function setUp() {
 }
 
 test("the document has a section with a query for each metric, and no other query", () => {
-  const all = [...readFileSync(DOCUMENT, "utf8").matchAll(/^```sql$/gm)];
+  const all = [...readFileSync(DOCUMENT, "utf8").matchAll(/^ *(?:`{3,}|~{3,}) *sql\b/gim)];
   const counts = METRICS.map((metric) => queriesOf(metric).length);
   expect(counts).toEqual([1, 1, 1, 2, 1, 1, 1, 1]);
   expect(all).toHaveLength(9);
@@ -393,6 +393,21 @@ test("Sync reliability: each sync counts once, from the totals or from its event
     ],
   ]);
 });
+
+test.for(["Habit", "Sync reliability"])(
+  "%s: a Sunday belongs to its week in UTC, although it is Monday in the time zone of the session",
+  async (metric) => {
+    const world = await setUp(new Date("2026-12-20T10:30:00.000Z"));
+    const [weeks] = await world.results(metric);
+    expect(present(weeks).map((week) => week.week_start)).toEqual([
+      "2026-12-14",
+      "2026-12-07",
+      "2026-11-30",
+      "2026-11-23",
+      "2026-11-16",
+    ]);
+  },
+);
 
 describe("on an empty instance", () => {
   const WEEKS = ["2026-12-14", "2026-12-07", "2026-11-30", "2026-11-23", "2026-11-16"];

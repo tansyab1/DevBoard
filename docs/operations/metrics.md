@@ -209,7 +209,7 @@ from answers;
 
 **Question:** do you use DevBoard every week? **Target:** at least 1 day in each of 4 weeks in a row. A stretch target is 5 days a week.
 
-**What this can't tell exactly:** DevBoard records when you sign in, not each visit, and one sign-in lasts up to 30 days. So `sign_in_days` is often lower than the days on which you used DevBoard. `days_with_any_action` also counts days on which you opened the overview or an item of the inbox. It comes closer, but it still misses a day on which you did neither.
+**What this can't tell exactly:** DevBoard records when you sign in, not each visit, and one sign-in lasts up to 30 days. So `sign_in_days` can be 0 for weeks although you use DevBoard every day. `days_with_any_action` also counts days on which you opened the overview or an item of the inbox. It is closer to real use, but it still misses a day on which you did neither.
 
 **Period:** this week and the 4 weeks before, from Monday to Sunday in UTC. This week isn't over yet.
 

@@ -103,9 +103,7 @@ export function Prose({ html, sourcePath, sourceHref, className }: ProseProps) {
         rel="noopener noreferrer"
         className="inline-flex min-h-6 max-w-full items-center gap-1 self-start text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
       >
-        <span className="min-w-0 wrap-anywhere">
-          {t("appDetail.roadmap.source", { source: sourcePath })}
-        </span>
+        <span className="min-w-0 wrap-anywhere">{t("common.source", { source: sourcePath })}</span>
         <ExternalLinkIcon aria-hidden="true" className="size-3.5 shrink-0" />{" "}
         <span className="sr-only">{t("common.opensGithub")}</span>
       </a>

@@ -21,8 +21,8 @@ import { apps, SYNC_ERROR_CODES } from "./core";
 
 /*
  * Repository content, activity, trends and usage (architecture §6). `db/migrations/0003_content/up.sql`
- * creates these tables, and `0005_release_notes` adds two columns to `releases`. `schema-core.test.ts`
- * compares the migrations with this file for the whole schema.
+ * creates these tables, `0005_release_notes` adds two columns to `releases`, and `0006_totals_done` one metric
+ * name. `schema-core.test.ts` compares the migrations with this file for the whole schema.
  *
  * Every child of an app goes with it, except usage events. What Drizzle cannot express stands only in the
  * migration: `SET STATISTICS 0` and the rights.
@@ -338,6 +338,8 @@ export const usageDailyStats = pgTable(
         "sync_failed_webhook",
         "sync_failed_import",
         "budget_share_peak",
+        // Not a number to show: this day has all its totals (RF-2).
+        "totals_done",
       ],
     }).notNull(),
     /** A count, or a share from 0 to 1. */
@@ -347,7 +349,7 @@ export const usageDailyStats = pgTable(
     primaryKey({ name: "usage_daily_stats_pkey", columns: [table.day, table.metric] }),
     check(
       "usage_daily_stats_metric",
-      sql`${table.metric} in ('freshness_checks', 'freshness_passed', 'freshness_passed_raw', 'freshness_checks_in_limit', 'freshness_healthy_passed', 'sync_completed_scheduled', 'sync_completed_manual', 'sync_completed_webhook', 'sync_completed_import', 'sync_failed_scheduled', 'sync_failed_manual', 'sync_failed_webhook', 'sync_failed_import', 'budget_share_peak')`,
+      sql`${table.metric} in ('freshness_checks', 'freshness_passed', 'freshness_passed_raw', 'freshness_checks_in_limit', 'freshness_healthy_passed', 'sync_completed_scheduled', 'sync_completed_manual', 'sync_completed_webhook', 'sync_completed_import', 'sync_failed_scheduled', 'sync_failed_manual', 'sync_failed_webhook', 'sync_failed_import', 'budget_share_peak', 'totals_done')`,
     ),
     check("usage_daily_stats_value", sql`${table.value} >= 0`),
   ],

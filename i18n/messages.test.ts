@@ -113,6 +113,55 @@ describe("message catalogue", () => {
     });
   });
 
+  it("each empty state with a heading has a heading of at most 50 characters and a body", () => {
+    const empty = ALL.filter(([key]) => /(^|\.)empty(\.|$)/.test(key));
+    const texts = new Map(empty);
+    const states = empty.flatMap(([key]) => (key.endsWith(".heading") ? [key.slice(0, -8)] : []));
+
+    expect(states.sort()).toEqual([
+      "appDetail.community.empty",
+      "appDetail.journeys.empty",
+      "appDetail.releases.empty",
+      "appDetail.roadmap.empty",
+      "inbox.empty",
+      "onboarding.scope.empty",
+      "overview.empty",
+      "syncCenter.empty",
+    ]);
+    for (const state of states) {
+      const heading = texts.get(`${state}.heading`) ?? "";
+      expect(heading.length, state).toBeLessThanOrEqual(50);
+      expect(heading, state).not.toMatch(/\.$/);
+      expect(texts.get(`${state}.body`), state).toMatch(/\.$/);
+    }
+    // A text without a second sentence stays a plain line inside its panel (ux-spec.md section 6).
+    expect(empty.filter(([key]) => key.endsWith(".empty"))).toEqual([
+      ["appDetail.trends.empty", "No history yet"],
+      ["responseTime.empty", "No community issues or PRs were answered in this period."],
+    ]);
+  });
+
+  it("each reason why a file or release notes are not shown has a text", () => {
+    const file = "docs/roadmap.md";
+    const { roadmap, releases } = messages.appDetail;
+
+    expect([
+      t("appDetail.roadmap.tooLarge", { file }),
+      t("appDetail.roadmap.tooSlow", { file }),
+      t("appDetail.roadmap.failed", { file }),
+    ]).toEqual([
+      "docs/roadmap.md wasn't read: it is larger than 1 MB.",
+      "docs/roadmap.md wasn't read: it took too long to process.",
+      "docs/roadmap.md wasn't read: it couldn't be processed.",
+    ]);
+    expect([releases.notesTooLarge, releases.notesTooSlow, releases.notesFailed]).toEqual([
+      "The release notes aren't shown: they are larger than 1 MB.",
+      "The release notes aren't shown: they took too long to process.",
+      "The release notes aren't shown: they couldn't be processed.",
+    ]);
+    expect(roadmap).not.toHaveProperty("source");
+  });
+
   it("every message formats with its arguments", () => {
     expect(ALL.length).toBeGreaterThan(0);
 

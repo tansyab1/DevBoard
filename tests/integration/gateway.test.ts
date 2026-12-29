@@ -35,12 +35,15 @@ const { contexts, watched } = vi.hoisted(() => {
   /** What each handler of the worker got. */
   const contexts: unknown[] = [];
   type Make = (context: unknown) => unknown;
+  /** Such a file can also have functions that are no handler and get something else. */
+  const isContext = (value: unknown) =>
+    typeof value === "object" && value !== null && "jobs" in value;
   /** The real handlers of a file, whose context is kept. */
   const watched = async (load: () => Promise<unknown>) => {
     const file = (await load()) as Readonly<Record<string, Make>>;
     const watch = (make: Make): Make => {
       return (context) => {
-        contexts.push(context);
+        if (isContext(context)) contexts.push(context);
         return make(context);
       };
     };

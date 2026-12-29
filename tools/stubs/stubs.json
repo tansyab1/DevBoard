@@ -145,11 +145,6 @@
     "replacedBy": "T-080"
   },
   {
-    "file": "app/(owner)/apps/[owner]/[repo]/(tabs)/page.tsx",
-    "createdBy": "T-078",
-    "replacedBy": "T-079"
-  },
-  {
     "file": "app/(owner)/apps/[owner]/[repo]/_slots/roadmap.tsx",
     "createdBy": "T-079",
     "replacedBy": "T-081"

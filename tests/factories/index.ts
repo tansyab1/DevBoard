@@ -228,6 +228,8 @@ export function createFactories({ now, seed = 1 }: FactoryOptions) {
         isPrerelease: false,
         notesSource: null,
         notesHtml: null,
+        rendererVersion: null,
+        warningCode: null,
         url: `${repository(app)}/releases/tag/${tag}`,
         ...values,
       };

@@ -9,4 +9,5 @@ export const MIGRATION_NAMES: readonly string[] = [
   "0002_core",
   "0003_content",
   "0004_sync_attempts",
+  "0005_release_notes",
 ];

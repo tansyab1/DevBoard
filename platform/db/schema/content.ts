@@ -21,7 +21,8 @@ import { apps, SYNC_ERROR_CODES } from "./core";
 
 /*
  * Repository content, activity, trends and usage (architecture §6). `db/migrations/0003_content/up.sql`
- * creates these tables. `schema-core.test.ts` compares the two for the whole schema.
+ * creates these tables, and `0005_release_notes` adds two columns to `releases`. `schema-core.test.ts`
+ * compares the migrations with this file for the whole schema.
  *
  * Every child of an app goes with it, except usage events. What Drizzle cannot express stands only in the
  * migration: `SET STATISTICS 0` and the rights.
@@ -88,9 +89,15 @@ export const releases = pgTable(
     notesSource: text("notes_source"),
     notesHtml: text("notes_html"),
     url: text().notNull(),
+    /** Version of the pipeline that made `notesHtml`. Empty while there is none. */
+    rendererVersion: integer("renderer_version"),
+    /** Why the notes are missing. */
+    warningCode: text("warning_code"),
   },
   (table) => [
     primaryKey({ name: "releases_pkey", columns: [table.appId, table.githubReleaseId] }),
+    // The same form as in `repo_documents`.
+    check("releases_warning_code", sql`${table.warningCode} ~ '^[a-z_]{1,40}$'`),
     // `nullsFirst` is what `ORDER BY … DESC` means. Drizzle's default would not serve that order.
     index("releases_newest").on(table.appId, table.publishedAt.desc().nullsFirst()),
   ],

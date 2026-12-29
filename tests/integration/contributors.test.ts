@@ -16,7 +16,13 @@ import type { GithubGateway } from "@/platform/github/gateway";
 import { JOBS } from "@/platform/jobs";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import { INSTALLATION_ID } from "@/tools/fake-github/app";
-import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
+import {
+  backendOf,
+  deletionFirst,
+  track,
+  waitBehind,
+  writerFirst,
+} from "@/tests/support/deletion-race";
 import { appEnrich } from "@/worker/handlers/app-enrich";
 import {
   ago,
@@ -307,7 +313,10 @@ describe("the job", () => {
   });
 
   test("it costs 1 request and 3 queries, and one more query for each further 33 closed items", async () => {
-    await enrich();
+    const purposes = new Set<string>();
+    const gateway = world.watched({ asked: (_name, { purpose }) => purposes.add(purpose) });
+    await enrich({ gateway });
+    expect([...purposes]).toEqual(["enrich"]);
     const least = ["contributor_list", "Repository", "Issues", "PullRequests"];
     expect(world.requests()).toEqual(least);
     world.content({ items: Array.from({ length: 100 }, (_, index) => closedItem(index + 1, 3)) });
@@ -412,6 +421,42 @@ describe("the job", () => {
     expect(await countOf()).toBeNull();
     expect(world.requests()).not.toContain("Issues");
     expect(refreshPackageVersions).not.toHaveBeenCalled();
+  });
+
+  test("a job that has to stop between two parts starts no other", async () => {
+    const stop = new AbortController();
+    // Without a closed item, this is the last thing that the part does.
+    const gateway = world.interruptedAt("PullRequests", () => stop.abort(new Error("stop")));
+    await expect(enrich({ gateway, signal: stop.signal })).rejects.toThrow("stop");
+    expect(refreshPackageVersions).not.toHaveBeenCalled();
+  });
+
+  test("people are changed in the order of their ID, so that two jobs do not deadlock", async () => {
+    world.content({ contributors: people(2) });
+    await enrich();
+    const [low, high] = await world.owner
+      .select()
+      .from(githubUsers)
+      .orderBy(asc(githubUsers.githubUserId));
+    const [lowest, highest] = [present(low), present(high)];
+    world.content({
+      contributors: [
+        { login: highest.login, contributions: 9 },
+        { login: lowest.login, contributions: 1 },
+      ],
+    });
+    await world.owner.update(githubUsers).set({ login: sql`'old-' || ${githubUsers.login}` });
+    const change = (id: number) =>
+      sql`update ${githubUsers} set display_name = 'x' where github_user_id = ${id}`;
+    const { started } = await world.owner.transaction(async (other) => {
+      await other.execute(change(lowest.githubUserId));
+      const running = track(enrich());
+      await waitBehind(world.owner, await backendOf(other), running, "wait for the lower ID");
+      await other.execute(change(highest.githubUserId));
+      return { started: running };
+    });
+    expect((await started.settled).status).toBe("fulfilled");
+    expect((await top()).map(({ login }) => login)).toEqual([highest.login, lowest.login]);
   });
 
   test("two apps with the same people at the same time store both lists", async () => {

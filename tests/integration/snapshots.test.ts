@@ -4,7 +4,13 @@ import * as snapshotPort from "@/features/trends/application/ports/snapshot";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import { apps, metricSnapshots } from "@/platform/db/schema";
 import { JOBS, type JobContext } from "@/platform/jobs";
-import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
+import {
+  backendOf,
+  deletionFirst,
+  track,
+  waitBehind,
+  writerFirst,
+} from "@/tests/support/deletion-race";
 import { dailySnapshot, isSnapshotDue } from "@/worker/handlers/daily-snapshot";
 import { ago, DAY, SCHEDULED, startSyncWorld, type SyncWorld } from "./support/app-sync";
 import { activeInstance, UNTIL } from "./support/jobs";
@@ -134,6 +140,21 @@ describe("which apps", () => {
 });
 
 describe("together with other work", () => {
+  test("a snapshot waits for the owner who hides the app at this moment", async () => {
+    const [first, ...others] = appIds() as [string, string, string];
+    const running = await world.owner.transaction(async (hiding) => {
+      await hiding
+        .update(apps)
+        .set({ visibility: "hidden", hiddenAt: new Date() })
+        .where(eq(apps.id, first));
+      const started = track(snapshot());
+      await waitBehind(world.owner, await backendOf(hiding), started, "wait for the owner");
+      return { started };
+    });
+    await running.started.settled;
+    expect((await rows()).map(({ appId }) => appId)).toEqual(others);
+  });
+
   test("two jobs at the same time write one row for each app", async () => {
     await Promise.all([snapshot(), snapshot(), snapshot()]);
     expect((await rows()).map(({ appId }) => appId)).toEqual(appIds());
@@ -179,6 +200,8 @@ describe("a failure", () => {
     });
     await expect(snapshot(plainWrite, stop.signal)).rejects.toBe(reason);
     expect(await rows()).toEqual([]);
+    // Nothing is wrong with the app.
+    expect(world.logged).toEqual([]);
   });
 
   test("daily-snapshot has a retry limit of its own", async () => {

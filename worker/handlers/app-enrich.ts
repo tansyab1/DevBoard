@@ -16,7 +16,7 @@ import type { MakeHandler } from "./make-handler";
  *
  * A failed job is not tried again, also when there was no budget (ADR-0004). What is missing comes with the next
  * sync that finds a change. For an app without changes that is the daily full pass, which reads without validators
- * and so counts as changed. A full pass that reads only what is new (open question 16a, T-150) would end that.
+ * and so counts as changed. This depends on what such a pass asks for, which open question 16a may change (T-150).
  *
  * Known limit, open question 25: a large import can use up the share of this job for the hour. In a model with
  * `shares.ts` and 4 files per repository, 57 of 100 apps then have no contributors for about a day, and none of 50.

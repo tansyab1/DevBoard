@@ -6,7 +6,7 @@ Derived from `docs/product/prd.md`, `docs/design/ux-spec.md`, `docs/architecture
 |---|---|
 | Owner | Specification stage (Spec Kit method, autopilot) |
 | Status | In review. Not approved until the `spec_approved` gate passes |
-| Date | 2026-12-24, changed on 2026-12-29 after the user's decision on three change proposals ("Decided by the user on 2026-12-29") |
+| Date | 2026-12-24, changed on 2026-12-29 after the user's decisions on four change proposals ("Decided by the user on 2026-12-29") |
 | API contract | `specs/api/openapi.yaml` |
 | Related | `specs/constitution.md`, `specs/plan.md`, `specs/tasks.md`, `specs/security/asvs-l2.md` |
 
@@ -40,13 +40,16 @@ Source: a question dialog. The coordinator passed the answers to this stage; `op
 | "Sign out everywhere" (FR-28) | Version 1 has one button in Settings that ends every session, including the current one | R-046 |
 
 ### Decided by the user on 2026-12-29
-Source: a question dialog with the answer "Accept all". The coordinator passed it to this stage, and each proposal records it in its decision table. **It is not a gate approval.** The six rows "Gaps closed in any case" of `openspec/changes/outage-and-lifecycle-rules/proposal.md` §2 were not put to the user and are not part of it.
+Source: a question dialog with the answer "Accept all". The coordinator passed it to this stage, and each proposal records it in its decision table. **It is not a gate approval.** The last three rows come from two later answers of the same day, "yes to both" and a second dialog.
 
 | Item | What was decided | Requirements |
 |---|---|---|
 | RF-1 to RF-4 (`outage-and-lifecycle-rules`) | Tests before a pause, daily totals, worker gaps of more than 10 seconds (this includes A-SP2), wall-clock deadline of a deletion | R-031 to R-033, R-039, R-040, R-042 |
 | IF-1 to IF-8 (`implementation-findings-m0`) | Among others: the sync stops when the GitHub App has more than the four read permissions; no request can fill the memory of `web`; the number on an error page is in the log | R-003, R-012, R-042, R-044, NR-009, NR-011 |
 | Rows A, B, E, F and DG-1 to DG-6 (`document-gaps-m0`) | Details as they are built, technical rules, and six choices: form of dates, no HTTP number in sync errors, progress only for runs the owner starts, separate limits for IPv4 and IPv6, wide tables scroll in their own box, new writes wait behind a waiting deletion | R-003, R-008, R-018, R-021, R-031, R-034, R-039, R-040, R-044, R-046, NR-008 to NR-010, NR-012, NR-013, NR-016, NR-018, NR-019, NR-023 |
+| Gaps closed in any case, and the wording of the decided part (`outage-and-lifecycle-rules` §2) | Six rules on pauses, locks and statuses; the wording for `outage_partial`, the two freshness counters and "Sign out everywhere"; the totals of a day are complete when `totals_done` exists | R-032, R-033, R-039, R-042, R-043, R-045, R-046 |
+| Page for other accounts (`decisions-2026-12-29`) | No link besides the button; the button makes GitHub show its account picker | R-002 |
+| Tokens and the full pass (`decisions-2026-12-29`) | A token with wrong permissions: nothing is stored, the connection error of the last sync shows, no new status, no failure of the app. "Delete all data" during a pause: the token is dropped and not revoked. `last_full_sync_at` is the start of the pass | R-003, R-031, R-039 |
 
 ### Not confirmed by the user
 These are assumptions or open risks. Work continues on them, and the user can change any of them. **None of them is approved or accepted.**
@@ -161,8 +164,8 @@ Every PRD requirement and its tasks:
 
 | PRD | Requirements | Tasks |
 |---|---|---|
-| FR-1 | R-001, R-002 | T-020, T-029, T-030, T-122, T-136 |
-| FR-2 | R-003, R-004 | T-042, T-047, T-053, T-058, T-059, T-060, T-061, T-062, T-101, T-122, T-133, T-134, T-136, T-154, T-167 |
+| FR-1 | R-001, R-002 | T-020, T-029, T-030, T-122, T-136, T-171 |
+| FR-2 | R-003, R-004 | T-042, T-047, T-053, T-058, T-059, T-060, T-061, T-062, T-099, T-101, T-122, T-133, T-134, T-136, T-154, T-157, T-167 |
 | FR-3 | R-004, R-005, R-006 | T-054, T-058, T-060, T-061, T-062, T-063, T-065, T-067, T-068, T-099, T-117, T-122, T-133, T-136, T-167 |
 | FR-4 | R-006, R-007, R-008, R-009, R-044 | T-034, T-052, T-058, T-060, T-064, T-066, T-067, T-068, T-074, T-077, T-078, T-089, T-105, T-106, T-107, T-108, T-117, T-122, T-124 |
 | FR-5 | R-010 | T-048, T-071, T-073, T-074, T-075, T-123, T-149 |
@@ -191,7 +194,7 @@ Every PRD requirement and its tasks:
 | FR-28 | R-038, R-039, R-040, R-046 | T-028, T-029, T-030, T-031, T-103, T-109, T-110, T-111, T-112, T-113, T-117, T-118, T-122, T-154, T-155, T-159, T-169 |
 | FR-29 | R-041, R-045 | T-004, T-035, T-047, T-103, T-104, T-124, T-126 |
 | FR-30 | R-042, R-043 | T-029, T-045, T-047, T-053, T-054, T-058, T-060, T-073, T-095, T-113, T-114, T-115, T-116, T-122, T-123, T-124, T-125, T-133 |
-| NFR-1 | R-028, NR-002, NR-003 | T-024, T-030, T-093, T-094, T-095, T-098, T-124, T-128, T-129 |
+| NFR-1 | R-028, NR-002, NR-003 | T-024, T-030, T-093, T-094, T-095, T-098, T-124, T-128, T-129, T-171 |
 | NFR-2 | R-010, R-039, R-040, NR-004 | T-024, T-027, T-029, T-031, T-048, T-066, T-071, T-073, T-074, T-075, T-094, T-103, T-109, T-110, T-111, T-113, T-117, T-118, T-122, T-123, T-129, T-131, T-149, T-159, T-169 |
 | NFR-3 | R-031, R-032, R-037, NR-005 | T-021, T-032, T-043, T-044, T-045, T-046, T-047, T-053, T-055, T-057, T-065, T-071, T-099, T-100, T-103, T-130, T-131, T-136, T-150, T-153, T-156, T-157, T-169 |
 | NFR-4 | R-014, R-026, R-041, R-044, NR-001, NR-025 | T-002, T-004, T-005, T-006, T-007, T-008, T-009, T-023, T-034, T-035, T-036, T-072, T-073, T-088, T-091, T-104, T-106, T-107, T-108, T-123, T-124, T-126, T-128, T-137, T-142, T-143, T-144, T-145, T-146, T-164, T-170 |
@@ -260,6 +263,14 @@ Scenario: Another account signs in
   Then no row is written to `sessions`
   And S0b shows "This DevBoard belongs to another account" and "You signed in as @login. Only the instance owner can use it."
   And focus is on the page heading
+
+Scenario: Choosing another account
+  When the button on S0b is used
+  Then GitHub is asked to show its account picker
+  And the ordinary sign-in on S0 does not ask for it
+
+Scenario: No way to the owner
+  Then the button is the only link on S0b, and no address of a repository is on the page
 
 Scenario: Someone takes over the owner's old login name
   Given an account with the owner's former login and a different numeric ID
@@ -333,7 +344,9 @@ Scenario: A change waits for the owner
 Scenario: The token answer lists write access
   Given the token answer lists a permission with `write`
   When the worker requests a token
-  Then the token is discarded, sync stops, and S1, S5 and S6 show a connection error with a link to the App settings
+  Then the token is discarded, and the sync that asked for it stores nothing of what it read and counts as no failure of its app
+  And S1, S5 and S6 show the connection error of the last sync with a link to the App settings, until a sync succeeds
+  And the connection keeps its status
 
 Scenario: Return from GitHub without a session
   When `/github/setup` is opened without a session
@@ -2052,7 +2065,13 @@ Scenario: A full instance
   And if it takes more than 15 seconds, the `TRUNCATE` variant of ADR-0007 is used and the same tests pass with it
 
 Scenario: The worker forgets its token
-  Then within one tick the worker revokes the installation token and drops its memory
+  Then within one tick the worker drops the installation token from its memory and revokes it at GitHub
+
+Scenario: The token during a pause
+  Given GitHub has asked for a pause because of its rate limit
+  When everything is deleted
+  Then within one tick the token is gone from the memory of the worker, and no request leaves
+  And it is not revoked: it is read-only and ends by itself within an hour
 
 Scenario: A sign-in that finishes after the deletion
   Given the owner's sign-in waits for the lock on `instance_state` while the deletion runs

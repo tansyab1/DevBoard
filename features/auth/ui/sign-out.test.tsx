@@ -13,6 +13,9 @@ vi.mock("@/lib/leave-owner-pages", () => ({ leaveOwnerPages }));
 
 const answers = vi.fn<typeof fetch>();
 beforeEach(() => {
+  // Sonner removes a dismissed toast in a timer that nothing can clear, not even unmounting. A real one
+  // could fire after the file has ended, without a `window`. The time still passes by itself.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   answers.mockReset();
   vi.stubGlobal("fetch", answers);
   vi.stubGlobal("matchMedia", () => ({
@@ -24,6 +27,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => toast.dismiss());
   cleanup();
+  // Drops the timers that are left.
+  vi.useRealTimers();
 });
 
 const Example = () => {

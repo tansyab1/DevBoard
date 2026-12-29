@@ -60,7 +60,8 @@ const WAYS: Readonly<Record<Purpose, readonly Way[]>> = {
   enrich: [shared(WEBHOOK_CAP)],
   manual: [shared(CAP)],
   import: [shared(CAP)],
-  revoke: [shared(CAP)],
+  // The token must be gone within one tick (R-039). It is one request.
+  revoke: [{ cap: CAP, leavesReserve: false }],
   star_history: [{ cap: STAR_CAP, bucket: "starTokens", leavesReserve: true }],
   // Other work must not hold up a revoked access, nor the end of an outage.
   reconcile: [shared(CAP), SCHEDULED],
@@ -76,6 +77,15 @@ export const newRow = (now: number): LimitRow => ({
   starTokens: 0,
   refilledAt: now,
 });
+
+/**
+ * When the pause of a row ends. A row is never changed before its last change, so if it is, the clock was
+ * set back. Then no more is left than was left at that change.
+ */
+export const pauseEnd = (
+  { blockedUntil, refilledAt }: Pick<LimitRow, "blockedUntil" | "refilledAt">,
+  now: number,
+): number => blockedUntil - Math.max(0, refilledAt - now);
 
 const capacityOf = (limit: number, bucket: Bucket): number =>
   (limit * SHARES[bucket] * BUCKET_MS) / HOUR;
@@ -97,6 +107,7 @@ export function refreshed(row: LimitRow, now: number): LimitRow {
     resetAt: hasEnded ? now + HOUR : Math.min(row.resetAt, now + HOUR),
     scheduledTokens: fill("scheduledTokens"),
     starTokens: fill("starTokens"),
+    blockedUntil: Math.max(0, pauseEnd(row, now)),
     refilledAt: now,
   };
 }
@@ -165,7 +176,12 @@ function giveBack(row: LimitRow, { cost, bucket, tokens, resetAt }: Payment): Li
   return { ...row, used, [bucket]: held };
 }
 
-/** Keeps the larger count, because the numbers of GitHub vary by region. */
+/**
+ * Keeps the larger count, because the numbers of GitHub vary by region.
+ *
+ * GitHub's number does not yet have the requests that are on their way. If others have used the limit too,
+ * these come on top, so near the cap it can be passed by as many as run at once.
+ */
 function withNumbers(row: LimitRow, numbers: LimitNumbers, now: number): LimitRow {
   // A late answer about an hour that is over says nothing about this one.
   if (numbers.resetAt <= now) return row;

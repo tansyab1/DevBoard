@@ -112,9 +112,10 @@ describe("after 30 minutes of outage_partial every visible app is in the error s
     expect(statesAt(at(500), [pause({ endedAt: at(29) })])).toEqual([null, null, null]);
   });
 
-  test("a new short pause does not hide the long one before it", () => {
+  test("a new short pause does not hide the long one before it, in any order", () => {
     const pauses = [pause({ endedAt: at(40) }), pause({ startedAt: at(41) })];
     expect(syncErrorState(facts(), pauses, at(42))).toEqual(UNAVAILABLE);
+    expect(syncErrorState(facts(), pauses.toReversed(), at(42))).toEqual(UNAVAILABLE);
   });
 });
 

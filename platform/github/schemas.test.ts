@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { readLimitNumbers, readNextPage, readRequestId } from "./schemas";
+import { readLimitNumbers, readNextPage, readRateLimitHit, readRequestId } from "./schemas";
 
 const NOW = 1_798_545_600_000;
 const NUMBERS = {
@@ -33,6 +33,34 @@ describe("the numbers of the limit", () => {
 test("a reset is never later than a day from now", () => {
   const headers = new Headers({ ...NUMBERS, "x-ratelimit-reset": "999999999999" });
   expect(readLimitNumbers(headers, "rest", 0)?.resetAt).toBe(86_400_000);
+});
+
+describe("the reset, with the clock of DevBoard", () => {
+  const MINUTE = 60_000;
+  const RESET = 1_798_549_200_000;
+  /** The answer left GitHub 50 minutes before the reset. */
+  const date = new Date(RESET - 50 * MINUTE).toUTCString();
+  const resetOf = (headers: Record<string, string>, now: number) => {
+    const all = new Headers({ ...NUMBERS, "x-ratelimit-remaining": "0", ...headers });
+    const hit = readRateLimitHit({ status: 403, headers: all }, {}, now);
+    const numbers = readLimitNumbers(all, "rest", now);
+    expect(hit?.retryAt).toBe(numbers?.resetAt);
+    return numbers?.resetAt;
+  };
+
+  test.each([0, 10 * MINUTE, -10 * MINUTE, 86_400_000])("%d ms fast", (fast) => {
+    const now = RESET - 50 * MINUTE + fast;
+    expect(resetOf({ date }, now)).toBe(now + 50 * MINUTE);
+  });
+
+  test.each([
+    ["none", {}],
+    ["no date", { date: "soon" }],
+    ["one far from the reset", { date: new Date(RESET - 62 * MINUTE).toUTCString() }],
+    ["one long after it", { date: new Date(RESET + 62 * MINUTE).toUTCString() }],
+  ])("the time of GitHub is taken as it is with %s", (_name, headers) => {
+    expect(resetOf(headers, NOW)).toBe(RESET);
+  });
 });
 
 describe("the next page", () => {

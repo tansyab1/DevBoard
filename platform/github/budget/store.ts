@@ -1,4 +1,4 @@
-import { eq, max } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Database } from "@/platform/db";
 import {
   readInstanceState,
@@ -10,13 +10,16 @@ import { rateLimitState } from "@/platform/db/schema";
 import type { RateLimitResource } from "@/platform/metrics/labels";
 import type { LimitRow } from "./shares";
 
+/** What a row says about a pause. */
+export type StoredPause = Pick<LimitRow, "blockedUntil" | "refilledAt">;
+
 /**
- * Works out the new row, and an answer for the caller. `blockedUntil` is the later pause of the two rows,
- * or 0, because a pause is for every request.
+ * Works out the new row, and an answer for the caller. `pauses` has those of both rows, because a pause is
+ * for every request.
  */
 export type Change<T> = (
   row: LimitRow,
-  blockedUntil: number,
+  pauses: readonly StoredPause[],
 ) => { readonly row: LimitRow; readonly value: T };
 
 export interface ChangeOptions {
@@ -29,6 +32,7 @@ export interface ChangeOptions {
 
 export interface LimitStore {
   readonly generation: () => Promise<number>;
+  readonly pauses: () => Promise<readonly StoredPause[]>;
   /**
    * Changes of a row run one after the other, also those of two processes. `refused`: all data was deleted,
    * and nothing was stored.
@@ -37,7 +41,7 @@ export interface LimitStore {
 }
 
 const toDate = (time: number): Date | null => (time === 0 ? null : new Date(time));
-const toTime = (date: Date | null | undefined): number => date?.getTime() ?? 0;
+const toTime = (date: Date | null): number => date?.getTime() ?? 0;
 
 const toColumns = (row: LimitRow) => ({
   ...row,
@@ -83,17 +87,24 @@ async function insertRow(
   return (await lockRow(transaction, resource)) as LimitRow;
 }
 
+async function readPauses(database: Pick<Database, "select">): Promise<readonly StoredPause[]> {
+  const { blockedUntil, refilledAt } = rateLimitState;
+  const rows = await database.select({ blockedUntil, refilledAt }).from(rateLimitState);
+  return rows.map((row) => ({
+    blockedUntil: toTime(row.blockedUntil),
+    refilledAt: row.refilledAt.getTime(),
+  }));
+}
+
 /** `rate_limit_state` (plan.md §4.2). */
 export const createStore = (database: Database): LimitStore => ({
   generation: async () => (await readInstanceState(database)).dataGeneration,
+  pauses: () => readPauses(database),
   change: ({ resource, generation, first }, change) =>
     writeWithLock(database, { lock: "key share", generation }, async (transaction) => {
       const stored =
         (await lockRow(transaction, resource)) ?? (await insertRow(transaction, resource, first));
-      const [pause] = await transaction
-        .select({ until: max(rateLimitState.blockedUntil) })
-        .from(rateLimitState);
-      const { row, value } = change(stored, toTime(pause?.until));
+      const { row, value } = change(stored, await readPauses(transaction));
       await transaction
         .update(rateLimitState)
         .set(toColumns(row))

@@ -9,6 +9,7 @@ import type {
   RequestInfo,
   Reservation,
 } from "../gateway";
+import type { RateLimitHit } from "../schemas";
 import { createPace } from "./pace";
 import { createPause } from "./pause";
 import {
@@ -21,28 +22,41 @@ import {
   type LimitRow,
   type Payment,
 } from "./shares";
-import type { LimitStore } from "./store";
+import type { Change, LimitStore } from "./store";
 
 export interface BudgetOptions extends Pick<PartOptions, "clock" | "log" | "onResume"> {
   readonly pauses: PauseRecorder;
   readonly store: LimitStore;
-  /** Never fails. */
-  readonly record: (event: UsageEvent, generation: number) => Promise<unknown>;
+  /** `false`: the event was not stored, or all data was deleted meanwhile. */
+  readonly record: (event: UsageEvent, generation: number) => Promise<boolean>;
 }
 
-/** What a request that may leave has taken. */
-interface Grant {
+type Refusal = Extract<Reservation, { isGranted: false }>;
+
+interface Target {
   readonly resource: RateLimitResource;
-  readonly payment: Payment;
+  /** Of the data when the request started. */
   readonly generation: number;
 }
+/** What a request that may leave has taken. */
+interface Grant extends Target {
+  readonly payment: Payment;
+}
 
-/** After "Delete all data", only these may leave. Nothing about them is stored then. */
-const isAllowedAfterDeletion = ({ purpose, cost }: RequestInfo): boolean =>
+type RowChange<T extends { readonly row: LimitRow }> = (...stored: Parameters<Change<T>>) => T;
+
+/** After "Delete all data", only these leave: one gives the token back, the others cost nothing. */
+const leavesAfterDeletion = ({ purpose, cost }: RequestInfo): boolean =>
   purpose === "revoke" || cost === 0;
 
+const refusedUntil = (until: number): Refusal => ({
+  isGranted: false,
+  reason: "rate_limit",
+  expectedAt: new Date(until),
+});
+
 /** The budget over any store. `index.ts` connects it with the database. */
-export function createBudgetOn(options: BudgetOptions): Budget {
+export function createBudgetOn(options: BudgetOptions): Required<Budget> {
   const { clock, log, store, record } = options;
   const pace = createPace(clock);
   const pause = createPause(options);
@@ -56,12 +70,12 @@ export function createBudgetOn(options: BudgetOptions): Budget {
 
   /** `undefined`: all data was deleted, and nothing was stored. */
   async function change<T extends { readonly row: LimitRow }>(
-    { resource, generation }: Pick<Grant, "resource" | "generation">,
-    work: (row: LimitRow, blockedUntil: number) => T,
+    { resource, generation }: Target,
+    work: RowChange<T>,
   ): Promise<T | undefined> {
     const target = { resource, generation, first: firstRow(resource) };
-    const result = await store.change(target, (row, blockedUntil) => {
-      const value = work(row, blockedUntil);
+    const result = await store.change(target, (...stored) => {
+      const value = work(...stored);
       return { row: value.row, value };
     });
     if (result.outcome === "refused") return undefined;
@@ -71,100 +85,143 @@ export function createBudgetOn(options: BudgetOptions): Budget {
 
   function changeInMemory<T extends { readonly row: LimitRow }>(
     resource: RateLimitResource,
-    work: (row: LimitRow, blockedUntil: number) => T,
+    work: RowChange<T>,
   ): T {
-    const value = work(firstRow(resource), 0);
+    const value = work(firstRow(resource), []);
     remembered.set(resource, value.row);
     return value;
   }
 
-  /** Counts what a request has cost in the end, and how long GitHub wants to hear nothing. */
-  async function count(grant: Grant, outcome: Outcome, until: number): Promise<void> {
-    const { resource, payment } = grant;
-    const work = (row: LimitRow) => {
-      const now = clock.now();
-      return { row: blocked(settled(refreshed(row, now), payment, outcome, now), until) };
-    };
+  async function count(
+    target: Target,
+    work: RowChange<{ row: LimitRow }>,
+  ): Promise<"stored" | "deleted" | "failed"> {
     try {
-      if (!(await change(grant, work))) changeInMemory(resource, work);
+      if (await change(target, work)) return "stored";
+      changeInMemory(target.resource, work);
+      return "deleted";
     } catch (error) {
       // What was reserved stays counted, so the count is rather too high than too low.
+      const { resource } = target;
       log.error("What a request to GitHub has cost is not stored", { resource }, error);
-      if (until === 0) return;
-      // A restart must not forget the pause. Written twice, it is the same.
-      storeLater(async () => {
-        await change(grant, (row) => ({ row: blocked(row, until) }));
-      });
+      return "failed";
     }
+  }
+
+  const settledRow = (row: LimitRow, payment: Payment, outcome: Outcome): LimitRow => {
+    const now = clock.now();
+    return settled(refreshed(row, now), payment, outcome, now);
+  };
+  const giveBack = ({ payment, ...target }: Grant) =>
+    count(target, (row) => ({ row: settledRow(row, payment, { isSent: false }) }));
+
+  /** Stores the pause and its event, and what the request has cost if it was counted. */
+  async function meetLimit(
+    target: Target,
+    hit: RateLimitHit,
+    hitsBefore: number,
+    cost: (row: LimitRow) => LimitRow,
+  ): Promise<void> {
+    // In memory first, so that nothing leaves while the database works.
+    const { until, isNew } = pause.hit(hit, hitsBefore);
+    const { resource, generation } = target;
+    const fields = { resource, kind: hit.kind };
+    const isRecorded = async () =>
+      !isNew || (await record({ name: "rate_limit_hit", fields }, generation));
+
+    let result = await count(target, (row) => ({ row: blocked(cost(row), until) }));
+    if (result === "deleted" || (result === "stored" && (await isRecorded()))) return;
+    // A restart must not forget the pause. What is stored is not stored again.
+    storeLater(async () => {
+      const isBlocked = result === "stored";
+      // The end as it is now: the clock can have been set back meanwhile.
+      const end = pause.activeUntil() ?? 0;
+      const isKept = await change(target, (row) => ({ row: isBlocked ? row : blocked(row, end) }));
+      // After "Delete all data" there is nothing left to store.
+      if (!isKept) return;
+      result = "stored";
+      if (!(await isRecorded())) throw new Error("The usage event of a limit is not stored");
+    });
   }
 
   async function settle(grant: Grant, hitsBefore: number, outcome: Outcome): Promise<void> {
+    const { payment, ...target } = grant;
+    const cost = (row: LimitRow) => settledRow(row, payment, outcome);
     const hit = outcome.isSent ? outcome.hit : null;
-    if (!hit) {
-      pause.answered(outcome, hitsBefore);
-      return count(grant, outcome, 0);
-    }
-    // In memory first, so that nothing leaves while the database works.
-    const { until, isNew } = pause.hit(hit, hitsBefore);
-    await count(grant, outcome, until);
-    if (!isNew) return;
-    const fields = { resource: grant.resource, kind: hit.kind };
-    await record({ name: "rate_limit_hit", fields }, grant.generation);
+    if (hit) return meetLimit(target, hit, hitsBefore, cost);
+    pause.answered(outcome, hitsBefore);
+    await count(target, (row) => ({ row: cost(row) }));
   }
 
-  const refusedUntil = (until: number): Reservation => ({
-    isGranted: false,
-    reason: "rate_limit",
-    expectedAt: new Date(until),
-  });
-
   /** Takes the cost from the budget, or says why it cannot. */
-  async function take(request: RequestInfo): Promise<Grant | Reservation> {
+  async function take(request: RequestInfo): Promise<Grant | Refusal> {
     const activeUntil = pause.activeUntil();
     if (activeUntil !== undefined) return refusedUntil(activeUntil);
     const { resource } = request;
-    const generation = await store.generation();
-    const work = (
-      stored: LimitRow,
-      blockedUntil: number,
-    ): Decision | { readonly row: LimitRow; readonly blockedUntil: number } => {
+    const target = { resource, generation: await store.generation() };
+    const work: RowChange<Decision | { row: LimitRow; pausedUntil: number }> = (stored, pauses) => {
       const now = clock.now();
+      pause.found(pauses);
+      const pausedUntil = pause.activeUntil();
       const row = refreshed(stored, now);
-      return blockedUntil > now ? { row, blockedUntil } : pay(row, request, now);
+      if (pausedUntil !== undefined) return { row, pausedUntil };
+      // The pause is over, also if the clock was set back and the row says otherwise.
+      return pay({ ...row, blockedUntil: Math.min(row.blockedUntil, now) }, request, now);
     };
-    let answer = await change({ resource, generation }, work);
+    let answer = await change(target, work);
     if (!answer) {
-      if (!isAllowedAfterDeletion(request)) return { isGranted: false, reason: "budget" };
+      if (!leavesAfterDeletion(request)) return { isGranted: false, reason: "budget" };
       answer = changeInMemory(resource, work);
     }
-    if ("blockedUntil" in answer) {
-      pause.found(answer.blockedUntil);
-      return refusedUntil(answer.blockedUntil);
-    }
-    if (answer.payment) return { resource, generation, payment: answer.payment };
+    if ("pausedUntil" in answer) return refusedUntil(answer.pausedUntil);
+    if (answer.payment) return { ...target, payment: answer.payment };
     return { isGranted: false, reason: "budget", expectedAt: new Date(answer.expectedAt) };
+  }
+
+  /** The database cannot be stopped, so what it still grants after the signal is given back. */
+  function takeUntil(request: RequestInfo, signal: AbortSignal): Promise<Grant | Refusal> {
+    return new Promise((resolve, reject) => {
+      let hasLeft = false;
+      const leave = () => {
+        hasLeft = true;
+        reject(signal.reason as Error);
+      };
+      signal.addEventListener("abort", leave, { once: true });
+      const end = (work: () => void, workAfter: () => void) => {
+        signal.removeEventListener("abort", leave);
+        (hasLeft ? workAfter : work)();
+      };
+      take(request).then(
+        (answer) =>
+          end(
+            () => resolve(answer),
+            () => void ("payment" in answer && giveBack(answer)),
+          ),
+        (error: Error) =>
+          end(
+            () => reject(error),
+            () => log.warn("A reservation that nobody waits for has failed", {}, error),
+          ),
+      );
+    });
   }
 
   async function reserve(request: RequestInfo, signal?: AbortSignal): Promise<Reservation> {
     const endTurn = await pace.takeTurn(request.purpose, signal);
     let isGranted = false;
     try {
-      const grant = await take(request);
+      const grant = await (signal ? takeUntil(request, signal) : take(request));
       if ("isGranted" in grant) return grant;
-      const giveBack = () => count(grant, { isSent: false }, 0);
       try {
-        signal?.throwIfAborted();
-        await pace.space(signal);
+        await pace.space(request.purpose, signal);
       } catch (error) {
-        await giveBack();
-        // The clock may fail with an error of its own.
-        signal?.throwIfAborted();
+        await giveBack(grant);
         throw error;
       }
       // Another request may have run into a limit meanwhile.
       const activeUntil = pause.activeUntil();
       if (activeUntil !== undefined) {
-        await giveBack();
+        await giveBack(grant);
         return refusedUntil(activeUntil);
       }
       isGranted = true;
@@ -181,5 +238,18 @@ export function createBudgetOn(options: BudgetOptions): Budget {
     }
   }
 
-  return { reserve };
+  return {
+    reserve,
+    async admitToken() {
+      if (pause.activeUntil() === undefined) pause.found(await store.pauses());
+      const activeUntil = pause.activeUntil();
+      if (activeUntil !== undefined) return refusedUntil(activeUntil);
+      const target = { resource: "rest", generation: await store.generation() } as const;
+      const hits = pause.hits();
+      return {
+        isGranted: true,
+        hitLimit: (hit) => meetLimit(target, hit, hits, (row) => refreshed(row, clock.now())),
+      };
+    },
+  };
 }

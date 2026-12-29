@@ -15,7 +15,7 @@ export type SyncEnd =
   | { readonly kind: "paused" }
   /** DevBoard's own budget had no room. */
   | { readonly kind: "no_room" }
-  /** The connection gave no token that may be used: every `TokenError`. */
+  /** The connection gave no token that may be used: every `TokenError`, and `token_refused`. */
   | { readonly kind: "no_token" };
 
 /** The new values of the app. */
@@ -48,7 +48,8 @@ export function nextAttempt(sync: {
       return { consecutiveFailures, nextSyncAt: nextSlot };
     case "no_token":
       // Approved for a token with wrong permissions (S-3). Without the slot, every tick would try again.
-      // Whether a refused request for a token (401) counts for the app is open, and is decided here only.
+      // A token that GitHub refuses (401) is not the fault of the app either (question N): the gateway's
+      // `token_refused` and every `TokenError` are handed over as `no_token`.
       return { consecutiveFailures, nextSyncAt: nextSlot };
   }
 }

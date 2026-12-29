@@ -7,6 +7,8 @@ const SECOND = 1_000;
  * resets within one hour, and a day leaves room for a secondary limit and for a clock that is wrong.
  */
 const LONGEST_PAUSE_MS = 24 * 60 * 60 * SECOND;
+/** The hourly limit resets within one hour. The minute is room for the seconds that both times leave out. */
+const LONGEST_HOUR_MS = 61 * 60 * SECOND;
 const FORBIDDEN = 403;
 const TOO_MANY_REQUESTS = 429;
 
@@ -52,7 +54,7 @@ export interface LimitNumbers {
   readonly limit: number;
   readonly used: number;
   readonly remaining: number;
-  /** The date in milliseconds. */
+  /** The date in milliseconds, by DevBoard's clock. */
   readonly resetAt: number;
 }
 
@@ -73,6 +75,20 @@ function readNumber(headers: Headers, name: string): number | null {
   return /^\d{1,12}$/.test(text) ? Number(text) : null;
 }
 
+/**
+ * When the limit resets, in the time of DevBoard's clock, or `null` if the answer does not say. GitHub gives
+ * the time of its own clock, so what counts is how long it is after the `date` of the same answer. With a
+ * clock that is fast or slow, the hour would otherwise end early or late.
+ *
+ * Without a `date`, or with one more than about an hour from the reset, the reset is taken as it stands.
+ */
+function readReset(headers: Headers, now: number): number | null {
+  const reset = readNumber(headers, "x-ratelimit-reset");
+  if (reset === null) return null;
+  const left = reset * SECOND - Date.parse(headers.get("date") ?? "");
+  return notTooLate(Math.abs(left) <= LONGEST_HOUR_MS ? now + left : reset * SECOND, now);
+}
+
 const notTooLate = (time: number, now: number): number => Math.min(time, now + LONGEST_PAUSE_MS);
 
 /** `null` if a number is missing, or if they are those of another limit. */
@@ -85,9 +101,9 @@ export function readLimitNumbers(
   const limit = readNumber(headers, "x-ratelimit-limit");
   const used = readNumber(headers, "x-ratelimit-used");
   const remaining = readNumber(headers, "x-ratelimit-remaining");
-  const reset = readNumber(headers, "x-ratelimit-reset");
-  if (limit === null || used === null || remaining === null || reset === null) return null;
-  return { limit, used, remaining, resetAt: notTooLate(reset * SECOND, now) };
+  const resetAt = readReset(headers, now);
+  if (limit === null || used === null || remaining === null || resetAt === null) return null;
+  return { limit, used, remaining, resetAt };
 }
 
 /**
@@ -119,10 +135,9 @@ export function readRateLimitHit(
   if (retryAfter !== null)
     return { kind: "secondary", retryAt: notTooLate(now + retryAfter * SECOND, now) };
   if (!isUsedUp) return { kind: "secondary", retryAt: null };
-  const reset = readNumber(headers, "x-ratelimit-reset");
   return {
     kind: texts.some((text) => /secondary/i.test(text)) ? "secondary" : "primary",
-    retryAt: reset === null ? null : notTooLate(reset * SECOND, now),
+    retryAt: readReset(headers, now),
   };
 }
 

@@ -13,10 +13,8 @@ import { ALLOWED, ID_PREFIX } from "./allow-list";
 import type { RepositoryFile } from "./links";
 import type { MarkdownResult } from "./result";
 import { rewrite } from "./rewrite";
+import { MAX_HTML_BYTES } from "./thread";
 
-const MB = 1_024 * 1_024;
-/** A small source can repeat one long address many times. No document of 1 MB needs more than this. */
-export const MAX_HTML_BYTES = 5 * MB;
 const SCOPE_LENGTH = 12;
 
 /** The steps of ADR-0006, in its order. Sanitising stays the last one that touches the tree. */

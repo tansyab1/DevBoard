@@ -1,10 +1,11 @@
 import { sql } from "drizzle-orm";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { runCommand } from "@/db/migrate";
 import { isSchemaCurrent, openDatabase, type Database } from "@/platform/db";
 import { MIGRATION_NAMES } from "@/platform/db/migration-names";
@@ -48,6 +49,18 @@ async function answer(database: Database, statement: ReturnType<typeof sql>): Pr
     return ((error as Error).cause as { code?: unknown }).code;
   }
 }
+
+test("the connection of a migration notices a silent network, because it has no other limit", async () => {
+  const database = await emptyDatabase();
+  const keepAlive = vi.spyOn(Socket.prototype, "setKeepAlive");
+  migration("0001_things", "CREATE TABLE things (id int);", "DROP TABLE things;");
+  await up(database);
+  await down(database);
+  expect(keepAlive.mock.calls).toEqual([
+    [true, 30_000],
+    [true, 30_000],
+  ]);
+});
 
 describe("the migrations of DevBoard", () => {
   test("up, down, up gives the same schema", async () => {

@@ -2,8 +2,6 @@
 
 import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 
-const START = "/auth/github/start";
-
 /** A new tab, a new window or a download. This page then stays as it is. */
 const opensElsewhere = (event: MouseEvent) =>
   event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
@@ -16,10 +14,12 @@ const opensElsewhere = (event: MouseEvent) =>
  * names to the browser, and the page would miss its limit for JavaScript (NR-003).
  */
 export function GithubLink({
+  href,
   className,
   children,
   pending,
 }: {
+  href: string;
   className: string;
   children: ReactNode;
   /** Takes the place of `children` from the press until the browser has left. */
@@ -43,7 +43,7 @@ export function GithubLink({
 
   return (
     <a
-      href={START}
+      href={href}
       data-slot="button"
       aria-busy={isLeaving || undefined}
       aria-disabled={isLeaving || undefined}

@@ -141,7 +141,10 @@ async function whileStoring(
 
 describe("what a sync stores", () => {
   test("the start gives the app, the generations and the time of the database", async () => {
-    const times = { lastSyncedAt: at("01T10:00:00"), lastFullSyncAt: at("01T09:00:00") };
+    const times = {
+      ...{ lastSyncedAt: at("01T10:00:00"), lastFullSyncAt: at("01T09:00:00") },
+      lastAttemptAt: at("01T11:00:00"),
+    };
     const { database, app, owner, appId } = await oneApp({ ...times, syncGeneration: 4 });
     await setValidators(database, appId, "issues");
     const query = sql<number>`(extract(epoch from clock_timestamp()) * 1000)::float8`;

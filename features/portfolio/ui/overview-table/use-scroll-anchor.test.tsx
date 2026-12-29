@@ -138,6 +138,17 @@ describe("useScrollAnchor", () => {
       expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 56, behavior: "instant" });
     });
 
+    it("scrolls along with a row that is added above, whatever happens below", async () => {
+      rows()[0]?.before(document.createElement("li"));
+      rows()
+        .at(-1)
+        ?.after(rows().at(-2) ?? "");
+      layOut();
+      await settled();
+
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 50, behavior: "instant" });
+    });
+
     it.each([
       ["at the start", 0],
       ["next to the row in sight", 2],

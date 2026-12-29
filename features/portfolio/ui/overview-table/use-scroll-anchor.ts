@@ -47,13 +47,14 @@ interface Anchor {
   readonly order: readonly Element[];
 }
 
-/** How far the row was pushed. In a new order it has moved itself, and the page must not go after it. */
+/**
+ * How far the row was pushed. If other rows than before stand above it, it has moved itself, and the page must
+ * not go after it. New rows and rows that are gone do not count, nor does what happens below.
+ */
 function moveOf({ row, top, order }: Anchor, now: readonly Element[]): number {
+  if (!now.includes(row)) return 0;
   const [before, after] = [new Set(order), new Set(now)];
-  if (!after.has(row)) return 0;
-  const stayed = now.filter((each) => before.has(each));
-  const isSameOrder = order
-    .filter((each) => after.has(each))
-    .every((each, i) => each === stayed[i]);
-  return isSameOrder ? row.getBoundingClientRect().top - top : 0;
+  const above = order.slice(0, order.indexOf(row)).filter((each) => after.has(each));
+  const aboveNow = now.slice(0, now.indexOf(row)).filter((each) => before.has(each));
+  return above.length === aboveNow.length ? row.getBoundingClientRect().top - top : 0;
 }

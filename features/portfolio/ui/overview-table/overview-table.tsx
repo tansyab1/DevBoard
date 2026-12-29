@@ -79,7 +79,10 @@ const allRows = (apps: readonly OverviewApp[]): Places => ({
   after: 0,
 });
 
-/** A long list until its part is there. It has the height of all rows, so nothing jumps. */
+/**
+ * A long list until its part is there. It has the height of all rows, so nothing jumps. A reader who scrolls
+ * past the first rows in that time sees an empty place, for 3 seconds at most (`use-row-window-part.ts`).
+ */
 function firstPlaces(apps: readonly OverviewApp[], focused: number): Places {
   const heightOf = (from: number, to: number) =>
     apps.slice(from, to).reduce((sum, app) => sum + likelyHeightOf(app), 0);

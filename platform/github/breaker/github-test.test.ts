@@ -33,6 +33,7 @@ beforeEach(() => {
 });
 
 test("if every healthy app waits for the test itself, their own failures decide", async () => {
+  apps = [appOf(1), appOf(2), appOf(3)];
   const result = await testFirst(options, request, () => apps);
   expect(result.isAnswered).toBe(false);
   expect(ask).not.toHaveBeenCalled();
@@ -43,10 +44,10 @@ test("during a pause, rate_limit decides when the only healthy app cannot be ask
   apps = [appOf(1)];
   askRateLimit.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
 
-  await expect(testAgain(options, request)).resolves.toEqual({ isAnswered: true });
+  await expect(testAgain(options, request, [])).resolves.toEqual({ isAnswered: true });
   expect(onProblem).not.toHaveBeenCalled();
 
-  await expect(testAgain(options, request)).resolves.toEqual({
+  await expect(testAgain(options, request, [])).resolves.toEqual({
     isAnswered: false,
     isRateLimitAnswered: false,
   });
@@ -56,7 +57,7 @@ test("during a pause, rate_limit decides when the only healthy app cannot be ask
 test("during a pause, one app that gave no answer makes the test a failed one", async () => {
   ask.mockResolvedValueOnce(false);
   // Not asked yet, so the breaker asks for the kind of the pause.
-  await expect(testAgain(options, request)).resolves.toEqual({
+  await expect(testAgain(options, request, [])).resolves.toEqual({
     isAnswered: false,
     isRateLimitAnswered: undefined,
   });
@@ -67,12 +68,12 @@ test("during a pause, one app that gave no answer makes the test a failed one", 
 test("if the apps cannot be read, rate_limit does not stand for them", async () => {
   const unread = { ...options, probe: { ...probe, apps: () => Promise.reject(problem) } };
   askRateLimit.mockResolvedValue(true);
-  await expect(testAgain(unread, request)).rejects.toBe(problem);
+  await expect(testAgain(unread, request, [])).rejects.toBe(problem);
   expect(askRateLimit).not.toHaveBeenCalled();
 });
 
 test("with 2 healthy apps rate_limit does not stand for one that cannot be asked", async () => {
-  await expect(testAgain(options, request)).rejects.toBe(problem);
+  await expect(testAgain(options, request, [])).rejects.toBe(problem);
   expect(askRateLimit).not.toHaveBeenCalled();
 });
 

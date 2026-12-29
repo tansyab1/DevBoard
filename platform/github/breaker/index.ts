@@ -66,7 +66,12 @@ export const createBreaker: CreateBreaker = (options) => {
     );
 
   /** From the test that opened the breaker to the first answer. */
-  async function pause(request: GithubRequest, startedAt: number, first: TestResult) {
+  async function pause(
+    request: GithubRequest,
+    startedAt: number,
+    failed: readonly Repository[],
+    first: TestResult,
+  ) {
     let kind: "outage" | "outage_partial" | undefined;
     let result: TestResult | undefined = first;
     while (!result?.isAnswered) {
@@ -85,7 +90,7 @@ export const createBreaker: CreateBreaker = (options) => {
         store(() => pauses.becamePartial());
       }
       if (!(await pauseEnd)) return close(startedAt);
-      result = await tryTest(() => testAgain(testOptions, request));
+      result = await tryTest(() => testAgain(testOptions, request, failed));
     }
     close(startedAt);
     log.info("GitHub answers again, and the sync goes on");
@@ -119,9 +124,10 @@ export const createBreaker: CreateBreaker = (options) => {
     openings++;
     log.warn("GitHub does not answer, and the sync pauses", { kind: kindOf(request) });
     // Rows do not overlap. An end that is still to come is from before the clock was set back.
-    const { failedAt } = getOwn();
+    const { failedAt, waiting } = getOwn();
     const hasEndPassed = lastEndedAt <= clock.now();
-    void pause(request, hasEndPassed ? Math.max(failedAt, lastEndedAt) : failedAt, result);
+    const startedAt = hasEndPassed ? Math.max(failedAt, lastEndedAt) : failedAt;
+    void pause(request, startedAt, waiting, result);
     return "open";
   }
 

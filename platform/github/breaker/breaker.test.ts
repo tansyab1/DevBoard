@@ -290,15 +290,6 @@ describe("the first test", () => {
     expect(rows).toEqual([]);
   });
 
-  test("with 2 healthy apps, the failed one among them, rate_limit cannot keep it closed", async () => {
-    apps = healthyApps(2);
-    answersRateLimit = () => true;
-    await expect(fail(breaker())).resolves.toBe("open");
-    await settled();
-    expect(asked).toEqual(["app-1", "rate_limit"]);
-    expect(rows).toEqual([["started", "outage_partial", at(0)]]);
-  });
-
   test("a token, installation or list request is tested by repeating it", async () => {
     answersRateLimit = () => true;
     apps = [];
@@ -393,9 +384,11 @@ describe("while it is open", () => {
   test.each([
     [0, true],
     [1, true],
-    [2, false],
+    // One of them is the app that failed, so there is only one other (decision H).
+    [2, true],
+    [3, false],
   ])(
-    "with fewer than 2 healthy apps an answer of rate_limit closes it; with 2 it does not (%i)",
+    "with fewer than 2 other healthy apps an answer of rate_limit closes it; with 2 it does not (%i)",
     async (count, isClosed) => {
       apps = healthyApps(count);
       const target = breaker();

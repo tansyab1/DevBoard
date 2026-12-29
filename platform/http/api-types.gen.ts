@@ -541,7 +541,7 @@ export interface paths {
         };
         /**
          * Return from the App installation
-         * @description Ignores its parameters and goes to `/onboarding?step=connect`.
+         * @description Ignores its parameters and goes to `/onboarding?step=connect`. Without a session it goes to `/sign-in`.
          */
         get: operations["returnFromInstallation"];
         put?: never;
@@ -624,7 +624,7 @@ export interface components {
             title: string;
             status: number;
             /**
-             * @description Fixed code. The UI chooses its text by this code.
+             * @description Fixed code. The UI chooses its text by this code. `unavailable` always has the status 503, and `deletion_id_expired` 422.
              * @enum {string}
              */
             code: "malformed_json" | "validation_failed" | "unauthenticated" | "csrf_rejected" | "not_found" | "app_visible" | "no_visible_apps" | "not_connected" | "payload_too_large" | "unsupported_media_type" | "wrong_host" | "rate_limited" | "confirmation_mismatch" | "deletion_id_expired" | "rolled_back" | "result_unknown" | "invalid_signature" | "unavailable" | "internal_error";
@@ -2016,6 +2016,7 @@ export interface operations {
             };
             421: components["responses"]["WrongHost"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
         };
     };
     getHealthz: {
@@ -2036,6 +2037,7 @@ export interface operations {
                     "application/json": components["schemas"]["Health"];
                 };
             };
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getReadyz: {
@@ -2056,6 +2058,7 @@ export interface operations {
                     "application/json": components["schemas"]["Health"];
                 };
             };
+            429: components["responses"]["TooManyRequests"];
             /** @description Database not reachable or migrations missing. */
             503: {
                 headers: {

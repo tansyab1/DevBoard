@@ -172,8 +172,7 @@ export type Messages = {
     "heading": "This DevBoard belongs to another account",
     "body": "You signed in as <name>@{login}</name>. Only the instance owner can use it.",
     "bodyWithoutLogin": "Only the instance owner can use it.",
-    "signInAgain": "Sign in with another account",
-    "about": "What is DevBoard?"
+    "signInAgain": "Sign in with another account"
   },
   "onboarding": {
     "heading": "Set up DevBoard",

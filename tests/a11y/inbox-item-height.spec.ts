@@ -201,6 +201,35 @@ test("axe finds nothing and no focus stop is covered, in both themes", async ({ 
   });
 });
 
+test("axe looks at the page only after a tooltip that is closing has gone", async ({ page }) => {
+  await withInbox(page, "states", async () => {
+    await page.setViewportSize({ width: 320, height: VIEWPORT_HEIGHT });
+    await setTheme(page, "dark");
+    const tooltip = page.locator("[data-slot=tooltip-content]");
+    // Scrolls first and then moves the focus, because a scroll closes the tooltip.
+    const button = page.getByRole("button").last();
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await button.evaluate((element) => element.focus({ preventScroll: true }));
+    await expect(tooltip).toHaveAttribute("data-state", /open/);
+
+    // As when the focus goes round the page. The fade is held back, so that axe meets it on every machine.
+    await page.evaluate(() => {
+      window.addEventListener("animationstart", () => {
+        for (const animation of document.getAnimations()) {
+          const { duration } = animation.effect?.getComputedTiming() ?? {};
+          animation.currentTime = Number(duration) * 0.75;
+          animation.playbackRate = 0.01;
+        }
+      });
+      window.scrollBy(0, -200);
+    });
+    await expect(tooltip).toHaveAttribute("data-state", "closed");
+    await expectNoAxeViolations(page);
+    await expect(tooltip).toHaveCount(0);
+  });
+});
+
 test("the late waiting time and the focus stay visible in forced colours", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   await withInbox(page, "states", async () => {

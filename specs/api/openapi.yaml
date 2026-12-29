@@ -1310,7 +1310,17 @@ paths:
       description: 'Sets the `state` and PKCE cookies and goes to GitHub. Rate limit: 10 requests per minute.'
       x-requirements:
       - R-001
+      - R-002
       security: []
+      parameters:
+      - name: account
+        in: query
+        required: false
+        description: Only `other`, once, makes GitHub show its account picker. Every other value is ignored.
+        schema:
+          type: string
+          enum:
+          - other
       responses:
         '303':
           description: Redirect.

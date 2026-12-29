@@ -83,8 +83,12 @@ async function shareRepositories(stack: RunningStack): Promise<void> {
   await github.send("load", {
     accounts: [...accounts.filter(isOther), OWNER],
     repositories: [
-      // `load` does not take the earlier names, so they are lost. No test here has renamed one.
-      ...others.map(({ ownerId, formerNames, ...rest }) => ({ ...rest, owner: loginOf(ownerId) })),
+      // `load` does not take the earlier names. No test that stores apps has renamed one.
+      ...others.map(({ ownerId, ...repository }) => ({
+        ...repository,
+        formerNames: undefined,
+        owner: loginOf(ownerId),
+      })),
       ...own.map((repository) => ({ ...repository, owner: OWNER.login })),
     ],
   });

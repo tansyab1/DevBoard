@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import { toast } from "@/components/ui/sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useServerNow } from "@/lib/datetime/server-clock-provider";
 import { ApiError, NoAnswerError } from "@/platform/http/client";
+import { leaveOwnerPages } from "@/lib/leave-owner-pages";
 import OwnerLayout, { viewport } from "./layout";
 import OverviewPage, { generateMetadata } from "./page";
 
@@ -31,6 +32,7 @@ vi.mock("next/headers", () => ({
   cookies: () => Promise.resolve({ get: mocks.cookie }),
   headers: () => Promise.resolve(new Headers()),
 }));
+vi.mock("@/lib/leave-owner-pages");
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("@/platform/config", () => ({ getConfig: () => ({ appUrl: mocks.appUrl() }) }));
 
@@ -104,6 +106,58 @@ describe("providers", () => {
     expect(await failing(new ApiError("internal_error", 500, "id", [], undefined))).toBe(3);
     cleanup();
     expect(await failing(new ApiError("rate_limited", 429, "id", [], 60))).toBe(1);
+  });
+
+  const ended = () => new ApiError("unauthenticated", 401, "id", [], undefined);
+
+  it("goes to the sign-in page once when several requests find that the session has ended", async () => {
+    const Example = () => {
+      const queryFn = () => Promise.reject(ended());
+      const first = useQuery({ queryKey: ["first"], queryFn });
+      const second = useQuery({ queryKey: ["second"], queryFn });
+      const { mutate, isError } = useMutation({ mutationFn: queryFn });
+      const isDone = first.isError && second.isError && isError;
+      return <button onClick={() => mutate()}>{isDone ? "All failed" : "Save"}</button>;
+    };
+    await open(<Example />);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("button", { name: "All failed" })).toBeVisible();
+    expect(vi.mocked(leaveOwnerPages).mock.calls).toEqual([["/sign-in"]]);
+  });
+
+  it("a query alone can find it", async () => {
+    await failing(ended());
+
+    expect(leaveOwnerPages).toHaveBeenCalledExactlyOnceWith("/sign-in");
+  });
+
+  it("a change alone can find it too", async () => {
+    const Example = () => {
+      const { mutate } = useMutation({ mutationFn: () => Promise.reject(ended()) });
+      return <button onClick={() => mutate()}>Save</button>;
+    };
+    await open(<Example />);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(leaveOwnerPages).toHaveBeenCalledExactlyOnceWith("/sign-in"));
+  });
+
+  it("stays after every other failure, and if a query handles the end itself", async () => {
+    await failing(new ApiError("csrf_rejected", 403, "id", [], undefined));
+    cleanup();
+    await failing(new ApiError("rate_limited", 429, "id", [], 60));
+    cleanup();
+    await failing(new NoAnswerError("timeout"));
+    cleanup();
+    const Example = () => {
+      const queryFn = () => Promise.reject(ended()).catch(() => "Signed out");
+      return <p>{useQuery({ queryKey: ["own"], queryFn }).data}</p>;
+    };
+    await open(<Example />);
+
+    expect(await screen.findByText("Signed out")).toBeVisible();
+    expect(leaveOwnerPages).not.toHaveBeenCalled();
   });
 });
 

@@ -11,6 +11,7 @@ import { registerQueues } from "@/worker/register";
 import { setupPostgres } from "./support/postgres";
 import { proxyTo, type CleanUps } from "./support/proxy";
 import {
+  lockAnswered,
   PLAIN_KEY,
   runInProcess,
   startReal,
@@ -239,6 +240,8 @@ describe("the stop", () => {
     const proxy = await proxyTo(appUrl, cleanUps);
     // The lock has another connection, so its own check does not end the process first.
     const worker = await working({ databaseUrl: proxy.url, lockUrl: appUrl });
+    // The 15 seconds of the takeover made it check the lock. The next step would end the limit of that check.
+    await lockAnswered(worker, 2, worker.exit);
     proxy.state.isSilent = true;
     // Without an answer the worker would wait for as long as its pool does.
     void worker.database.$client.query("select 1").catch(() => {});

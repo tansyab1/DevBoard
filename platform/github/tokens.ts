@@ -70,11 +70,19 @@ export interface InstallationTokens {
   /**
    * Forgets every token at once, before this returns its promise. For "Delete all data" (ADR-0007) and for
    * a token that GitHub answers with 401. `get()` asks GitHub for a new one, if the connection still allows.
+   * No token from before the call is given out or kept afterwards.
    *
-   * The promise gives the forgotten tokens, so that the caller can revoke them: those in memory and those
-   * of requests that were still in flight. No caller of `get()` receives one of the latter. The promise
+   * The promise gives the forgotten tokens, so that the caller can revoke them: those in memory, with the
+   * ones that a renewal has replaced and that have not ended, and those of all requests still in flight. It
    * waits for these requests, so up to the time limit of `fetch`, and never rejects: a request that fails
-   * gives no token. This function sends nothing to GitHub.
+   * gives no token. A token can be named more than once, for example by two calls during one request, so
+   * whoever revokes them must accept that a token is revoked already.
+   *
+   * Not handed back: a token that was refused for wrong permissions, or that came in an invalid answer. The
+   * first is discarded when it arrives (ADR-0002), and in the second there may be no token to read. Neither
+   * is ever used or kept, and GitHub ends it after an hour.
+   *
+   * This function sends nothing to GitHub.
    */
   readonly drop: () => Promise<readonly string[]>;
 }
@@ -82,10 +90,13 @@ export interface InstallationTokens {
 /** One request for a token. All callers for the same installation share it. */
 interface TokenRequest {
   readonly installationId: number;
+  /** How often `drop()` had been called when it started. After one more call, its token is not used. */
+  readonly drops: number;
   readonly token: Promise<Token>;
 }
 
 interface Token {
+  readonly installationId: number;
   readonly text: string;
   readonly expiresAt: number;
 }
@@ -112,20 +123,28 @@ const answerSchema = z.looseObject({
 /** The tokens of the one installation. They exist only in the memory of `worker` (ADR-0002). */
 export function createInstallationTokens(options: TokenOptions): InstallationTokens {
   const { database, now = Date.now } = options;
-  /** By installation, so that a late answer for an old one does not push out a token that lives. */
-  const held = new Map<number, Token>();
-  /** Requests in flight. `drop()` takes them out, and then their tokens do not reach the memory. */
+  /** Oldest first. The last one of an installation is in use; `drop()` hands back the others too. */
+  let held: readonly Token[] = [];
+  /** Until they are settled, also after `drop()`, so that each of its calls waits for their tokens. */
   const requests = new Set<TokenRequest>();
   let drops = 0;
 
+  function keep(token: Token): void {
+    const time = now();
+    held = [...held.filter(({ expiresAt }) => expiresAt > time), token];
+  }
+
   function request(installationId: number): Promise<Token> {
-    const shared = [...requests].find((other) => other.installationId === installationId);
+    const shared = [...requests].find(
+      (other) => other.installationId === installationId && other.drops === drops,
+    );
     if (shared) return shared.token;
     const own: TokenRequest = {
       installationId,
+      drops,
       token: requestToken(options, installationId, now())
         .then((token) => {
-          if (requests.has(own)) held.set(installationId, token);
+          if (own.drops === drops) keep(token);
           return token;
         })
         .finally(() => requests.delete(own)),
@@ -141,7 +160,7 @@ export function createInstallationTokens(options: TokenOptions): InstallationTok
         const installationId = await readInstallation(database);
         // What was read may be older than the deletion that called `drop()`.
         if (drops !== dropsBefore) continue;
-        const known = held.get(installationId);
+        const known = held.findLast((token) => token.installationId === installationId);
         if (known && isUsable(known, now())) return known.text;
 
         const { text } = await request(installationId);
@@ -152,16 +171,12 @@ export function createInstallationTokens(options: TokenOptions): InstallationTok
       throw new TokenError("connection_changed");
     },
     async drop() {
-      const inMemory = [...held.values()].map(({ text }) => text);
-      const inFlight = [...requests];
-      held.clear();
-      requests.clear();
+      const inMemory = held;
+      held = [];
       drops++;
-      const ended = await Promise.allSettled(inFlight.map(({ token }) => token));
-      return [
-        ...inMemory,
-        ...ended.flatMap((end) => (end.status === "fulfilled" ? [end.value.text] : [])),
-      ];
+      const ended = await Promise.allSettled([...requests].map(({ token }) => token));
+      const inFlight = ended.flatMap((end) => (end.status === "fulfilled" ? [end.value] : []));
+      return [...inMemory, ...inFlight].map(({ text }) => text);
     },
   };
 }
@@ -206,7 +221,7 @@ async function requestToken(
   if (!answer) throw new TokenError("invalid_answer");
   if (!hasOnlyReadPermissions(answer.permissions)) throw new TokenError("wrong_permissions");
   const expiresAt = Math.min(Date.parse(answer.expires_at), now + LONGEST_LIFE_MS);
-  const token = { text: answer.token, expiresAt };
+  const token = { installationId, text: answer.token, expiresAt };
   if (!isUsable(token, now)) throw new TokenError("invalid_answer");
   return token;
 }

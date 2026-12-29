@@ -321,6 +321,8 @@ describe("a deletion that waits", () => {
     const writer = track(heartbeat(app));
     await waitBehind(owner, deletionPid, writer, "wait for the deletion");
     expect(deletion.hasEnded()).toBe(false);
+    // Plain reads go on, so pages still open.
+    expect((await readInstanceState(app)).dataGeneration).toBe(GENERATION);
 
     await ahead.release();
 

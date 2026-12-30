@@ -1,4 +1,4 @@
-# Implementation Report — DevBoard (in progress, 115 of 173 tasks done)
+# Implementation Report — DevBoard (in progress, 114 of 173 tasks done)
 
 Only results that exist are recorded. "Open" means not done yet, "not run" means that the check has no result.
 
@@ -116,7 +116,6 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 | T-073 | R-010, NR-004, NR-001, R-042 | done, **the wide and the compact table only**; the cards are T-075, the empty and the failed state T-074 | open | Reported by the builder: new test files failed on import; the tests of the score, the table and the styles of the shell failed on their assertions | Part of the full run on 9031c21 (section 2). The browser tests of the table run in three engines. `/` 264.46 of 300 kB. Commits 91cf70f, 3029386, c35b289, f972f79, 39057b6, 4f2489c (9031c21) |
 | T-058 | R-006, R-003, NR-013, R-042, R-004, R-032 | done, **with an assumption that is question 17** | open | The first version of the code came before its tests. With the stub put back, the tests were seen red, as the builder reports | Part of the full run on 698ddac (section 2). Every planted fault was caught in the end. Commits 90a0cc2, 56ca77c, e4cd2be, 6f49c5f, 64a53d4 (ca51721), a861319 (1592199); test data 80df225, 0b8435b (5043ceb) |
 | T-059 | R-003, NR-008 | done, **against the fake GitHub only** | open | The commits give no RED run | Part of the full run on 698ddac (section 2). The review planted 13 faults, all caught. Commits 61a1f72, 6c81ea8 (1a9fd9f) |
-| T-060 | R-004, R-005, R-006, R-042 | done, **but 100 apps do not import in 2 minutes yet** (section 6) | open | The code came before its tests. Against stubs that were put back, 41 failed and 46 passed | Part of the full run on 698ddac (section 2). 33 of 34 planted faults were caught; the last one showed code that was not needed. The page is T-063, the time T-065. Commits 5bc36b3, 64d5c22, 3a3e9fa, 683eb0d (1592199), 96417c6 (652597b) |
 | T-061 | R-003, R-004 | done, **the steps Scope and Import are T-062 and T-063** | open | Against empty components 45 of 47 failed | Part of the full run on 698ddac (section 2). Its browser tests run in three engines. Commit 81e9562 (e11b737) |
 | T-066 | R-008, NR-013, NR-004, NR-023 | done, **the API only**; the dialog is T-105 | open | The commits give no RED run | Part of the full run on 698ddac (section 2). p95 of a purge 40 ms there. The repeat of a failed clean-up came with T-058. Commits 50e7397, 08b3711, 86b5ab1, ef3f107, 1e547c5 (06efda0) |
 | T-076 | R-013, R-016 | done, **with a heading and counts that are questions 20 and 21** | open | The commits give no RED run | Part of the full run on 698ddac (section 2). The review ran it in three engines and planted 17 faults; the two that survived have a test now. Commits b5a4a04, dc3b336, 1092d5e, dff2287, 08fe476, 7f9c3eb, 83f1e79, 50f62c4 (96f3cea), 5fc3107, 48bf01e, f5ce49f, 051218e, 502062d, 0338097 (2fd55fb) |
@@ -129,6 +128,7 @@ Only results that exist are recorded. "Open" means not done yet, "not run" means
 
 **Built and merged, but not done:**
 - **T-104** (67518ed, 5eaf9ec, in 47be1fc) was in the full run on ee6028b, but it does not meet its "Done when": two of its scenarios of R-045 ask for the link "Setup guide", and there is no guide (question 10 in section 6). Nothing else is missing, as far as its review and this run show.
+- **T-060** (5bc36b3, 64d5c22, 3a3e9fa, 683eb0d, in 1592199, and 96417c6 in 652597b) was in the full run on 698ddac. Its scenario "100 repositories" of R-005 asks for less than 2 minutes, and the merged code took 126 and 127 s against the fake GitHub. A faster import, 82 to 89 s, is on a branch (T-065) and in review. Nothing else is missing, as far as its review and this run show: the page is T-063. The code came before its tests; against stubs that were put back, 41 failed and 46 passed. 33 of 34 planted faults were caught, and the last one showed code that was not needed.
 - **T-067** (43cebcb, d605a3f, in 782b503) was in the full run on 698ddac. R-008 asks that a purged repository is imported again "also if it is a fork or archived". As built, such a repository stays out if the saved choices leave it out, and the named test "removal imports the repository, also a fork" does not exist. A solution is on a branch and waits for question 24.
 - **T-068** (5bad709, in d41dff7) was in the full run on 698ddac too. Its 16 tests force the races, and 24 of 25 planted faults were caught, as its builder reports; the last one is no race and is caught elsewhere. What is missing is an independent review.
 
@@ -847,7 +847,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 **For the user:**
 - **Pushing:** the user said on 2026-12-29 that finished work is to be pushed to git regularly. The repository on GitHub is public, so every push publishes the code, the documents and the history. `standards/git-workflow.md` allows pushes to a branch, but none directly to `main`. For `build/devboard` the user allowed the SSH key `github-personal`.
 - **Decided on 2026-12-29: the guard in the nightly clean-up stays (T-114).** If no usage event and no daily total exists for the 14 UTC days before today, `maintenance` adds up and deletes nothing, except expired sign-ins. The totals of each night count, so an idle instance whose worker runs goes on cleaning up. Before the answer you were told "after more than 14 days without any activity", which was not exact. It helps against a wrong clock for one night only. The builder had added it without an approved text; it is in architecture §6 and R-042 now. In 6422f7c the guard also stopped the removal of expired sign-ins; b06ac05 fixed that.
-- **Open questions.** They were put to you, and none is answered. Until then nothing below counts as decided. Questions 16 to 30 are new on this list. The code already follows the recommendations of 1, 3, 17, 20, 21 and 26, as named assumptions that can be turned. For 6, 7, 24 and 25 the merged code stays without the recommendation. **No answer is needed at once,** but T-067 cannot be done before 24, and T-095 and T-098 need 29.
+- **Open questions.** None is answered. Until then nothing below counts as decided. Questions 16 to 31 are new on this list. The code already follows the recommendations of 1, 3, 17, 20, 21 and 26, as named assumptions that can be turned. For 6, 7, 24 and 25 the merged code stays without the recommendation. **No answer is needed at once,** but T-067 cannot be done before 24, and T-095 and T-098 need 29.
 
 | No. | Question | Recommended, not decided |
 |---|---|---|
@@ -882,6 +882,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | 28 | **When does the connection error end (T-059)?** R-003 and the contract (`lastSyncError`) say "until a sync succeeds". If the app that failed was deleted or hidden and no other app syncs, it never ends, and the setup stops before Scope | Count a failure only while its app exists and is visible. Both texts get the addition "or until no visible app has it" |
 | 29 | **What does the inbox say while an app was never synced?** The approved text, "All caught up", would be wrong then | Heading "Not synced yet", text "DevBoard hasn't synced all your apps yet, so people may be waiting on you." Items that are known still show |
 | 30 | **How does an owner write links in `.devboard.yml` (T-080, on a branch)?** R-012 names the links docs, demo, site, package and custom ones, but no text shows their form, and owners will write it by hand | The form below this table |
+| 31 | **May DevBoard show a package that only has the same name (T-086, T-087)?** R-022 ("Detection") shows the package of a public app by its name alone: "`package.json` with a name" gives "the npm link and latest version show". With a common name, that can be the package of somebody else | Show it only if the registry names this repository as its source. An owner whose package names no source can set the link in `.devboard.yml`. This would change R-022 |
 
   For question 27, line 70. Old: "**Phase 1** (measured by FR-3 and G1): list the granted repositories, read metadata and file IDs by GraphQL in batches of 10, download the files, and read releases, open milestones, and open issues and PRs. The app is then usable." New: "**Phase 1** (measured by FR-3 and G1): list the granted repositories. For each app, read the repository and its releases by REST, and the default branch, the file IDs and the first pages of open issues and PRs in one GraphQL query. Download the files of the app at the same time. Only an app without a roadmap file also reads its open milestones. The app is then usable. If the query fails, the same sync reads its parts one by one."
 
@@ -934,7 +935,7 @@ No version of ADR-0001 was changed. "Approved by" names who accepted an item dur
 | Item | About | Waits |
 |---|---|---|
 | A to D (A-SP9 to A-SP12) | How "10%", "failing" and the G3 value are read; the page after a lost answer. Shown to the user on 2026-12-29, no answer yet | None |
-| Questions 1 to 30 | The table under "For the user" above | See there |
+| Questions 1 to 31 | The table under "For the user" above | See there |
 | "Sync interval saved." | A text of Settings › Sync, built as a proposal (T-104, section 8) | None |
 | Q-1 to Q-6 of `implementation-findings-m0` | Details of IF-1 | None. The working assumptions apply; T-136 checks Q-4 |
 | RR-1 to RR-7 | Open risks | The deployment gate |

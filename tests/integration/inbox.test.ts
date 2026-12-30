@@ -92,6 +92,9 @@ const request = (query = "", headers: Record<string, string> = { Cookie: cookie 
   GET(new Request(new URL(PATH + query, APP_URL), { headers: { ...newClient(), ...headers } }), {
     params: Promise.resolve({}),
   });
+/** A cursor that anybody can write. */
+const cursorOf = (time: number) =>
+  Buffer.from(JSON.stringify([time, "00000000-0000-4000-8000-000000000000"])).toString("base64url");
 async function open(query = ""): Promise<Page> {
   const answer = await request(query);
   const body = (await answer.clone().json()) as Page;
@@ -296,7 +299,7 @@ describe("the filters", () => {
 
   test("an app that does not exist has no items", async () => {
     await store({ apps: [app], items: [issue(DAY)] });
-    for (const id of ["00000000-0000-4000-8000-000000000000", "not-an-id"]) {
+    for (const id of ["00000000-0000-4000-8000-000000000000", "not-an-id", "%00", "%F0%9F%91%BB"]) {
       const { data, meta } = await open(`?app=${id}`);
       expect([data, meta.total]).toEqual([[], 0]);
     }
@@ -347,6 +350,19 @@ describe("the pages", () => {
     expect(times).toEqual(times.toSorted());
   });
 
+  test("items that wait since the same time come once each, one by one", async () => {
+    const items = Array.from({ length: 6 }, () => issue(DAY));
+    const byId = items.toSorted((a, b) => ((a.id ?? "") < (b.id ?? "") ? -1 : 1));
+    await store({ apps: [app], items: byId.toReversed() });
+    await db.transaction(async (tx) => {
+      // The index has this order by itself, and hides a query that forgets to ask for it.
+      for (const scan of ["indexscan", "indexonlyscan", "bitmapscan"])
+        await tx.execute(sql.raw(`set local enable_${scan} = off`));
+      getWebDatabase.mockReturnValue(tx as unknown as Database);
+      expect((await openAll(1)).map(({ id }) => id)).toEqual(byId.map(({ id }) => id));
+    });
+  });
+
   test("exactly one full page has no next one", async () => {
     await store({ apps: [app], items: [issue(DAY), issue(2 * DAY)] });
     expect((await open("?limit=2")).meta.nextCursor).toBeNull();
@@ -383,6 +399,12 @@ describe("the pages", () => {
 });
 
 describe("the request", () => {
+  test("a cursor with the first or the last time gives a page", async () => {
+    await store({ apps: [app], items: [issue(DAY)] });
+    expect((await open(`?cursor=${cursorOf(0)}`)).data).toHaveLength(1);
+    expect((await open(`?cursor=${cursorOf(253_402_300_799_999)}`)).data).toEqual([]);
+  });
+
   test.each([
     ["?limit=0", "limit"],
     ["?limit=101", "limit"],
@@ -394,8 +416,13 @@ describe("the request", () => {
     ["?cursor=nonsense", "cursor"],
     [`?cursor=${Buffer.from('[1,"x"]').toString("base64url")}`, "cursor"],
     [`?cursor=${Buffer.from("[9e15,null]").toString("base64url")}`, "cursor"],
+    // Times that the database does not have, or only in another form.
+    ...[8.64e15, -8.64e15, Date.UTC(10_000, 0), -62_167_219_200_000, -1].map((time) => [
+      `?cursor=${cursorOf(time)}`,
+      "cursor",
+    ]),
     ["?sort=title", "sort"],
-  ])("%s is refused", async (query, field) => {
+  ])("%s is refused", async (query = "", field = "") => {
     const answer = await request(query);
     expect(await answer.clone().json()).toMatchObject({
       code: "validation_failed",

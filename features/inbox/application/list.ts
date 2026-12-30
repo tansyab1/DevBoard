@@ -6,14 +6,14 @@ import { isOverThreshold } from "../domain/waiting";
 
 type InboxItem = components["schemas"]["InboxItem"];
 
-/** The highest number that a `Date` can hold. */
-const LATEST_TIME = 8.64e15;
+/** The last millisecond of the year 9999. The database does not read later times as they are written here. */
+const LATEST_TIME = 253_402_300_799_999;
 /**
  * The last item of a page. An item keeps its place while others arrive, are dismissed or are answered, so no
  * other item is lost or comes twice. Only a pull request that leaves draft again moves: to the end, because it
- * waits since then.
+ * waits since then. The times are those of GitHub, in whole seconds: a cursor holds no microseconds.
  */
-const position = z.tuple([z.int().min(-LATEST_TIME).max(LATEST_TIME), z.uuid()]);
+const position = z.tuple([z.int().min(0).max(LATEST_TIME), z.uuid()]);
 
 const LONGEST_CURSOR = 512;
 

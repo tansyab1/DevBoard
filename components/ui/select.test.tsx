@@ -51,10 +51,10 @@ describe.each(THEMES)("Select in the %s theme", (theme) => {
     renderInTheme(theme, <Sort />);
     expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveTextContent("Choose an order");
     expect(combobox()).toHaveAttribute("aria-expanded", "false");
-    expect(combobox()).toHaveClass("h-(--density-control-md)");
+    expect(combobox()).toHaveClass("min-h-(--density-control-md)");
 
     renderInTheme(theme, <Sort trigger={{ size: "sm", id: "small" }} />);
-    expect(screen.getAllByRole("combobox")[1]).toHaveClass("h-(--density-control-sm)");
+    expect(screen.getAllByRole("combobox")[1]).toHaveClass("min-h-(--density-control-sm)");
   });
 
   it.each(["{ArrowDown}", "{ArrowUp}", "{Enter}", " "])("opens with the key '%s'", async (key) => {
@@ -218,6 +218,8 @@ describe("Select", () => {
     );
 
     expect(combobox().textContent).toBe(long);
+    // It wraps, and the control grows with it.
+    expect(combobox().className).not.toMatch(/truncate|(^|[\s:])h-/);
   });
 
   it("sends its value with a form and gives its trigger to the ref", () => {

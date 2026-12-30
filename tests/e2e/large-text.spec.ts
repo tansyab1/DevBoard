@@ -185,4 +185,72 @@ test.describe("with stored apps", () => {
     await purge("app-2");
     await expectReadableAlert(page, "This app was made visible in another tab");
   });
+
+  for (const name of ["Status", "Sort by"]) {
+    test(`the menu "${name}" shows its whole value with large text`, async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 900 });
+      await page.goto("/");
+      await expectReadableValues(
+        page,
+        page.locator("button[role=combobox]").and(page.getByLabel(name)),
+      );
+    });
+  }
 });
+
+test("the sync interval shows its whole value with large text", async ({ page }) => {
+  // Nothing is saved: the worker of the other tests goes on as before.
+  const stored = page.request.get("/api/v1/settings");
+  const { data, meta } = (await (await stored).json()) as { data: object; meta: object };
+  await page.route("**/api/v1/settings", async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    const change = route.request().postDataJSON() as object;
+    await route.fulfill({ json: { data: { ...data, ...change }, meta } });
+  });
+  await page.goto("/settings/sync");
+  await expectReadableValues(page, page.getByRole("combobox"));
+});
+
+const LOOKS = THEMES.flatMap((theme) =>
+  ["100%", "200%"].flatMap((size) =>
+    [...WIDTHS, 767].map((width) => ({ theme, size, width, isPhone: width < 768 })),
+  ),
+);
+
+/** Chooses each value. All of it shows with 200% text, and with normal text no value changes the height. */
+async function expectReadableValues(page: Page, control: Locator) {
+  await expect(control).toBeVisible();
+  await control.click();
+  const names = await page.getByRole("option").allTextContents();
+  await page.keyboard.press("Escape");
+  expect(names.length).toBeGreaterThan(1);
+  for (const name of names) {
+    await setTextSize(page, "100%");
+    await page.setViewportSize({ width: 375, height: 900 });
+    await control.click();
+    await page.getByRole("option", { name, exact: true }).click();
+    await expect(control).toHaveText(name);
+    for (const { theme, size, width, isPhone } of LOOKS) {
+      await setTheme(page, theme);
+      await setTextSize(page, size);
+      await page.setViewportSize({ width, height: 900 });
+      // From 768 px on the status is a group of buttons.
+      if (!(await control.isVisible())) continue;
+      const where = `${name}, ${theme}, ${width} px, ${size}`;
+      expect(await damagedWords(control), where).toEqual([]);
+      expect(await isCut(control), where).toBe(false);
+      // Firefox has 43.99998 for 44.
+      const height = Math.round((await control.boundingBox())?.height ?? 0);
+      // `density.control`: "lg" on phones and "md" on wide screens.
+      if (size === "100%") expect(height, where).toBe(isPhone ? 44 : 36);
+      else expect(height, where).toBeGreaterThanOrEqual(isPhone ? 88 : 72);
+    }
+  }
+}
+
+const isCut = (control: Locator) =>
+  control.locator("[data-slot=select-value]").evaluate((value) => {
+    const box = value.parentElement?.getBoundingClientRect();
+    const { bottom } = value.getBoundingClientRect();
+    return value.scrollWidth > value.clientWidth || !box || bottom > box.bottom;
+  });

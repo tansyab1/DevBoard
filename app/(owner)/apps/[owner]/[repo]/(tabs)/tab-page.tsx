@@ -4,7 +4,6 @@ import { notFound, unstable_rethrow } from "next/navigation";
 import { cache, type ReactNode } from "react";
 import { findVisibleApp } from "@/features/app-detail/application/get-app";
 import { type AppTab, Part, PartFailed } from "@/features/app-detail/ui/tabs";
-import { requireOwnerPage } from "@/features/auth/infrastructure/owner-page";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { LOCALE } from "@/i18n/config";
 import { getWebDatabase } from "@/platform/db";
@@ -27,14 +26,11 @@ const findApp = cache((owner: string, name: string) =>
 );
 
 /** The title of a tab, for example "trail-notes · Releases". Without an app it says nothing of it. */
-export const titleOf =
-  (tab: AppTab) =>
-  async ({ params }: TabPageProps): Promise<Metadata> => {
-    await requireOwnerPage();
-    const { owner, repo } = await params;
-    const app = await findApp(owner, repo).catch(() => null);
-    return app ? { title: t("tabTitle", { app: app.name, tab: t(`tabs.${tab}`) }) } : {};
-  };
+export async function titleOf(tab: AppTab, { params }: TabPageProps): Promise<Metadata> {
+  const { owner, repo } = await params;
+  const app = await findApp(owner, repo).catch(() => null);
+  return app ? { title: t("tabTitle", { app: app.name, tab: t(`tabs.${tab}`) }) } : {};
+}
 
 interface SlotPartProps extends TabPageProps {
   slot: TabSlot;

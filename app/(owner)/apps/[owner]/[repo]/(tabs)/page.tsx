@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { OverviewGrid, SectionSkeleton } from "@/features/app-detail/ui/tabs";
 import { requireOwnerPage } from "@/features/auth/infrastructure/owner-page";
 import { CATALOGUE } from "@/i18n/catalogue";
@@ -11,7 +12,10 @@ const { roadmap, journeys, workflow, packages } = CATALOGUE.appDetail;
 const text = <SectionSkeleton rows={6} />;
 const card = <SectionSkeleton isList />;
 
-export const generateMetadata = titleOf("overview");
+export async function generateMetadata(props: TabPageProps): Promise<Metadata> {
+  await requireOwnerPage();
+  return titleOf("overview", props);
+}
 
 /** The first tab of S3. */
 export default async function OverviewTab({ params }: TabPageProps) {

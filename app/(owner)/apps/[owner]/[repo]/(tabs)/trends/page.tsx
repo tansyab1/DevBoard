@@ -1,9 +1,13 @@
+import type { Metadata } from "next";
 import { PanelSkeleton } from "@/features/app-detail/ui/tabs";
 import { requireOwnerPage } from "@/features/auth/infrastructure/owner-page";
 import { Trends } from "../../_slots/trends";
 import { SlotPart, type TabPageProps, t, titleOf } from "../tab-page";
 
-export const generateMetadata = titleOf("trends");
+export async function generateMetadata(props: TabPageProps): Promise<Metadata> {
+  await requireOwnerPage();
+  return titleOf("trends", props);
+}
 
 export default async function TrendsTab({ params }: TabPageProps) {
   await requireOwnerPage();

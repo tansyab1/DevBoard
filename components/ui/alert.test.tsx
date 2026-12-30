@@ -86,6 +86,16 @@ describe("Alert content", () => {
     expect(screen.getByText("A long title").className).not.toMatch(/truncate|line-clamp/);
   });
 
+  it("stands over the full width, below the icon, when large text leaves no room beside it", () => {
+    render(<Example />);
+
+    expect(screen.getByTestId("alert")).toHaveClass(
+      "@container",
+      "@max-[--spacing(40)]:*:col-span-full",
+      "@max-[--spacing(40)]:*:-mx-3",
+    );
+  });
+
   it("description and actions keep the colour of the alert", () => {
     render(<Example variant="warning" />);
 

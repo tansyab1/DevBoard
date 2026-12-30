@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import type * as Processes from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -71,6 +72,26 @@ describe("the parse process", () => {
     expect(await renderInProcess("*hi*", FILE, PATIENT)).toEqual(HI);
     expect(children).toHaveLength(1);
     expect(end()).toEqual({ exitCode: 0, signalCode: null });
+  });
+
+  test("leaves nothing on the signal of the job, which can have many documents", async () => {
+    const { signal } = new AbortController();
+    await renderInProcess("", FILE, { ...PATIENT, signal }, running(`${ANSWER} answer("[]");`));
+    expect(getEventListeners(signal, "abort")).toEqual([]);
+  });
+
+  test("the signal of the job kills it, and it has ended when the caller hears of it", async () => {
+    const job = new AbortController();
+    const reason = new Error("The job is over");
+    const result = renderInProcess(
+      "",
+      FILE,
+      { ...PATIENT, signal: job.signal },
+      running("setInterval(() => {}, 1_000);"),
+    );
+    job.abort(reason);
+    await expect(result).rejects.toBe(reason);
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGKILL" });
   });
 
   test("has the approved limits", () => {
@@ -283,14 +304,17 @@ describe("a child that fails", () => {
   test("a process that cannot start gives a code", async () => {
     shell.missing = true;
     onTestFinished(() => void (shell.missing = false));
-    expect(await renderInProcess("", FILE, PATIENT)).toEqual(FAILED);
+    expect(await renderInProcess("", FILE, PATIENT)).toEqual({ ...FAILED, isUntried: true });
     expect(children.at(-1)?.pid).toBeUndefined();
   });
 
   test("so does one for which Node throws at once", async () => {
     // Too little memory for a new process is such a case.
     const script = { url: new URL("./missing.js", import.meta.url), execArgv: ["\0"] };
-    expect(await renderInProcess("", FILE, PATIENT, script)).toEqual(FAILED);
+    expect(await renderInProcess("", FILE, PATIENT, script)).toEqual({
+      ...FAILED,
+      isUntried: true,
+    });
     expect(children).toHaveLength(0);
   });
 });

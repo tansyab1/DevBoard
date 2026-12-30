@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { apps, repoDocuments } from "@/platform/db/schema";
 import { GatewayError, type GithubGateway } from "@/platform/github/gateway";
+import { JobFailure } from "@/platform/jobs";
 import * as markdown from "@/platform/markdown";
 import { SHARED, startSyncWorld, type SyncWorld } from "./support/app-sync";
 import { setupPostgres } from "./support/postgres";
@@ -176,6 +177,31 @@ describe("no request goes on after the job", () => {
     expect(downloads.running).toBe(0);
     expect(await stored()).toEqual([]);
   });
+});
+
+test("the deadline ends one that GitHub does not answer, and the sync fails with timeout", async () => {
+  world.content({ files: files(), commits: 1 });
+  const job = new AbortController();
+  const { promise: isHeld, resolve: held } = Promise.withResolvers<void>();
+  let isFirst = true;
+  const gateway = world.watched({
+    asked: (name, { signal }) => {
+      if (name !== BLOB || !isFirst) return undefined;
+      isFirst = false;
+      held();
+      // Only its own signal ends it.
+      return new Promise((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason as Error));
+      });
+    },
+  });
+  const ended = world.run(SHARED, { gateway, signal: job.signal });
+  await isHeld;
+  job.abort(new JobFailure("timeout"));
+
+  await expect(ended).rejects.toThrow("timeout");
+  expect(await world.row()).toMatchObject({ lastSyncedAt: null, lastErrorCode: "timeout" });
+  expect(await stored()).toEqual([]);
 });
 
 test.each<[string, () => unknown]>([

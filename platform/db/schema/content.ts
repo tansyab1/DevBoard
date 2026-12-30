@@ -93,8 +93,8 @@ export const releases = pgTable(
     notesHtml: text("notes_html"),
     url: text().notNull(),
     /**
-     * Version of the pipeline that made `notesHtml`. After a failure it is empty, or the version that tried
-     * again.
+     * Version of the pipeline that made `notesHtml`, also after a failure, so that only another version tries again.
+     * Empty with a source and no code: nobody has parsed the notes yet.
      */
     rendererVersion: integer("renderer_version"),
     /** Why the notes are missing. */

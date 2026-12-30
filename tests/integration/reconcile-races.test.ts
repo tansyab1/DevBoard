@@ -102,11 +102,14 @@ describe("names", () => {
     expect(await names()).toEqual(["first-app", "third-app"]);
   });
 
-  test("a new owner login and another case are stored, and nothing else of the app", async () => {
+  test("a new owner login and another case are stored with a new generation, and nothing else of the app", async () => {
     await world.setApp({ ownerLogin: "old-login", name: "First-App", stars: 3 });
     const [before] = await rows();
     await reconcile();
-    expect((await rows())[0]).toEqual({ ...before, ownerLogin: OWNER.login, name: "first-app" });
+    // The generation ends a sync that has read the old name.
+    const syncGeneration = present(before).syncGeneration + 1;
+    const named = { ownerLogin: OWNER.login, name: "first-app", syncGeneration };
+    expect((await rows())[0]).toEqual({ ...before, ...named });
   });
 
   test("a list that changed while it was read can give one name twice: both apps keep theirs", async () => {

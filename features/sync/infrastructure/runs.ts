@@ -139,8 +139,9 @@ const findOpenRuns: RunStore["findOpenRuns"] = async (transaction, appId) => {
 
 /**
  * Stores the result of one app in the runs, each with its own, and counts it. An item that is not `running`
- * any more is left alone, so nothing is counted twice. If the sync has `stored` the app, the items that wait
- * for it in other runs have succeeded too. All runs are locked at once and in one order.
+ * any more is left alone, so nothing is counted twice. If the sync has `stored` the app, its own item counts also
+ * when the tick has taken it back meanwhile, and the items that wait for it in other runs have succeeded too. All
+ * runs are locked at once and in one order.
  */
 const storeResults: RunStore["storeResults"] = async (transaction, appId, results, stored) => {
   const runs = await transaction
@@ -156,9 +157,9 @@ const storeResults: RunStore["storeResults"] = async (transaction, appId, result
     .for("no key update");
   for (const { id, trigger } of runs) {
     const own = results.get(id);
-    const result = own ?? {
+    const result = {
       ...({ status: "succeeded", deferredReason: null, expectedAt: null } as const),
-      durationMs: stored?.durationMs ?? null,
+      ...(own ?? { durationMs: stored?.durationMs ?? null }),
     };
     const { rowCount } = await transaction
       .update(syncRunItems)
@@ -167,7 +168,7 @@ const storeResults: RunStore["storeResults"] = async (transaction, appId, result
         and(
           eq(syncRunItems.runId, id),
           eq(syncRunItems.appId, appId),
-          inArray(syncRunItems.status, own ? ["running"] : WAITS),
+          inArray(syncRunItems.status, own ? (stored ? UNFINISHED : ["running"]) : WAITS),
         ),
       );
     if (!rowCount) continue;

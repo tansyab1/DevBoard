@@ -1,6 +1,7 @@
 import { eq, ne } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { storeDocuments } from "@/features/repo-content/application/ports/store-documents";
+import { KNOWN_PATHS } from "@/platform/github/graphql/repository";
 import { readDocuments } from "@/features/repo-content/infrastructure/documents";
 import { readSyncStart, storeSync, type SyncResult } from "@/features/sync/infrastructure/store";
 import { writeWithLock } from "@/platform/db/instance-lock";
@@ -62,7 +63,7 @@ describe("the files of a repository", () => {
         warningCode: null,
       },
     ]);
-    const shown = await readDocuments(app, appId);
+    const shown = await readDocuments(app, appId, [ROADMAP, "package.json"]);
     expect(shown.map(({ path }) => path).toSorted()).toEqual([ROADMAP, "package.json"]);
     const html = shown.find(({ path }) => path === ROADMAP)?.html;
     expect(html).toContain("Notes");
@@ -519,7 +520,7 @@ describe("the transaction", () => {
 
     expect(await ofOther()).toEqual(before);
     expect(await owner.$count(repoDocuments)).toBe(1);
-    expect(await readDocuments(database.app, appId)).toEqual([]);
+    expect(await readDocuments(database.app, appId, [...KNOWN_PATHS])).toEqual([]);
   });
 
   test("the store of a sync writes the files, but none of an app that was hidden or purged", async () => {

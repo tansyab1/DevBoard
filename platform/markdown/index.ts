@@ -18,6 +18,14 @@ export const MAX_SOURCE_BYTES = MB;
  */
 export const RENDERER_VERSION = 3;
 
+/**
+ * The oldest version whose HTML may still be shown. Raise it to the new `RENDERER_VERSION` when that one closes a
+ * hole: when an older one let something through that `rehype-sanitize` or the rules for links must stop. Until the
+ * pipeline has made a text again, the pages then say that it is not processed yet. A change of the looks only does
+ * not need it.
+ */
+export const SAFE_SINCE_VERSION = 1;
+
 /** The parse that ends last. It never rejects, so no failure can stop the documents behind it. */
 let last: Promise<unknown> = Promise.resolve();
 

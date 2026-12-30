@@ -21,6 +21,7 @@ import {
   MAX_SOURCE_BYTES,
   renderMarkdown,
   RENDERER_VERSION,
+  SAFE_SINCE_VERSION,
   type MarkdownWarning,
   type ParseBudget,
   type RepositoryFile,
@@ -465,12 +466,57 @@ async function storeNotes(
   }
 }
 
-/** The stored files of an app, for its page. Only the pipeline writes `html`, so it is safe for `Prose`. */
-export async function readDocuments(db: Pick<Database, "select">, appId: string) {
-  const { path, byteSize, source, html, warningCode } = repoDocuments;
-  const rows = await db
-    .select({ path, byteSize, source, html, warningCode })
+/**
+ * What a page may show of a stored text. This is the only way out for the HTML (`tests/unit/stored-html.test.ts`):
+ * one of a version with a hole counts as if nobody had parsed the text yet. A warning stays, whatever its version.
+ */
+export interface StoredText {
+  readonly html: SanitisedHtml | null;
+  readonly warningCode: string | null;
+  /** The next sync processes it. A blank text is none. */
+  readonly isPending: boolean;
+}
+
+function storedText({
+  source,
+  html,
+  version,
+  warning,
+}: Record<"source" | "html" | "version" | "warning", PgColumn>) {
+  const isSafe = sql`coalesce(${version} >= ${SAFE_SINCE_VERSION}, false)`;
+  return {
+    html: sql<SanitisedHtml | null>`case when ${isSafe} then ${html} end`,
+    warningCode: sql<string | null>`${warning}`,
+    // Only white space counts as no text (R-018). That includes the space and the mark that `\s` can miss.
+    isPending: sql<boolean>`coalesce(${warning} is null and not ${isSafe} and ${source} ~ '[^\\s\\u00a0\\ufeff]', false)`,
+  };
+}
+
+/** The wanted files of an app that are stored, in no order. Without their source, which can be 1 MB each. */
+export async function readDocuments(
+  db: Pick<Database, "select">,
+  appId: string,
+  paths: readonly KnownPath[],
+): Promise<readonly (StoredText & { readonly path: string })[]> {
+  const { path, source, html, rendererVersion: version, warningCode: warning } = repoDocuments;
+  const text = storedText({ source, html, version, warning });
+  // Only Markdown is processed for a page.
+  const isPending = sql<boolean>`${path} like '%.md' and ${text.isPending}`;
+  return db
+    .select({ path, ...text, isPending })
     .from(repoDocuments)
-    .where(eq(repoDocuments.appId, appId));
-  return rows.map((row) => ({ ...row, html: row.html as SanitisedHtml | null }));
+    .where(and(eq(repoDocuments.appId, appId), inArray(path, [...paths])));
+}
+
+/** The notes of all stored releases of an app, in no order. */
+export async function readReleaseNotes(
+  db: Pick<Database, "select">,
+  appId: string,
+): Promise<readonly (StoredText & { readonly githubReleaseId: number })[]> {
+  const { githubReleaseId, notesSource: source, notesHtml: html } = releases;
+  const { rendererVersion: version, warningCode: warning } = releases;
+  return db
+    .select({ githubReleaseId, ...storedText({ source, html, version, warning }) })
+    .from(releases)
+    .where(eq(releases.appId, appId));
 }

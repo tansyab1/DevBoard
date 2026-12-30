@@ -66,3 +66,21 @@ export async function moveContributors(stack: RunningStack, to: "away" | "back")
       : ["app_contributors_away", "app_contributors"];
   await runSql(stack, `alter table ${from} rename to ${name}`);
 }
+
+/**
+ * Holds back what the tab reads, so that its placeholder stays for a moment. The header of the page does not
+ * read this table. Call the answer to let the tab go on.
+ */
+export async function holdCommunity(stack: RunningStack): Promise<() => Promise<void>> {
+  const holding = runSql(
+    stack,
+    "lock table app_contributors in access exclusive mode; select pg_sleep(60)",
+  ).catch(() => "ended");
+  const holder = `select pid from pg_locks
+    where relation = 'app_contributors'::regclass and mode = 'AccessExclusiveLock' and granted`;
+  while (!(await runSql(stack, holder)).trim());
+  return async () => {
+    await runSql(stack, `select pg_terminate_backend(pid) from (${holder}) holder`);
+    await holding;
+  };
+}

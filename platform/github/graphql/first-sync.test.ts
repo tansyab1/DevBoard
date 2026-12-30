@@ -286,15 +286,12 @@ describe("a glitch is retried like that of any other read", () => {
     ["server_error", { type: "answer", status: 502 }, true, 3],
     ["server_error", { type: "answer", status: 503 }, true, 3],
     ["server_error", { type: "answer", status: 500 }, true, 1],
-  ])(
-    "%s that lasts fails the read: %o, retries: %s",
-    async (code, effect, mayRetry, count) => {
-      target = { ...target, mayRetry };
-      failAt("FirstSync", effect, { times: 9 });
-      expect(await failureOf(read())).toMatchObject({ code });
-      expect(operations()).toEqual(Array(count).fill("FirstSync"));
-    },
-  );
+  ])("%s that lasts fails the read: %o, retries: %s", async (code, effect, mayRetry, count) => {
+    target = { ...target, mayRetry };
+    failAt("FirstSync", effect, { times: 9 });
+    expect(await failureOf(read())).toMatchObject({ code });
+    expect(operations()).toEqual(Array(count).fill("FirstSync"));
+  });
 });
 
 describe("no other failure is tried in parts", () => {

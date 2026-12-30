@@ -1,11 +1,12 @@
 import { InboxIcon, SearchXIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import type { ComponentProps } from "react";
+import { type ComponentProps, useRef } from "react";
 import { EmptyState } from "@/components/devboard/empty-state";
 import { FreshnessIndicator } from "@/components/devboard/freshness-indicator";
 import { Button } from "@/components/ui/button";
 import { ageText } from "@/lib/datetime/age";
 import { useServerNow } from "@/lib/datetime/server-clock-provider";
+import { useFocusInstead } from "./use-focus-instead";
 
 /** How old the data of all apps is. `syncedAt` is missing as long as an app was never synced. */
 export type Freshness = Pick<
@@ -48,17 +49,21 @@ function NotSyncedYet({ freshness }: { freshness: Freshness }) {
 
 export function NoMatch({ onClear }: { onClear: () => void }) {
   const t = useTranslations();
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusInstead(ref);
   return (
-    <EmptyState
-      icon={SearchXIcon}
-      headingLevel={3}
-      title={t("inbox.noMatch")}
-      description={null}
-      actions={
-        <Button variant="outline" className="max-md:h-(--density-control-lg)" onClick={onClear}>
-          {t("common.clearFilters")}
-        </Button>
-      }
-    />
+    <div ref={ref}>
+      <EmptyState
+        icon={SearchXIcon}
+        headingLevel={3}
+        title={t("inbox.noMatch")}
+        description={null}
+        actions={
+          <Button variant="outline" className="max-md:h-(--density-control-lg)" onClick={onClear}>
+            {t("common.clearFilters")}
+          </Button>
+        }
+      />
+    </div>
   );
 }

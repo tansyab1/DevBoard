@@ -73,13 +73,16 @@ export function useListFocus(options: ListFocusOptions) {
     onBlur: (event: FocusEvent) => {
       if (hasLeft(event)) focused.current = undefined;
     },
-    /** For the button "Load more". */
+    /** Before "Load more" or its "Retry". */
     beforeMore: () => void (known.current = new Set(ids)),
-    onMoreFocus: () => void (isOnMore.current = true),
-    onMoreBlur: (event: FocusEvent) => {
-      if (!hasLeft(event)) return;
-      isOnMore.current = false;
-      known.current = undefined;
+    /** For what is around these two buttons. */
+    more: {
+      onFocus: () => void (isOnMore.current = true),
+      onBlur: (event: FocusEvent) => {
+        if (!hasLeft(event)) return;
+        isOnMore.current = false;
+        known.current = undefined;
+      },
     },
   };
 }

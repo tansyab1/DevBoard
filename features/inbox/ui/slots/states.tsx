@@ -1,7 +1,7 @@
 import { LoadFailure, type LoadFailureProps } from "../states/load-failure";
 
 export interface StatesProps {
-  /** The list, or a further page of it, could not load. Items that were loaded before stay below this. */
+  /** The list could not load. Items that were loaded before stay below this. */
   failure?: (LoadFailureProps & { hasItems: boolean }) | undefined;
 }
 

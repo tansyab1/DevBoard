@@ -80,25 +80,27 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
   const t = useTranslations("inbox");
   const list = useInboxList(filters, initial);
   const { items, isError, isFetchNextPageError, hasNextPage, isFetchingNextPage } = list;
+  const [retried, setRetried] = useState<InboxFilters>();
+  const isRetrying = retried === filters;
+  // Without a list, the query forgets its failure as soon as it tries again.
+  const isMissing = !items && list.errorUpdateCount > 0;
+  // `Items` says itself that a further page could not load.
+  const hasFailed = (isError && !isFetchNextPageError) || isMissing || isRetrying;
   const waiting = useShownCount(filters, list.total);
-
-  const [isRetrying, setIsRetrying] = useState(false);
 
   const isEmpty = items?.length === 0;
   const isPlain = !isNarrowed(filters);
   // An app that was never synced can have items that nobody knows of.
   const isSynced = Boolean(freshness?.syncedAt);
-  const claimsNothing = waiting === 0 && (!isSynced || (isEmpty && isPlain));
+  const claimsNothing = waiting === 0 && (!isSynced || (isEmpty && (isPlain || hasFailed)));
   const count = claimsNothing ? undefined : waiting;
   useEffect(() => onCount(count), [onCount, count]);
 
   const retry = async () => {
-    setIsRetrying(true);
-    await (isFetchNextPageError ? list.fetchNextPage() : list.refetch());
-    setIsRetrying(false);
+    setRetried(filters);
+    await list.refetch();
+    setRetried((now) => (now === filters ? undefined : now));
   };
-  // Without a list, the query forgets its failure as soon as it tries again.
-  const hasFailed = isError || isRetrying;
   const isCaughtUp = isEmpty && isPlain && isSynced && !hasFailed;
   const text = isCaughtUp ? t("empty.heading") : count !== undefined && t("itemCount", { count });
 
@@ -112,7 +114,7 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
         }
       />
       <LiveCount filters={filters} text={text || undefined} />
-      <Region isBusy={items ? isEmpty && !freshness : !isError}>
+      <Region isBusy={items ? isEmpty && !freshness : !hasFailed}>
         {items && items.length > 0 && (
           <Items
             // Each list has its own place and its own rows.
@@ -121,14 +123,14 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
             hasMore={hasNextPage}
             isLoadingMore={isFetchingNextPage}
             hasMoreFailed={isFetchNextPageError}
-            onMore={() => void list.fetchNextPage()}
+            onMore={async () => !(await list.fetchNextPage()).isFetchNextPageError}
             {...parts}
           />
         )}
         {isEmpty && freshness && (isPlain || !isSynced) && !hasFailed && (
           <NothingWaits freshness={freshness} />
         )}
-        {isEmpty && isSynced && !isPlain && <NoMatch onClear={onClear} />}
+        {isEmpty && isSynced && !isPlain && !hasFailed && <NoMatch onClear={onClear} />}
       </Region>
     </>
   );

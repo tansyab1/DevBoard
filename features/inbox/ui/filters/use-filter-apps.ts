@@ -1,35 +1,43 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { callApi } from "@/platform/http/client";
+import { EACH_MINUTE } from "../list/waiting-count";
 import type { InboxApp } from "./app-filter";
 
-const MINUTE_MS = 60_000;
+const APPS = ["inbox-apps"];
 
 type Start = { readonly apps: readonly InboxApp[] } | null;
 
 /**
  * The visible apps, for the filter. It shows before they are known, and stays the same element when they come.
- * If the server could not read them, the browser asks until it has them.
+ * First they are those that the server has read, if it could, and then those of the API.
  */
 export function useFilterApps(initial: Promise<Start>): readonly InboxApp[] | undefined {
-  const [start, setStart] = useState<Start>();
+  const client = useQueryClient();
+  const [isStarted, setIsStarted] = useState(false);
   useEffect(() => {
     let isWanted = true;
-    void initial.then((value) => {
-      if (isWanted) setStart(value);
+    void initial.then((start) => {
+      if (!isWanted) return;
+      if (start) client.setQueryData(APPS, byName(start.apps));
+      setIsStarted(true);
     });
     return () => void (isWanted = false);
-  }, [initial]);
+  }, [client, initial]);
 
   const { data } = useQuery({
-    queryKey: ["inbox-apps"],
+    queryKey: APPS,
     queryFn: ({ signal }) => readApps(signal),
-    enabled: start === null,
-    networkMode: "always",
-    refetchInterval: ({ state }) => (state.data ? false : MINUTE_MS),
+    enabled: isStarted,
+    ...EACH_MINUTE,
   });
-  return start?.apps ?? data;
+  return data;
 }
+
+const byName = (apps: readonly InboxApp[]): readonly InboxApp[] =>
+  apps.toSorted(
+    (one, other) => one.name.localeCompare(other.name) || one.owner.localeCompare(other.owner),
+  );
 
 async function readApps(signal: AbortSignal): Promise<readonly InboxApp[]> {
   const byId = new Map<string, InboxApp>();
@@ -39,8 +47,5 @@ async function readApps(signal: AbortSignal): Promise<readonly InboxApp[]> {
     for (const { id, owner, name } of data) byId.set(id, { id, owner, name });
     cursor = meta.nextCursor ?? undefined;
   } while (cursor !== undefined);
-  // As the server sorts them. The API gives them by what needs attention.
-  return [...byId.values()].sort(
-    (one, other) => one.name.localeCompare(other.name) || one.owner.localeCompare(other.owner),
-  );
+  return byName([...byId.values()]);
 }

@@ -146,12 +146,14 @@ describe("further pages", () => {
   it("a page that fails leaves the items and the button", async () => {
     await show(first());
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await waitFor(() => expect(failure()).toMatchObject({ hasItems: true }));
+    const alert = await screen.findByRole("alert");
+    // Only beside the button.
+    expect(failure()).toBeUndefined();
     expect(rows()).toHaveLength(50);
     expect(screen.getByRole("button", { name: "Load more" })).toHaveFocus();
 
     answer(() => pageOf(itemsOf(10, 51), { total: 60 }));
-    act(() => failure()?.onRetry());
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(rows()).toHaveLength(60));
   });
 });

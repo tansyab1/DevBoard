@@ -6,6 +6,8 @@ import { expectNoOverflow } from "./support/widths";
 test.use({ app: "signed-in" });
 
 const HEIGHT = 900;
+/** In px. */
+const STEP = 150;
 /** The top bar with its line, and with the header row below it (accessibility.md §2). */
 const TOP_BAR = 49;
 const BARS = 85;
@@ -326,17 +328,43 @@ for (const count of [100, 101, 200])
       return focusedRow(page);
     };
 
-    await middle();
-    const height = await page.evaluate(() => document.body.scrollHeight);
-    expect(await enter("before", "Tab")).toBe(0);
-    await expect(page.locator(":focus")).toBeInViewport();
-    await middle();
-    expect(await enter("after", "Shift+Tab")).toBe(count - 1);
-    await expect(page.locator(":focus")).toBeInViewport();
+    const walk = async () => {
+      await middle();
+      expect(await enter("before", "Tab")).toBe(0);
+      await expect(page.locator(":focus")).toBeInViewport();
+      await middle();
+      expect(await enter("after", "Shift+Tab")).toBe(count - 1);
+      await expect(page.locator(":focus")).toBeInViewport();
+    };
+    // Scrolls up into rows that were not shown yet. A step is shorter than the rows that the list holds
+    // above the view, so each row is measured before it shows, and nothing may move but by the step.
+    const scrollUpKeeps = async (row: () => number | Promise<number>) => {
+      for (let step = 0; step < 12; step += 1) {
+        const index = await row();
+        const top = await topOf(page, index);
+        await page.evaluate(async (by) => {
+          window.scrollBy({ top: -by, behavior: "instant" });
+          for (let frame = 0; frame < 5; frame += 1) await new Promise(requestAnimationFrame);
+        }, STEP);
+        expect(
+          Math.abs((await topOf(page, index)) - top - STEP),
+          `row ${index}`,
+        ).toBeLessThanOrEqual(1);
+      }
+    };
 
-    expect(
-      Math.abs((await page.evaluate(() => document.body.scrollHeight)) - height),
-    ).toBeLessThanOrEqual(count * 2);
+    await middle();
+    await scrollUpKeeps(async () => (await firstWholeRow(page)).index);
+    await walk();
+    await scrollUpKeeps(() => count - 1);
+    expect(await focusedRow(page)).toBe(count - 1);
+    // The first walk may change the height: a row that shows for the first time counts with its own height
+    // from then on, and no longer with the likely one.
+    const height = await page.evaluate(() => document.body.scrollHeight);
+    await walk();
+    await expect
+      .poll(async () => Math.abs((await page.evaluate(() => document.body.scrollHeight)) - height))
+      .toBeLessThanOrEqual(1);
     // Every row says its own place, and they come in order.
     const places = await page
       .locator("tr[data-index]")

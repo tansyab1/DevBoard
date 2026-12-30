@@ -721,8 +721,9 @@ describe("a purge that fails", () => {
       for (let part = 0; part < 2; part++) await tx.execute(sql`select pg_sleep(4)`);
     };
     const request = { appId: world.appIdOf(), requestId: NO_ID };
+    // It ends before the app was read, so it cannot say what an earlier request did.
     await expect(purgeApp(request, { db, checkOwner })).rejects.toMatchObject({
-      code: "rolled_back",
+      code: "result_unknown",
     });
     expect(limit).toBeGreaterThan(0);
     expect(limit).toBeLessThanOrEqual(5_000);

@@ -485,10 +485,10 @@ describe("limits", () => {
     "%s ends in time, with safe HTML or a code",
     async (_name, markdown) => {
       const start = performance.now();
-      const result = await renderMarkdown(markdown, FILE);
+      const result = await renderMarkdown(markdown, FILE, undefined);
       expect(performance.now() - start).toBeLessThan(IN_TIME);
-      if (result.ok) expect(findings(result.html)).toEqual([]);
-      else expect(result.code).toMatch(/^(too_large|too_slow|failed)$/);
+      if (result?.ok) expect(findings(result.html)).toEqual([]);
+      else expect(result?.code).toMatch(/^(too_large|too_slow|failed)$/);
     },
     2 * IN_TIME,
   );
@@ -497,9 +497,9 @@ describe("limits", () => {
     "a parse over 5 s ends with a code, and the document that waited for it is shown",
     async () => {
       const results = await Promise.all([
-        renderMarkdown(near("> "), FILE),
+        renderMarkdown(near("> "), FILE, undefined),
         // If its time had started at the call, it would be over now.
-        renderMarkdown("*hi*", FILE),
+        renderMarkdown("*hi*", FILE, undefined),
       ]);
       expect(results).toEqual([
         { ok: false, code: "too_slow" },

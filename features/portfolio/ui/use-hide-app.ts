@@ -17,6 +17,8 @@ import {
   type VisibilityChange,
 } from "./visibility-changes";
 
+const SERVER_ERROR = 500;
+
 /** What the message says of an app that is back: after "Undo", or after "Unhide" at any later time. */
 type Restored = "restored" | "restoredAndSyncing";
 
@@ -76,8 +78,7 @@ function useChange() {
         );
 
         const newest = newestChanges(client).get(app.id);
-        // Without an answer, the server can have done it all the same.
-        const canBeDone = isThereAlready || error instanceof NoAnswerError;
+        const canBeDone = isThereAlready || isResultUnknown(error);
         await Promise.all([client.invalidateQueries(), canBeDone && loadUnseenList(client)]);
         if (newest !== newestChanges(client).get(app.id)) return;
         const isListNew = client.getQueryState(APP_LIST)?.isInvalidated === false;
@@ -157,6 +158,10 @@ const patch = ({ app, visibility }: VisibilityChange) =>
     body: { visibility },
     keepalive: true,
   });
+
+/** Without an answer, or after a fault of its own, the server can have done it all the same. */
+const isResultUnknown = (error: Error) =>
+  error instanceof NoAnswerError || (error instanceof ApiError && error.status >= SERVER_ERROR);
 
 const isSignedOut = (error: Error | undefined) =>
   error instanceof ApiError && error.code === "unauthenticated";

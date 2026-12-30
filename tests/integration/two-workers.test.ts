@@ -248,6 +248,13 @@ async function setUp(onFinished: OnFinished) {
       const rows = await Promise.all(SYNC_QUEUES.map((queue) => jobRows(app, queue)));
       return rows.flat();
     },
+    /** The states of the jobs of an app that are not over. */
+    jobsOf: async (place: number) =>
+      (await world.syncJobs())
+        .filter(({ data }) => (data as { appId: string }).appId === ids[place])
+        .map(({ state }) => state)
+        .filter((state) => !["completed", "failed"].includes(state))
+        .toSorted(),
     openItems: async () =>
       app
         .select({ status: syncRunItems.status, run: syncRuns.status })
@@ -407,16 +414,21 @@ describe.concurrent("two real workers", { timeout: TEST_MS }, () => {
       const second = await world.startWorker("second");
       await standsBy(second);
 
+      await world.makeDue(DONE);
+      await world.tick();
+      await vi.waitUntil(async () => (await world.synced()).length > 0, UNTIL);
+      await world.isQuiet();
+      // GitHub waits only from here on, because the worker gives up a request after 15 seconds.
       first.way.hold([present(names[HELD]), present(names[ASKED])]);
       await world.askFor(ASKED);
-      await world.makeDue(HELD, DONE);
+      await world.makeDue(HELD);
       await world.tick();
-      // Two syncs wait for GitHub, and the third one is over.
-      await vi.waitUntil(async () => {
-        if (!first.way.isHolding()) return false;
-        const states = (await world.syncJobs()).map(({ state }) => state);
-        return states.toSorted().join() === "active,active,completed";
-      }, UNTIL);
+      await vi.waitUntil(() => first.way.isHolding(), UNTIL);
+      // A worker sends itself a tick at its start and each minute, so a second one can always come. The app
+      // is still due then and gets a second job. This tick makes that so in every run.
+      await world.tick();
+      expect(await world.jobsOf(HELD)).toEqual(["active", "created"]);
+      expect(await world.jobsOf(ASKED)).toEqual(["active"]);
       expect(await world.synced()).toEqual([DONE]);
       await world.leaveRun(DONE);
       await end({ first, world });

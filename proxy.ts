@@ -28,7 +28,7 @@ export function proxy(request: NextRequest): NextResponse {
   const isAllowed =
     isOwnHost(request.headers.get("host"), appUrl) || EXEMPT_FROM_HOST_CHECK.has(pathname);
   if (!isAllowed) return refuse(421, appUrl, nonce);
-  if (BUILT_ERROR_PAGE.test(pathname)) return refuse(404, appUrl, nonce);
+  if (BUILT_ERROR_PAGE.test(pathname) || !isDecodable(pathname)) return refuse(404, appUrl, nonce);
 
   // Next.js reads the nonce for its scripts from the policy of the request, and the root layout reads
   // `x-nonce`. Both are always replaced, or the client would choose the nonce.
@@ -39,6 +39,16 @@ export function proxy(request: NextRequest): NextResponse {
   const response = NextResponse.next({ request: { headers } });
   setSecurityHeaders(response.headers, appUrl, nonce);
   return response;
+}
+
+/** Next.js answers 500 to a path like `/apps/x/%`, because it cannot read the parameters of the page. */
+function isDecodable(pathname: string): boolean {
+  try {
+    decodeURIComponent(pathname);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function refuse(status: 404 | 421, appUrl: string, nonce: string): NextResponse {

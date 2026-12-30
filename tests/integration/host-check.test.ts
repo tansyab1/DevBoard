@@ -329,6 +329,14 @@ describe("the headers of a page", () => {
     expect((await ask(web, { path: "/_global-error", headers: FOREIGN })).status).toBe(421);
   });
 
+  test("a path that nobody can decode is not found, also where a page has parameters", async () => {
+    for (const path of ["/apps/octo-labs/%", "/apps/%E0%A4%A/x", "/api/v1/apps/%zz", "/%"]) {
+      const answer = await ask(web, { path });
+      expect(answer.status, path).toBe(404);
+      expectSecurityHeaders(answer);
+    }
+  });
+
   test("an error in the root layout still gives an error page, which is not stored", async () => {
     const headers = { ...OWN, "X-Fail-Layout": "1" };
     const answer = await ask(web, { path: "/sign-in", headers });

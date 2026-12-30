@@ -9,10 +9,10 @@ const oneApp = { policy: "stately", payload: { appId: internalId() }, key: "appI
 const oneSync = { ...oneApp, expireInSeconds: 300, deadlineSeconds: 270, workers: 4 } as const;
 
 /**
- * A missed day cannot be read later (ADR-0004). The text gives no number, so 3 is an assumption. pg-boss tries
- * again at once.
+ * A missed day cannot be read later (ADR-0004). The text gives no numbers, so both are assumptions: 3 tries, a
+ * minute apart, are more than a restart of the database takes.
  */
-const SNAPSHOT_RETRIES = 3;
+const SNAPSHOT_RETRIES = { retryLimit: 3, retryDelaySeconds: 60 } as const;
 
 export const JOBS = {
   scheduleTick: defineJob({ queue: "schedule-tick", policy: "exclusive", payload: {} }),
@@ -29,7 +29,7 @@ export const JOBS = {
     queue: "daily-snapshot",
     policy: "exclusive",
     payload: {},
-    retryLimit: SNAPSHOT_RETRIES,
+    ...SNAPSHOT_RETRIES,
   }),
   maintenance: defineJob({ queue: "maintenance", policy: "exclusive", payload: {} }),
 } as const;

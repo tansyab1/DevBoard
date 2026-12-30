@@ -8,6 +8,12 @@ import { PROXY_IN_CONTAINER } from "./browsers";
 
 /** The names under which the tests know the servers on this machine. No other name is let through. */
 const LOCAL = ["localhost", "127.0.0.1"];
+/**
+ * Chromium's autofill service. The browser asks it by itself now and then when a page has a form. The proxy
+ * refuses it like every other host, but cannot say who asked, so it does not report it: `watchPages()` does, for
+ * a page. Exactly this address, because a font or a script from another host of Google must still fail a test.
+ */
+const ASKED_BY_CHROMIUM = "content-autofill.googleapis.com:443";
 const BINDING = "__devboardPolicyViolation";
 
 /** The query of an address can hold the `state` or the code of a sign-in. */
@@ -111,7 +117,8 @@ export async function startOutsideProxy(socketPath?: string) {
   const connected = new Set<Duplex>();
   const isRefused = ({ host, port }: Target): boolean => {
     if (LOCAL.includes(host)) return false;
-    hosts.add(`${host}:${port}`);
+    const address = `${host}:${port}`;
+    if (address !== ASKED_BY_CHROMIUM) hosts.add(address);
     return true;
   };
   const server = createServer((request, response) => {
@@ -142,6 +149,16 @@ export async function startOutsideProxy(socketPath?: string) {
           server: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
           bypass: LOCAL.join(","),
         },
+    /**
+     * Also reports `ASKED_BY_CHROMIUM` if a page of this context asks for it. Playwright names the requests of
+     * the pages, and none that the browser makes for itself.
+     */
+    watchPages(context: BrowserContext): void {
+      const { origin } = new URL(`https://${ASKED_BY_CHROMIUM}`);
+      context.on("request", (request) => {
+        if (URL.parse(request.url())?.origin === origin) hosts.add(ASKED_BY_CHROMIUM);
+      });
+    },
     /** Fails when the browser asked for an outside host since the last call. */
     check(): void {
       const asked = [...hosts];

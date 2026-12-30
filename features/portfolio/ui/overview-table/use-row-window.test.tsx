@@ -118,6 +118,14 @@ describe("useRowWindow", () => {
     expect(target.top).toBeCloseTo(300 + 53 * 50 + 63);
   });
 
+  it.each([0, 300 + 53 * 50])("starts at %s px without a scroll, even to the same place", (top) => {
+    vi.stubGlobal("scrollY", top);
+
+    render(<List />);
+
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it("does not move for a row that grows in sight", () => {
     render(<List />);
     scroll(300 + 53 * 50);

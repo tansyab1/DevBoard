@@ -292,7 +292,14 @@ const findOwnersRun: RunStore["findOwnersRun"] = async (db) => {
   const [run] = await db
     .select()
     .from(syncRuns)
-    .where(and(inArray(syncRuns.trigger, ["import", "manual"]), isActive(db)))
+    .where(
+      and(
+        inArray(syncRuns.trigger, ["import", "manual"]),
+        inArray(syncRuns.status, ACTIVE),
+        // `coalesce` keeps the database from starting with the items of every app, which are those of 14 days.
+        sql`coalesce(${hasWork(db)}, false)`,
+      ),
+    )
     .orderBy(asc(syncRuns.trigger), asc(syncRuns.scope), asc(syncRuns.startedAt))
     .limit(1);
   return run;

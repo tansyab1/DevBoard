@@ -150,6 +150,8 @@ describe("the second press of a double tap on the button that opens it", () => {
   });
 
   it("a key confirms at once", async () => {
+    // The clock of jsdom is far ahead, and any key would seem late.
+    vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
     open();
     await user().keyboard("{Tab}{Enter}");
     expect(send).toHaveBeenCalledOnce();

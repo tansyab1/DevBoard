@@ -78,7 +78,11 @@ export function VisibleApps<App extends VisibleApp>({
         items?.length === 0 ? (
           <div className="grid justify-items-start gap-3">
             <p>{t("settings.apps.noVisible")}</p>
-            <Button asChild variant="outline">
+            <Button
+              asChild
+              variant="outline"
+              className="h-auto min-h-(--density-control-md) shrink py-1 text-center whitespace-normal max-md:px-2"
+            >
               <a href={importHref}>{t("common.importRepositories")}</a>
             </Button>
           </div>
@@ -147,7 +151,8 @@ interface PagesProps {
 
 function Pages({ page, pages, onPage }: PagesProps) {
   const t = useTranslations("settings.apps");
-  const size = "max-md:h-(--density-control-lg)";
+  const size =
+    "max-md:h-auto max-md:min-h-(--density-control-lg) max-md:shrink max-md:whitespace-normal";
 
   return (
     <nav

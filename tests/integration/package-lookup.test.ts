@@ -1,7 +1,16 @@
-import { asc } from "drizzle-orm";
+import { asc, eq, type SQL } from "drizzle-orm";
+import type { PgTable, SelectedFields } from "drizzle-orm/pg-core";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { packages } from "@/platform/db/schema";
+import type { PackageLookup } from "@/features/packages/application/lookup";
+import { refreshPackageVersions } from "@/features/packages/application";
+import {
+  readEnrichTarget,
+  requestOf,
+  storeOfApp,
+} from "@/features/trends/application/contributors";
+import type { Database } from "@/platform/db";
+import { apps, packages } from "@/platform/db/schema";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import type { GithubGateway } from "@/platform/github/gateway";
 import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
@@ -10,6 +19,7 @@ import { appEnrich } from "@/worker/handlers/app-enrich";
 import { ago, DAY, MINUTE, startSyncWorld, type SyncWorld } from "./support/app-sync";
 import { listen } from "./support/proxy";
 import { setupPostgres } from "./support/postgres";
+import { present } from "./support/schema";
 
 /*
  * The package versions of `app-enrich` (R-022, R-023) with a real database, the fake GitHub, the fake registries
@@ -230,6 +240,44 @@ describe("a private repository (R-023)", () => {
     });
     await enrich({ gateway });
     expect(await stored()).toEqual([["npm", "demo-kit", null, "private_not_checked"]]);
+  });
+
+  test.each([
+    ["hidden", { visibility: "hidden", hiddenAt: new Date(), syncGeneration: 1 }],
+    ["hidden and shown again", { syncGeneration: 1 }],
+  ] as const)("an app that is %s during a lookup stores nothing", async (_, values) => {
+    await given(NPM);
+    await enrich({ gateway: world.interruptedAt(CHECK, () => world.setApp(values)) });
+    expect(asked()).toHaveLength(1);
+    expect(await stored()).toEqual([]);
+  });
+
+  test("an app that is purged between its files and its visibility sends 0", async () => {
+    await given(NPM);
+    const appId = world.appIdOf();
+    const { signal } = new AbortController();
+    const context = { ...world.context, signal, write: writeWithLock };
+    const target = present(await readEnrichTarget(context.database, appId));
+    /** The app goes right before it is read, so its files are known and it is not. */
+    const database = {
+      select: (fields: SelectedFields) => ({
+        from: (table: PgTable) => ({
+          where: async (condition: SQL) => {
+            if (table === apps) await world.owner.delete(apps).where(eq(apps.id, appId));
+            return context.database.select(fields).from(table).where(condition);
+          },
+        }),
+      }),
+    } as unknown as Database;
+    const [ask, checks] = [vi.fn<PackageLookup["ask"]>(), [] as string[]];
+    await refreshPackageVersions({
+      ...{ database, appId, ask, request: requestOf(target, context) },
+      gateway: world.watched({ asked: (name) => checks.push(name) }),
+      store: (store) => storeOfApp(context, target, store),
+    });
+    expect(ask).not.toHaveBeenCalled();
+    expect(checks).toEqual([]);
+    expect(await stored()).toEqual([]);
   });
 
   test.each([404, 500])("a failed visibility check sends 0 (%i)", async (status) => {

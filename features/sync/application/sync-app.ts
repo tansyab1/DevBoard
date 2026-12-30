@@ -106,6 +106,7 @@ interface SyncStore<S extends Start> {
     start: S,
     result: Result,
     alongside: (transaction: Transaction) => Promise<void>,
+    job: Pick<SyncJob, "signal" | "write">,
   ) => Promise<{ readonly outcome: "stored" } | { readonly outcome: "discarded"; reason: string }>;
 }
 
@@ -423,18 +424,15 @@ async function assertAllowed(transaction: Transaction): Promise<void> {
 async function readAndStore<S extends Start>(
   { database, gateway, jobs, store, results }: SyncDependencies<S>,
   start: S,
-  { signal, ...plan }: ReadPlan & { readonly signal: AbortSignal },
+  plan: ReadPlan,
+  job: Pick<SyncJob, "signal" | "write">,
 ): Promise<Ending> {
   const { appId } = start;
   const { isFullPass } = plan;
-  const { result, documents } = await readChanges({ database, gateway, store }, start, {
-    ...plan,
-    signal,
-  });
+  const { result, documents } = await readChanges({ database, gateway, store }, start, plan);
   // Also after a sync without a change, because the pipeline can have a new version (NR-010).
   const prepared = await prepareDocuments(database, gateway, documents);
-  signal.throwIfAborted();
-  const stored = await store.storeSync(database, start, result, async (transaction) => {
+  const alongside = async (transaction: Transaction) => {
     await assertAllowed(transaction);
     await storeDocuments(transaction, prepared);
     await applyAppSettings(transaction, { appId });
@@ -445,7 +443,8 @@ async function readAndStore<S extends Start>(
     await startTrends(transaction, { appId, jobs });
     if (hasChanges(result)) await jobs.send(transaction, JOBS.appEnrich, { appId });
     if (isFullPass) await queueStarBackfill(transaction, { appId });
-  });
+  };
+  const stored = await store.storeSync(database, start, result, alongside, job);
   return stored.outcome === "stored"
     ? { item: { kind: "succeeded" }, isStored: true }
     : endOfDiscarded(stored.reason);
@@ -503,13 +502,14 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
   if (!running) return;
 
   const startedAt = clock.now();
-  const ending = await readAndStore(deps, start, {
+  const readPlanned: ReadPlan = {
     owner: plan.owner,
     purpose: purposeOfSync(job.purpose, running.trigger),
     mayRetry: plan.consecutiveFailures < FAILURES_WITHOUT_RETRY,
     isFullPass: isScheduled && isFullPassDue(start.lastFullSyncAt, start.startedAt),
     signal,
-  }).catch((error: unknown) => {
+  };
+  const ending = await readAndStore(deps, start, readPlanned, job).catch((error: unknown) => {
     // The error of a statement holds its parameters. The logger leaves them out, and nothing else gets it.
     if (!isExplained(error, signal)) log.error("a sync failed", { appId }, error);
     return endOfError(error, signal, running.trigger);

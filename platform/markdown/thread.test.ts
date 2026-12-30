@@ -73,6 +73,20 @@ describe("the parse process", () => {
     expect(end()).toEqual({ exitCode: 0, signalCode: null });
   });
 
+  test("the signal of the job kills it, and it has ended when the caller hears of it", async () => {
+    const job = new AbortController();
+    const reason = new Error("The job is over");
+    const result = renderInProcess(
+      "",
+      FILE,
+      { ...PATIENT, signal: job.signal },
+      running("setInterval(() => {}, 1_000);"),
+    );
+    job.abort(reason);
+    await expect(result).rejects.toBe(reason);
+    expect(end()).toEqual({ exitCode: null, signalCode: "SIGKILL" });
+  });
+
   test("has the approved limits", () => {
     expect(LIMITS).toEqual({ timeMs: 5_000, memoryMb: 512 });
   });

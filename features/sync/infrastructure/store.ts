@@ -21,6 +21,7 @@ import type {
   RepositoryFacts,
 } from "@/platform/github/reads";
 import type { Validator } from "@/platform/github/validators";
+import type { JobContext } from "@/platform/jobs";
 import { renderMarkdown, RENDERER_VERSION } from "@/platform/markdown";
 
 /*
@@ -97,6 +98,9 @@ export type StoreOutcome =
 
 type Transaction = LockedTransaction<"key share">;
 
+/** For a caller without an end. */
+const NO_JOB = { signal: new AbortController().signal, write: writeWithLock };
+
 /** `null` if nothing may be synced: the app is gone or hidden, or the instance has no owner. */
 export async function readSyncStart(db: Database, appId: string): Promise<SyncStart | null> {
   // One statement, so that the time and both generations belong together.
@@ -139,18 +143,20 @@ export function readOpenItems(db: Database, appId: string): Promise<readonly Ite
  * is not as it was at the start. `alongside` writes what belongs to other features, such as the documents, in
  * the same transaction and after the items. It must not call GitHub.
  *
- * The notes of the releases are rendered before the transaction, so that no lock waits for a parser.
+ * The notes of the releases are rendered before the transaction, so that no lock waits for a parser. After the
+ * end of the job, neither a parse nor the transaction goes on.
  */
 export async function storeSync(
   db: Database,
   start: SyncStart,
   result: SyncResult,
   alongside: (transaction: Transaction) => Promise<void> = () => Promise.resolve(),
+  job: Pick<JobContext, "signal" | "write"> = NO_JOB,
 ): Promise<StoreOutcome> {
-  const notes = await renderReleases(start, result);
+  const notes = await renderReleases(start, result, job.signal);
   const lock = { lock: "key share", generation: start.dataGeneration } as const;
   try {
-    const written = await writeWithLock(db, lock, async (transaction): Promise<StoreOutcome> => {
+    const written = await job.write(db, lock, async (transaction): Promise<StoreOutcome> => {
       const reason = await lockApp(transaction, start, "lastSyncedAt");
       if (reason) return { outcome: "discarded", reason };
       await storeApp(transaction, start, result);
@@ -365,6 +371,7 @@ type ReleaseRow = Omit<typeof releases.$inferInsert, "appId">;
 async function renderReleases(
   start: SyncStart,
   { repository, releases: read }: SyncResult,
+  signal: AbortSignal,
 ): Promise<readonly ReleaseRow[] | null> {
   if (!read.isChanged) return null;
   const { owner, name } = repository.isChanged ? repository.data : start.repository;
@@ -379,7 +386,7 @@ async function renderReleases(
       publishedAt: release.publishedAt,
       isPrerelease: release.isPrerelease,
       url: release.url,
-      ...(await renderNotes(release, { owner, repo: name })),
+      ...(await renderNotes(release, { owner, repo: name }, signal)),
     })),
   );
 }
@@ -387,10 +394,11 @@ async function renderReleases(
 async function renderNotes(
   { tag, notes, areNotesTooLarge }: Release,
   repository: { readonly owner: string; readonly repo: string },
+  signal: AbortSignal,
 ): Promise<Pick<ReleaseRow, "notesSource" | "notesHtml" | "rendererVersion" | "warningCode">> {
   const none = { notesSource: notes, notesHtml: null, rendererVersion: null, warningCode: null };
   if (notes === null) return areNotesTooLarge ? { ...none, warningCode: "too_large" } : none;
-  const rendered = await renderMarkdown(notes, { ...repository, ref: tag, path: "" });
+  const rendered = await renderMarkdown(notes, { ...repository, ref: tag, path: "" }, signal);
   return rendered.ok
     ? { ...none, notesHtml: rendered.html, rendererVersion: RENDERER_VERSION }
     : { ...none, warningCode: rendered.code };

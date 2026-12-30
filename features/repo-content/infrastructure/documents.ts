@@ -251,10 +251,10 @@ async function download(
 /** The version is kept for a failure too, so that only another version tries again. */
 async function render(
   source: string,
-  { repository: { owner, name } }: PrepareOptions,
+  { repository: { owner, name }, signal }: PrepareOptions,
   place: Pick<RepositoryFile, "ref" | "path">,
 ): Promise<Rendered> {
-  const result = await renderMarkdown(source, { owner, repo: name, ...place });
+  const result = await renderMarkdown(source, { owner, repo: name, ...place }, signal);
   return {
     html: result.ok ? result.html : null,
     rendererVersion: RENDERER_VERSION,

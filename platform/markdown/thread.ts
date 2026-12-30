@@ -12,6 +12,12 @@ const SECOND_MS = 1_000;
  * heap. Memory outside the heap does not count, and only a limit of the container can catch that.
  */
 export const LIMITS = { timeMs: 5 * SECOND_MS, memoryMb: 512 };
+interface Limits {
+  readonly timeMs: number;
+  readonly memoryMb: number;
+  /** Of the job that wants the document. */
+  readonly signal?: AbortSignal | undefined;
+}
 
 const MB = 1_024 * 1_024;
 /** A small source can repeat one long address many times. No document of 1 MB needs more than this. */
@@ -95,7 +101,7 @@ function toResult(text: string): MarkdownResult {
 }
 
 /** `undefined` when the system gives no process, for example because it has no memory for one. */
-function start({ url, execArgv }: ChildFile, { timeMs, memoryMb }: typeof LIMITS) {
+function start({ url, execArgv }: ChildFile, { timeMs, memoryMb }: Limits) {
   const node = [
     process.execPath,
     `--max-old-space-size=${memoryMb}`,
@@ -143,14 +149,17 @@ function answerOf(child: ChildProcess): Promise<MarkdownResult> {
  * parser's list of events does. A thread would take the worker with it.
  *
  * The process has ended when the result is there, so two of them never use memory at the same time.
+ * It rejects only when the signal ends it, with the reason of the signal.
  */
 export async function renderInProcess(
   markdown: string,
   file: RepositoryFile,
-  limits = LIMITS,
+  limits: Limits = LIMITS,
   program = childFile(import.meta.url),
 ): Promise<MarkdownResult> {
-  const { promise: tooSlow, resolve } = Promise.withResolvers<MarkdownResult>();
+  const { signal } = limits;
+  signal?.throwIfAborted();
+  const { promise: tooSlow, resolve, reject } = Promise.withResolvers<MarkdownResult>();
   const timer = setTimeout(() => resolve({ ok: false, code: "too_slow" }), limits.timeMs);
   const child = start(program, limits);
   if (!child) {
@@ -162,10 +171,13 @@ export async function renderInProcess(
   for (const stream of child.stdio) stream?.on("error", () => {});
   const input: ChildInput = { markdown, file };
   child.stdin?.end(JSON.stringify(input));
+  const leave = () => reject(signal?.reason);
+  signal?.addEventListener("abort", leave, { once: true });
   try {
     return await Promise.race([answerOf(child), tooSlow]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", leave);
     // No process can ignore this signal. For one that has ended it does nothing.
     child.kill("SIGKILL");
     for (const stream of child.stdio) stream?.destroy();

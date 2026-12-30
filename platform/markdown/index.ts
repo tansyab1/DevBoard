@@ -1,7 +1,7 @@
 import "server-only";
 import type { RepositoryFile } from "./links";
 import type { MarkdownResult } from "./result";
-import { renderInProcess } from "./thread";
+import { LIMITS, renderInProcess } from "./thread";
 
 export type { RepositoryFile } from "./links";
 export type { MarkdownResult, MarkdownWarning } from "./result";
@@ -25,13 +25,28 @@ let last: Promise<unknown> = Promise.resolve();
  *
  * One document at a time in this process, because each parse may use 512 MB and slows down the others.
  * The 5 seconds of a document start with its own process, not while it waits.
+ *
+ * The signal of the job ends the wait and the process. Then this rejects with its reason, and at once for a
+ * document that waits: those of other jobs before it can take longer than the job has left.
  */
 export async function renderMarkdown(
   markdown: string,
   file: RepositoryFile,
+  signal: AbortSignal | undefined,
 ): Promise<MarkdownResult> {
   if (Buffer.byteLength(markdown) > MAX_SOURCE_BYTES) return { ok: false, code: "too_large" };
-  const result = last.then(() => renderInProcess(markdown, file));
+  signal?.throwIfAborted();
+  const { promise: ended, reject } = Promise.withResolvers<never>();
+  const leave = () => reject(signal?.reason);
+  signal?.addEventListener("abort", leave, { once: true });
+  const result = last.then(() => {
+    signal?.throwIfAborted();
+    return renderInProcess(markdown, file, { ...LIMITS, signal });
+  });
   last = result.catch(() => {});
-  return result;
+  try {
+    return await Promise.race([result, ended]);
+  } finally {
+    signal?.removeEventListener("abort", leave);
+  }
 }

@@ -25,6 +25,7 @@ let gateway: GithubGateway;
 let lines: string[];
 let reserved: RequestInfo[];
 let outcomes: Outcome[];
+let waits: number[];
 /** What was sent to GraphQL. */
 let bodies: { query: string; operationName: string; variables: Record<string, unknown> }[];
 type Effect = Parameters<FakeGithub["control"]["addFault"]>[0]["effect"];
@@ -37,7 +38,7 @@ beforeEach(async () => {
   // DevBoard takes links to GitHub's own host only, so the fake must write that one.
   fake = await startFakeGithub({ webUrl: "https://github.com" });
   const token = fake.installationToken();
-  [lines, reserved, outcomes, bodies, faults] = [[], [], [], [], []];
+  [lines, reserved, outcomes, bodies, faults, waits] = [[], [], [], [], [], []];
   const outbound = createOutboundFetch({
     environment: "test",
     githubApiUrl: fake.urls.api,
@@ -66,7 +67,7 @@ beforeEach(async () => {
       fetch,
       tokens: { get: () => Promise.resolve(token), drop: () => Promise.resolve([]) },
       database: {} as Database,
-      clock: { now: () => NOW, wait: () => Promise.resolve() },
+      clock: { now: () => NOW, wait: (ms) => Promise.resolve(void waits.push(ms)) },
       random: () => 0.5,
       log: createLogger((line) => lines.push(line)),
       onResume: () => {},
@@ -208,19 +209,37 @@ describe("a repository that is too heavy for one query is read in three parts", 
       "a part that is missing without an error",
       () => ({ type: "answer", status: 200, body: { data: { repository: half() } } }),
     ],
-    ["502", () => ({ type: "answer", status: 502 })],
-    ["504", () => ({ type: "answer", status: 504 })],
   ])("%s", async (_, effect) => {
     put({ title: "Bug" }, { kind: "pull", title: "Pull" });
     const parts = await inParts();
     bodies.length = 0;
     failAt("FirstSync", effect(), { times: 9 });
 
-    // It may retry the parts, but not the query that was too heavy.
-    target = { ...target, mayRetry: true };
     expect(await read()).toEqual(parts);
     expect(operations()).toEqual(["FirstSync", ...PARTS]);
     expect(lines.join()).not.toContain(MARKER);
+  });
+
+  test("504, but only after the retries, because it can be an outage too", async () => {
+    put({ title: "Bug" }, { kind: "pull", title: "Pull" });
+    const parts = await inParts();
+    [bodies, reserved, outcomes] = [[], [], []];
+    failAt("FirstSync", { type: "answer", status: 504 }, { times: 9 });
+
+    expect(await read()).toEqual(parts);
+    expect(operations()).toEqual([...Array<string>(3).fill("FirstSync"), ...PARTS]);
+    expect(waits).toEqual([750, 1_500]);
+    // GitHub can have counted each of them.
+    expect(reserved.map(({ cost }) => cost)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(outcomes.every(({ isSent }) => isSent)).toBe(true);
+  });
+
+  test("504 for an app that may not be retried, at once", async () => {
+    target = { ...target, mayRetry: false };
+    failAt("FirstSync", { type: "answer", status: 504 }, { times: 9 });
+    await read();
+    expect(operations()).toEqual(["FirstSync", ...PARTS]);
+    expect(waits).toEqual([]);
   });
 
   test("no answer in time", async () => {
@@ -237,10 +256,45 @@ describe("a repository that is too heavy for one query is read in three parts", 
   });
 
   test("if a part fails too, the read fails", async () => {
-    failAt("FirstSync", { type: "answer", status: 502 });
+    failAt("FirstSync", { type: "answer", status: 504 }, { times: 3 });
     failAt("Issues", { type: "answer", status: 500 });
     expect(await failureOf(read())).toMatchObject({ code: "server_error" });
   });
+});
+
+const LOST: Effect = { type: "disconnect" };
+describe("a glitch is retried like that of any other read", () => {
+  test.each<[string, Effect]>([
+    ["a lost connection", LOST],
+    ["502", { type: "answer", status: 502 }],
+    ["503", { type: "answer", status: 503 }],
+    ["504", { type: "answer", status: 504 }],
+  ])("%s, once or twice", async (_, effect) => {
+    put({ title: "Bug" });
+    for (const times of [1, 2]) {
+      [bodies, reserved] = [[], []];
+      failAt("FirstSync", effect, { times });
+      expect((await read()).items).toMatchObject([{ title: "Bug" }]);
+      expect(operations()).toEqual(Array(times + 1).fill("FirstSync"));
+      expect(reserved).toHaveLength(times + 1);
+    }
+  });
+
+  test.each<[code: string, effect: Effect, mayRetry: boolean, attempts: number]>([
+    ["network", LOST, true, 3],
+    ["network", LOST, false, 1],
+    ["server_error", { type: "answer", status: 502 }, true, 3],
+    ["server_error", { type: "answer", status: 503 }, true, 3],
+    ["server_error", { type: "answer", status: 500 }, true, 1],
+  ])(
+    "%s that lasts fails the read: %o, retries: %s",
+    async (code, effect, mayRetry, count) => {
+      target = { ...target, mayRetry };
+      failAt("FirstSync", effect, { times: 9 });
+      expect(await failureOf(read())).toMatchObject({ code });
+      expect(operations()).toEqual(Array(count).fill("FirstSync"));
+    },
+  );
 });
 
 describe("no other failure is tried in parts", () => {

@@ -21,15 +21,18 @@ test.afterEach(({ stack }) => removeApps(stack));
 const MOST_SHIFT = 0.1;
 /** A line may be a little higher than its bar. */
 const TOLERANCE = 8;
+/** The first list, whose titles are as long as most. */
+const LIST = 3;
+const LIST_TOLERANCE = 0.1;
 const panel = (page: Page) => page.getByRole("tabpanel", { name: "Community" });
 
-/** Top and left of the parts, from the top of the panel, in the order of the page. */
+/** Top, left and height of the parts, from the top of the panel, in the order of the page. */
 const placesOf = (page: Page, selector: string) =>
   panel(page).evaluate((shown, parts) => {
     const start = shown.getBoundingClientRect();
     return [...shown.querySelectorAll(parts)].map((part) => {
-      const { x, y } = part.getBoundingClientRect();
-      return { x: x - start.x, y: y - start.y };
+      const { x, y, height } = part.getBoundingClientRect();
+      return { x: x - start.x, y: y - start.y, height };
     });
   }, selector);
 
@@ -64,6 +67,8 @@ for (const width of [320, 768, 1440]) {
       return isFixed(index) && !(Math.abs(place.x - x) <= 1 && Math.abs(place.y - y) <= TOLERANCE);
     });
     expect({ moved, before, after }).toMatchObject({ moved: [] });
+    const share = (before[LIST]?.height ?? 0) / (after[LIST]?.height ?? 0);
+    expect(Math.abs(share - 1), `${share} of the height`).toBeLessThan(LIST_TOLERANCE);
     const shifts = await page.evaluate(() => (window as unknown as { shifts: number[] }).shifts);
     expect(shifts.reduce((sum, value) => sum + value, 0)).toBeLessThan(MOST_SHIFT);
   });

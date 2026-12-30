@@ -314,31 +314,35 @@ describe("nothing to show", () => {
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
   });
 
+  // Those that were closed before the import are never read, so GitHub can have some that are not here.
   it.each([
-    ["issues", "No pull requests yet.", "Recent issues"],
-    ["pullRequests", "No issues yet.", "Recent pull requests"],
-  ] as const)("only %s: the other list says that it is empty", (kind, text, name) => {
+    ["issues", "Recent issues", "Recent pull requests"],
+    ["pullRequests", "Recent pull requests", "Recent issues"],
+  ] as const)("only %s: the other list is left out with its heading", (kind, name, other) => {
     show({ [kind]: [item({ state: "closed" })] });
     expect(rowsOf(name)).toHaveLength(1);
-    expect(screen.getByText(text)).toBeVisible();
     expect(screen.getAllByRole("list")).toHaveLength(1);
-    expect(screen.queryByText("No open issues or pull requests")).not.toBeInTheDocument();
+    expect(screen.queryByText(other)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent(/No (open )?(issues|pull)/);
   });
 
-  it("open issues that are counted but not stored are never called none", () => {
-    show({ openIssues: 4 });
-    expect(stat("Open issues")).toHaveTextContent("4");
-    expect(document.body).not.toHaveTextContent(/No (open )?issues/);
-    expect(screen.getByText("No pull requests yet.")).toBeVisible();
+  it.each([
+    ["issues that are counted but not stored", { openIssues: 4 }],
+    ["issues that nobody has counted yet", { openIssues: null }],
+    ["pull requests that are counted but not stored", { openPullRequests: 2 }],
+  ])("open %s are never called none", (_name, counts) => {
+    show(counts);
+    expect(document.body).not.toHaveTextContent(/No (open )?(issues|pull)/);
+    expect(screen.queryByRole("heading", { level: 3 })).not.toBeInTheDocument();
   });
 
-  it("an app that was never synced claims no number and no empty list", () => {
+  it("an app that was never synced claims no number, no empty list and no next sync", () => {
     show({ isSynced: false, openIssues: null, contributors: null });
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Community");
-    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Not synced yet");
-    expect(
-      screen.getByText("New issues and pull requests appear here after the next sync."),
-    ).toBeVisible();
+    expect(screen.getByText("Not synced yet")).toBeVisible();
+    // Its first sync can have failed for good, for example without access.
+    expect(document.body).not.toHaveTextContent("next sync");
     expect(screen.queryByRole("term")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/\bNo\b/);
   });

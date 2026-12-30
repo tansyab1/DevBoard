@@ -60,6 +60,7 @@ test("7, 3 and 23, ten of each list with their dates, and only GitHub behind the
     ["Recent issues", "issues/101", "Closed"],
     ["Recent pull requests", "pull/201", "Merged"],
   ] as const) {
+    await expect(panel(page).getByRole("heading", { level: 3, name: list })).toBeVisible();
     await expect(rows(page, list)).toHaveCount(10);
     await expect(rows(page, list).first()).toContainText("Open");
     await expect(rows(page, list).last()).toContainText(state);
@@ -128,7 +129,8 @@ test("an app without items, one without a sync and one that is hidden", async ({
 
   await changeApp(stack, 4, "last_synced_at = null, open_issues = null, contributors = null");
   await open(page);
-  await expect(panel(page).getByRole("heading", { level: 3 })).toHaveText("Not synced yet");
+  await expect(text(page, "Not synced yet")).toBeVisible();
+  await expect(panel(page)).not.toContainText("next sync");
   await expect(panel(page).getByRole("term")).toHaveCount(0);
 
   await storeCommunity(stack, 4);
@@ -150,6 +152,14 @@ test("a tab that cannot be read says so in its place, and Retry brings it", asyn
     await page.goto(TAB);
     await expect(panel(page).getByRole("alert")).toContainText("Couldn't load community activity.");
     await expect(page.getByRole("heading", { level: 1, name: "app-4" })).toBeVisible();
+    // The other tabs go on working.
+    for (const tab of ["Overview", "Releases", "Trends", "Community"]) {
+      await page.getByRole("tab", { name: tab }).click();
+      await expect(page.getByRole("tabpanel", { name: tab })).toBeVisible();
+      await expect(page.locator("[role=tabpanel] [aria-busy=true]")).toHaveCount(0);
+      const failures = page.getByRole("tabpanel").getByRole("alert");
+      await expect(failures).toHaveCount(tab === "Community" ? 1 : 0);
+    }
   } finally {
     await moveContributors(stack, "back");
   }

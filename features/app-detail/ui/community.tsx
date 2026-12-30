@@ -3,7 +3,6 @@ import {
   ExternalLinkIcon,
   GitPullRequestIcon,
   MessagesSquareIcon,
-  RefreshCwIcon,
 } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useId } from "react";
@@ -31,7 +30,7 @@ const BREAKING_BADGES =
 
 /** Issues, pull requests and contributors of one app (ux-spec.md S3), for the server. */
 export function CommunitySections({ community, hasMoreContributors }: CommunitySectionsProps) {
-  const t = useTranslations("appDetail.community");
+  const t = useTranslations();
   const { isSynced, contributors, topContributors } = community;
   // A number that is not known yet gives no section, because "No contributors yet." could be wrong.
   const isRanked = isSynced && (topContributors.length > 0 || contributors === 0);
@@ -39,32 +38,19 @@ export function CommunitySections({ community, hasMoreContributors }: CommunityS
   return (
     <div className="flex flex-col gap-8">
       <section className="flex flex-col gap-4">
-        <h2>{t("heading")}</h2>
+        <h2>{t("appDetail.community.heading")}</h2>
         {isSynced ? (
           <>
             <Counts community={community} hasMoreContributors={hasMoreContributors} />
             <Activity community={community} />
           </>
         ) : (
-          <NotSynced />
+          // Not more, because the first sync can have failed for good, for example without access.
+          <p className="text-muted-foreground">{t("sync.never")}</p>
         )}
       </section>
       {isRanked && <Contributors people={topContributors} />}
     </div>
-  );
-}
-
-/** Nothing is known of the app, so nothing here says that there are no issues. */
-function NotSynced() {
-  const t = useTranslations();
-  return (
-    <EmptyState
-      compact
-      icon={RefreshCwIcon}
-      headingLevel={3}
-      title={t("sync.never")}
-      description={t("appDetail.community.empty.body")}
-    />
   );
 }
 
@@ -98,7 +84,9 @@ function Counts({ community, hasMoreContributors }: CommunitySectionsProps) {
 function Activity({ community }: Pick<CommunitySectionsProps, "community">) {
   const t = useTranslations("appDetail.community");
   const { issues, pullRequests, openIssues, openPullRequests } = community;
-  if (issues.length === 0 && pullRequests.length === 0 && !openIssues) {
+  if (issues.length === 0 && pullRequests.length === 0) {
+    // Only the counts prove it. GitHub can count an item that is not stored yet.
+    if (openIssues !== 0 || openPullRequests !== 0) return null;
     return (
       <EmptyState
         compact
@@ -111,43 +99,24 @@ function Activity({ community }: Pick<CommunitySectionsProps, "community">) {
   }
   return (
     <div className="grid gap-x-8 gap-y-6 lg:grid-cols-2">
-      <ItemList
-        heading={t("recentIssues")}
-        items={issues}
-        // GitHub can count an issue that is not stored yet.
-        empty={openIssues ? null : t("noIssues")}
-      />
-      <ItemList
-        heading={t("recentPrs")}
-        items={pullRequests}
-        empty={openPullRequests ? null : t("noPrs")}
-      />
+      <ItemList heading={t("recentIssues")} items={issues} />
+      <ItemList heading={t("recentPrs")} items={pullRequests} />
     </div>
   );
 }
 
-interface ItemListProps {
-  heading: string;
-  items: readonly CommunityItem[];
-  /** The line of an empty list, or `null` if it would not be true. */
-  empty: string | null;
-}
-
-function ItemList({ heading, items, empty }: ItemListProps) {
+/** Says nothing if it is empty: an item that was closed before the import is on GitHub, but not stored. */
+function ItemList({ heading, items }: { heading: string; items: readonly CommunityItem[] }) {
   const id = useId();
-  if (items.length === 0 && !empty) return null;
+  if (items.length === 0) return null;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <h3 id={id}>{heading}</h3>
-      {items.length === 0 ? (
-        <p className="text-muted-foreground">{empty}</p>
-      ) : (
-        <ul aria-labelledby={id} className="divide-y border-y">
-          {items.map((item) => (
-            <Item key={item.number} item={item} />
-          ))}
-        </ul>
-      )}
+      <ul aria-labelledby={id} className="divide-y border-y">
+        {items.map((item) => (
+          <Item key={item.number} item={item} />
+        ))}
+      </ul>
     </div>
   );
 }

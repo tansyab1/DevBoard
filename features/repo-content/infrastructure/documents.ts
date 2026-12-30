@@ -24,6 +24,7 @@ import {
   type MarkdownWarning,
   type RepositoryFile,
 } from "@/platform/markdown";
+import { CONFIG_VERSION, keepConfig } from "../domain/devboard-config";
 
 /*
  * The known files of a repository (ADR-0005) and their HTML (ADR-0006). A sync reads and renders outside of
@@ -64,6 +65,12 @@ const packageName = z
   .regex(/^\P{Cc}*$/u)
   .optional();
 
+/** A file of which not the text is stored, but what `keep` makes of it. It never throws. */
+interface Reduced {
+  readonly version: number;
+  readonly keep: (text: string) => Text;
+}
+
 interface Manifest {
   readonly version: number;
   /** For a parser that needs much more time or memory than the text is long. */
@@ -75,33 +82,34 @@ interface Manifest {
 
 /**
  * Files of which only these fields are stored, always as JSON (ADR-0006). A missing field is no mistake.
- * Raise `version` with every change of `fields`: the files are then fetched again, because the stored text
+ * Raise `version` with every change of what is kept: the files are then fetched again, because the stored text
  * lacks what was not known before. It is stored as `renderer_version`, which is empty for a text as it was
  * read.
  */
-const MANIFESTS: Partial<Record<KnownPath, Manifest>> = {
+const REDUCED: Partial<Record<KnownPath, Reduced>> = {
+  ".devboard.yml": { version: CONFIG_VERSION, keep: keepConfig },
   // FR-16: the name of the npm package, unless it is private.
-  "package.json": {
+  "package.json": manifest({
     version: 2,
     parse: (text) => JSON.parse(text) as unknown,
     fields: z.object({ name: packageName, private: z.boolean().optional() }),
-  },
+  }),
   // FR-16: the name of the PyPI package.
-  "pyproject.toml": {
+  "pyproject.toml": manifest({
     version: 1,
     // One dotted key of 1 MB takes 0.3 s and 300 MB. Of this size, the worst file found takes 0.1 s and 112 MB.
     maxBytes: 256 * 1_024,
     // Without the option, one number over 2^53 anywhere in the file would be an error.
     parse: (text) => parseToml(text, { integersAsBigInt: "asNeeded" }),
     fields: z.object({ project: z.object({ name: packageName }).optional() }),
-  },
+  }),
 };
 /** NR-010 asks for a warning at 10,000 nested lists. A manifest needs fewer than ten levels. */
 const DEEPEST_MANIFEST = 100;
 
 /** The version of what is made of a file, or `null` if its text is stored as it is. */
 const versionOf = (path: KnownPath): number | null =>
-  isMarkdown(path) ? RENDERER_VERSION : (MANIFESTS[path]?.version ?? null);
+  isMarkdown(path) ? RENDERER_VERSION : (REDUCED[path]?.version ?? null);
 
 /** For links in a text whose commit is not known. GitHub leads it to the default branch. */
 const DEFAULT_BRANCH = "HEAD";
@@ -224,16 +232,18 @@ async function processText(
   if (source !== null && isMarkdown(place.path)) {
     return { source, ...(await render(source, options, place)) };
   }
-  const manifest = MANIFESTS[place.path];
-  if (source === null || !manifest)
+  const reduced = REDUCED[place.path];
+  if (source === null || !reduced)
     return { source, html: null, rendererVersion: null, warningCode };
-  const kept = keepFields(source, manifest);
-  return {
-    source: kept,
-    html: null,
-    rendererVersion: manifest.version,
-    warningCode: kept === null ? "failed" : null,
+  return { ...reduced.keep(source), html: null, rendererVersion: reduced.version };
+}
+
+function manifest(form: Manifest): Reduced {
+  const keep = (text: string): Text => {
+    const source = keepFields(text, form);
+    return { source, warningCode: source === null ? "failed" : null };
   };
+  return { version: form.version, keep };
 }
 
 /** `null` if the text does not fit. Why is not said, because the errors of the parsers quote it. */
@@ -316,7 +326,7 @@ async function remakeStoredFiles(
         isNotNull(source),
         or(
           and(like(path, "%.md"), isOutdated(rendererVersion)),
-          and(inArray(path, Object.keys(MANIFESTS)), isNull(rendererVersion)),
+          and(inArray(path, Object.keys(REDUCED)), isNull(rendererVersion)),
         ),
       ),
     );

@@ -105,11 +105,72 @@ test("another tab: a purge of an app that is visible again deletes nothing", asy
   await open(page, stack, 2, 1);
   await button(page, "Purge data for octo-labs/app-1…").click();
   await changeApp(stack, 1, "visibility = 'visible', hidden_at = null");
-  await page.getByRole("alertdialog").getByRole("button", { name: "Purge data" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Purge data" }).press("Enter");
   await expect(page.getByRole("alertdialog")).toContainText("made visible in another tab");
   await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
   await expect(button(page, "Hide octo-labs/app-1")).toBeVisible();
 });
+
+for (const [width, height] of [
+  [390, 844],
+  [320, 640],
+] as const)
+  test(`a double tap at ${width} px opens the dialog and does not confirm`, async ({
+    page,
+    stack,
+  }) => {
+    await open(page, stack, 8, 6);
+    await page.setViewportSize({ width, height });
+    let count = 0;
+    await page.route("**/purge", (route) => {
+      count += 1;
+      return route.abort();
+    });
+    const purge = button(page, "Purge data for octo-labs/app-1…");
+    const dialog = page.getByRole("alertdialog");
+    const confirm = dialog.getByRole("button", { name: "Purge data" });
+    const middleOf = async (one: typeof purge) => {
+      const box = await one.boundingBox();
+      if (!box) throw new Error("It is not on the page");
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    await purge.click();
+    await expect(confirm).toBeVisible();
+    const target = await middleOf(confirm);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    for (const pause of [80, 250]) {
+      // The worst place: the button that opens it lies under the one that confirms.
+      const { y } = await middleOf(purge);
+      await page.evaluate((by) => window.scrollBy(0, by), y - target.y);
+      const { x, y: at } = await middleOf(purge);
+      expect(Math.abs(at - target.y)).toBeLessThan(5);
+      await page.mouse.click(x, at);
+      await page.waitForTimeout(pause);
+      await page.mouse.click(x, at);
+      await expect(dialog).toBeVisible();
+      // Longer than the pause of the button, so that a late request would be seen.
+      await page.waitForTimeout(700);
+      expect(count).toBe(0);
+      const isUnder = await confirm.evaluate(
+        (one, [left = 0, top = 0]) => one.contains(document.elementFromPoint(left, top)),
+        [x, at],
+      );
+      expect(isUnder).toBe(true);
+      if (pause === 80) {
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+    }
+
+    // A press after that confirms. Nobody answers here, and the next button is as high as the others.
+    await confirm.click();
+    const again = dialog.getByRole("button", { name: "Check again" });
+    await expect(again).toBeVisible({ timeout: 15_000 });
+    expect(count).toBe(4);
+    expect((await again.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  });
 
 test("200 apps: search, 20 on a page", async ({ page, stack }) => {
   test.slow();

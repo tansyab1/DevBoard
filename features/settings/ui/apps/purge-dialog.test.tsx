@@ -14,8 +14,11 @@ const APP = { id: "0198f2c4-7d1e-7c3a-9b52-3f6a1c2d4e5f", owner: "octo", name: "
 const NEVER = () => new Promise<Response>(() => {});
 const done = () => Promise.resolve(new Response(null, { status: 204 }));
 const lost = () => Promise.reject(new TypeError("Failed to fetch"));
-const refused = (status: number, code: string) => () =>
-  Promise.resolve(Response.json({ code, status, title: code, requestId: APP.id }, { status }));
+const refused = (status: number, code: string, headers?: HeadersInit) => () =>
+  Promise.resolve(
+    Response.json({ code, status, title: code, requestId: APP.id }, { status, headers }),
+  );
+const limited = refused(429, "rate_limited", { "Retry-After": "40" });
 const LOST = refused(503, "result_unknown");
 
 /** The answers in their order. A request without one never gets any. */
@@ -111,6 +114,32 @@ describe("the dialog", () => {
     fireEvent.click(button("Purge data"));
     await screen.findByText(TEXT.notPurged);
     await expectNoAxeViolations(document.body);
+  });
+});
+
+describe("the second press of a double tap on the button that opens it", () => {
+  /** A finger or a mouse, unlike a key or a screen reader, counts its presses. */
+  const press = async () => {
+    fireEvent.click(button("Purge data"), { detail: 1 });
+    await pass(1);
+  };
+
+  it("does not confirm, and a press after it does", async () => {
+    open();
+    await press();
+    await pass(300);
+    await press();
+    expect(send).not.toHaveBeenCalled();
+    expect(button("Cancel")).toHaveFocus();
+    await pass(300);
+    await press();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("a key confirms at once", async () => {
+    open();
+    await user().keyboard("{Tab}{Enter}");
+    expect(send).toHaveBeenCalledOnce();
   });
 });
 
@@ -250,8 +279,31 @@ describe("the repeat gives a result", () => {
     expect(onEnd.mock.calls).toEqual([["rolledBack"]]);
   });
 
+  test("429: waits as long as it says, and that is none of the 3 repeats", async () => {
+    answers = [lost, limited, lost, limited, lost, done];
+    await confirm();
+    await pass(REPEAT);
+    expect(send).toHaveBeenCalledTimes(2);
+    await pass(39_000);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(TEXT.checking)).toBeVisible();
+    await pass(1_500);
+    expect(send).toHaveBeenCalledTimes(3);
+    await pass(45_000);
+    expect(onEnd.mock.calls).toEqual([["purged"]]);
+    expect(send).toHaveBeenCalledTimes(6);
+  });
+
+  test("429 without an end: it stops, and nobody knows", async () => {
+    answers = [lost, ...Array.from({ length: 20 }, () => limited)];
+    await confirm();
+    await pass(10 * 60_000);
+    expect(onEnd.mock.calls).toEqual([["unknown"]]);
+    expect(send.mock.calls.length).toBeLessThan(8);
+  });
+
   test("a refusal of the repeat says nothing about the first request", async () => {
-    answers.push(refused(429, "rate_limited"), lost);
+    answers.push(refused(403, "csrf_rejected"), lost);
     await confirm();
     await pass(3 * REPEAT);
     expect(screen.getByRole("status")).toHaveTextContent(TEXT.unknown);

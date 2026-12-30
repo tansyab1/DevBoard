@@ -1,6 +1,6 @@
 import { OctagonAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -17,6 +17,9 @@ import { Button } from "@/components/ui/button";
 import { type PurgeEnd, usePurge } from "./purge";
 
 /** Nothing was done for sure, and the next request can end otherwise. */
+/** The second press of a double tap on "Purge data…" can land on the button that confirms. */
+const DOUBLE_TAP_MS = 500;
+
 const canTryAgain = (end: PurgeEnd) =>
   end === "rolledBack" || (typeof end === "object" && end.refusal === "rate_limited");
 
@@ -39,6 +42,17 @@ export function PurgeDialog({ app, onEnd, onClosed }: PurgeDialogProps) {
   const message = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const name = `${app.owner}/${app.name}`;
+
+  const openedAt = useRef(0);
+  useEffect(() => {
+    openedAt.current = performance.now();
+  }, []);
+  const confirm = ({ detail }: MouseEvent) => {
+    // A key and a screen reader count no presses, and they must first go to the button.
+    const isPointer = detail > 0;
+    if (isPointer && performance.now() - openedAt.current < DOUBLE_TAP_MS) return;
+    purge();
+  };
 
   // A button that was pressed in the message goes with it, and the focus would go too.
   useEffect(() => (isPending ? action : message).current?.focus(), [isPending]);
@@ -84,7 +98,7 @@ export function PurgeDialog({ app, onEnd, onClosed }: PurgeDialogProps) {
               ref={action}
               variant="destructive"
               loading={isPending}
-              onClick={purge}
+              onClick={confirm}
             >
               {t(isPending ? "settings.purgeDialog.pending" : "settings.purgeDialog.confirm")}
             </AlertDialogAction>
@@ -128,7 +142,12 @@ function EndMessage({ messageRef, end, onTryAgain, onCheckAgain }: EndMessagePro
       </AlertDescription>
       {(canTryAgain(end) || end === "unknown") && (
         <AlertActions>
-          <Button variant="link" size="sm" onClick={canTryAgain(end) ? onTryAgain : onCheckAgain}>
+          <Button
+            variant="link"
+            size="sm"
+            className="max-md:h-(--density-control-lg)"
+            onClick={canTryAgain(end) ? onTryAgain : onCheckAgain}
+          >
             {t(canTryAgain(end) ? "common.tryAgain" : "common.checkAgain")}
           </Button>
         </AlertActions>

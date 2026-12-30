@@ -24,7 +24,7 @@ test("both lists, a purged row and the dialog: no axe finding, no overflow, 44 p
   await page.goto("/settings/apps");
   await page.getByRole("button", { name: "Purge data for octo-labs/app-1…" }).click();
   const dialog = page.getByRole("alertdialog");
-  await dialog.getByRole("button", { name: "Purge data" }).click();
+  await dialog.getByRole("button", { name: "Purge data" }).press("Enter");
   await expect(page.getByText("Purged repository · ID 900001")).toBeVisible();
 
   for (const width of [320, 1440]) {

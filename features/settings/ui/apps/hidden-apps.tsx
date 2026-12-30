@@ -54,8 +54,7 @@ export function HiddenApps<App extends HiddenApp>({
   const { region, focusRow, leaveRow } = useRowFocus(keys, heading);
 
   const endPurge = (app: App, end: PurgeEnd) => {
-    if (end === "rolledBack") return;
-    // The row of the app goes in both cases.
+    // The row of the app goes in both cases. In every other one, the lists say what is so.
     if (end === "purged" || end === "visible") nextFocus.current = {};
     if (end !== "purged") return onOutdated();
     const { repositoryId } = app;

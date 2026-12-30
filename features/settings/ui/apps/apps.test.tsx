@@ -306,6 +306,17 @@ describe("a purge", () => {
     await waitFor(() => expect(heading("Hidden apps (0)")).toHaveFocus());
   });
 
+  it("that was rolled back loads the lists again, and the row stays", async () => {
+    server.fail.post = [refusal(503, "rolled_back")];
+    await open({ visible: [], hidden: HIDDEN });
+    await openDialog();
+    fireEvent.click(button("Purge data"));
+    await screen.findByText(settings.purgeDialog.notPurged);
+    expect(onOutdated).toHaveBeenCalledOnce();
+    fireEvent.click(button("Cancel"));
+    await waitFor(() => expect(button("Purge data for octo/old…")).toHaveFocus());
+  });
+
   it("of an app that is visible again loads the lists again, and the focus goes to the heading", async () => {
     server.fail.post = [refusal(409, "app_visible")];
     await open({ visible: [], hidden: HIDDEN });

@@ -5,6 +5,8 @@ import { ApiError, callApi, NoAnswerError, type ProblemCode } from "@/platform/h
 const REPEATS = 3;
 /** So that a connection that is lost for a moment does not use up all of them. */
 const PAUSE_MS = 1_000;
+/** How often it waits because of too many requests, which is none of the repeats. */
+const LIMIT_WAITS = 3;
 const SERVER_ERROR = 500;
 
 /** How a purge ended (R-008, R-009). */
@@ -17,7 +19,7 @@ export type PurgeEnd =
   /** Nobody knows. */
   | "unknown"
   /** The server did not begin. */
-  | { readonly refusal: ProblemCode };
+  | { readonly refusal: ProblemCode; readonly retryAfterSeconds?: number };
 
 /** Asks once. Without a result it is not known whether the app is gone. */
 async function ask(appId: string): Promise<PurgeEnd> {
@@ -30,15 +32,24 @@ async function ask(appId: string): Promise<PurgeEnd> {
     if (!(error instanceof ApiError) || error.code === "unauthenticated") throw error;
     if (error.code === "app_visible") return "visible";
     if (error.code === "rolled_back") return "rolledBack";
-    return error.status < SERVER_ERROR ? { refusal: error.code } : "unknown";
+    const { code: refusal, retryAfterSeconds } = error;
+    return error.status < SERVER_ERROR ? { refusal, retryAfterSeconds } : "unknown";
   }
 }
 
 /** The same request finds out what an earlier one did. Any refusal is about the repeat alone. */
 async function check(appId: string): Promise<PurgeEnd> {
-  for (let repeat = 1; repeat <= REPEATS; repeat++) {
-    await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+  let pause = PAUSE_MS;
+  for (let [repeats, waits] = [0, 0]; repeats < REPEATS;) {
+    await new Promise((resolve) => setTimeout(resolve, pause));
     const end = await ask(appId);
+    pause = PAUSE_MS;
+    if (typeof end === "object" && end.refusal === "rate_limited" && waits < LIMIT_WAITS) {
+      waits += 1;
+      pause = Math.max(PAUSE_MS, (end.retryAfterSeconds ?? 0) * 1_000);
+      continue;
+    }
+    repeats += 1;
     if (typeof end === "object") {
       // The earlier request has deleted the app.
       if (end.refusal === "not_found") return "purged";

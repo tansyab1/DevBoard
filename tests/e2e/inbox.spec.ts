@@ -175,7 +175,9 @@ test("the filters combine in the address, and a reload and Back keep them", asyn
   await page.goBack();
   await page.goBack();
   await expect(count(page, "20 items")).toBeVisible();
-  await expect(filters.getByRole("switch")).not.toBeChecked();
+  await expect(
+    filters.getByRole("switch", { name: "First-time contributors only" }),
+  ).not.toBeChecked();
 
   await page.goto("/inbox?app=nonsense&type=PRs&first=yes&other=1");
   await expect(count(page, "60 items")).toBeVisible();

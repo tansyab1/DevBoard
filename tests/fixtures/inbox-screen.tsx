@@ -11,8 +11,8 @@ import { NO_FILTERS, type InboxFilters } from "@/features/inbox/ui/filters/filte
 import { Inbox, type InboxProps } from "@/features/inbox/ui/list/inbox";
 import type { InboxPage, InboxStart } from "@/features/inbox/ui/list/inbox-query";
 
-const { inbox, time, contributor, common, sync, shell } = CATALOGUE;
-const MESSAGES = { inbox, time, contributor, common, sync, shell };
+const { inbox, time, contributor, common, problem, sync, shell } = CATALOGUE;
+const MESSAGES = { inbox, time, contributor, common, problem, sync, shell };
 
 const appOf = (digit: number, name: string) => ({
   id: `0197a2f0-0000-7000-8000-00000000000${digit}`,

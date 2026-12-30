@@ -89,6 +89,7 @@ export function useInboxList(filters: InboxFilters, initial: Initial) {
 /** The query keeps `items` the same array as long as nothing in it changes. */
 const summaryOf = ({ pages }: InfiniteData<InboxPage, unknown>) => ({
   items: withoutRepeats(pages),
+  pageCount: pages.length,
   total: pages.at(-1)?.meta.total,
   serverTime: pages.at(-1)?.meta.serverTime,
 });
@@ -120,4 +121,25 @@ export function useShownCount(filters: InboxFilters, listTotal: number | undefin
   }, [client, isEverything, filters.dismissed, listTotal]);
 
   return count;
+}
+
+type InboxList = ReturnType<typeof useInboxList>;
+
+/**
+ * Loads the next page. A dismissal, or the answer to it, reads the list again and throws away what is on its way.
+ * Then this asks for it once more.
+ */
+export async function nextPageOf(
+  { data, errorUpdateCount, fetchNextPage }: InboxList,
+  isWanted: () => boolean,
+) {
+  for (let options = {}; ; options = { cancelRefetch: false }) {
+    const result = await fetchNextPage(options);
+    const hasCome = (result.data?.pageCount ?? 0) > (data?.pageCount ?? 0);
+    const hasFailed = result.errorUpdateCount > errorUpdateCount;
+    if (hasCome || hasFailed || !result.hasNextPage) return result;
+    // The dismissal first changes the list, which the next page is added to.
+    await new Promise((resolve) => setTimeout(resolve));
+    if (!isWanted()) return result;
+  }
 }

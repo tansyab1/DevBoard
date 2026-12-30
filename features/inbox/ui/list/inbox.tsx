@@ -9,7 +9,7 @@ import { useFilterApps } from "../filters/use-filter-apps";
 import { useFilters } from "../filters/use-filters";
 import { ResponseTime } from "../slots/response-time";
 import { States } from "../slots/states";
-import { type Initial, useInboxList, useShownCount } from "./inbox-query";
+import { type Initial, nextPageOf, useInboxList, useShownCount } from "./inbox-query";
 import { Items, type ListParts } from "./items";
 import { LiveCount } from "./live-count";
 import { type Freshness, NothingWaits, NoMatch } from "./nothing-here";
@@ -104,12 +104,23 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
     await list.refetch();
     setRetried((now) => (now === filters ? undefined : now));
   };
+  const [askedMore, setAskedMore] = useState<InboxFilters>();
+  const isWanted = useRef<InboxFilters>(undefined);
+  useEffect(() => () => void (isWanted.current = undefined), [filters]);
   const loadMore = async () => {
-    const { error, isFetchNextPageError: isLost } = await list.fetchNextPage();
+    isWanted.current = filters;
+    setAskedMore(filters);
+    const { error, isFetchNextPageError: isLost } = await nextPageOf(
+      list,
+      () => isWanted.current === filters,
+    );
+    setAskedMore((now) => (now === filters ? undefined : now));
     if (isLost) setPageError(error);
     return !isLost;
   };
-  const isCaughtUp = isEmpty && isPlain && isSynced && !hasFailed;
+  // All that was loaded can be dismissed while more waits. It loads after the last answer to that.
+  const isNothing = isEmpty && !hasNextPage && !hasFailed;
+  const isCaughtUp = isNothing && isPlain && isSynced;
   const text = isCaughtUp ? t("empty.heading") : count !== undefined && t("itemCount", { count });
 
   return (
@@ -122,23 +133,21 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
         }
       />
       <LiveCount filters={filters} text={text || undefined} />
-      <Region isBusy={items ? isEmpty && !freshness : !hasFailed}>
+      <Region isBusy={!hasFailed && (!items || (isEmpty && (!freshness || hasNextPage)))}>
         {items && items.length > 0 && (
           <Items
             // Each list has its own place and its own rows.
             key={writeFilters("", filters)}
             items={items}
             hasMore={hasNextPage}
-            isLoadingMore={isFetchingNextPage}
+            isLoadingMore={isFetchingNextPage || askedMore === filters}
             hasMoreFailed={isFetchNextPageError}
             onMore={loadMore}
             {...parts}
           />
         )}
-        {isEmpty && freshness && (isPlain || !isSynced) && !hasFailed && (
-          <NothingWaits freshness={freshness} />
-        )}
-        {isEmpty && isSynced && !isPlain && !hasFailed && <NoMatch onClear={onClear} />}
+        {isNothing && freshness && (isPlain || !isSynced) && <NothingWaits freshness={freshness} />}
+        {isNothing && isSynced && !isPlain && <NoMatch onClear={onClear} />}
       </Region>
     </>
   );

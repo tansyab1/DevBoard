@@ -14,6 +14,12 @@ const toastText = (page: Page, text: string) =>
 const answerTo = (page: Page, method: string) =>
   page.waitForResponse((answer) => answer.request().method() === method && answer.ok());
 
+/** Hiding refreshes the page for the date. In Firefox, that would end a reload that begins before its end. */
+async function reload(page: Page) {
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+}
+
 /** `count` apps, of which the first `hidden` are hidden. */
 async function open(page: Page, stack: Stack, count: number, hidden: number, width = 1440) {
   await storeApps(stack, count);
@@ -44,7 +50,7 @@ for (const width of [320, 1440])
       toastText(page, `${name} hidden. It won't sync until you unhide it.`),
     ).toBeVisible();
     await isHidden;
-    await page.reload();
+    await reload(page);
     await expect(page.getByRole("heading", { name: "Hidden apps (2)" })).toBeVisible();
 
     const isBack = answerTo(page, "PATCH");
@@ -53,7 +59,7 @@ for (const width of [320, 1440])
     await expect(page.getByRole("button", { name: /^Unhide / })).toBeFocused();
     await expect(toastText(page, `${name} restored. Syncing now.`)).toBeVisible();
     await isBack;
-    await page.reload();
+    await reload(page);
     await expect(button(page, first)).toBeVisible();
   });
 
@@ -80,7 +86,7 @@ test("purge by keyboard: Cancel first, then the ID is all that stays, and it can
   const readmit = button(page, "Unhide and re-import repository 900001");
   await expect(readmit).toBeFocused();
 
-  await page.reload();
+  await reload(page);
   await expect(page.getByText("Purged repository · ID 900001")).toBeVisible();
   await expect(page.getByText("octo-labs/app-1", { exact: true })).toHaveCount(0);
   await expect(button(page, "Unhide octo-labs/app-2")).toBeVisible();

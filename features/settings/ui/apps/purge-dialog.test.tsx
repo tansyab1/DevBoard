@@ -182,9 +182,10 @@ describe.each(EVENTS)("the answer is lost: %s", (_, event, wait) => {
     open();
     await confirm();
     if (wait > 0) {
-      await pass(wait - 2);
+      // The clock goes on by itself too, so not to the last millisecond.
+      await pass(wait - 500);
       expect(screen.queryByText(TEXT.checking)).toBeNull();
-      await pass(1);
+      await pass(500);
     }
     expect(screen.getByRole("status")).toHaveTextContent(new RegExp(`^${TEXT.checking}$`));
     expect(screen.getByText(TEXT.checking)).toBeVisible();

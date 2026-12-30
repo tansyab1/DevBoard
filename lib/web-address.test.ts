@@ -8,6 +8,9 @@ it.each([
   ["data:text/html,x", false],
   ["app.example", false],
   ["HTTPS://app.example", true],
+  // As somebody typed it into the form of GitHub. A browser skips the space.
+  [" https://app.example", true],
+  [" https:/logout", false],
   // In a page of DevBoard, each of these can lead into DevBoard, or to a host that nobody reads in it.
   ["https:/logout", false],
   ["https:api/v1/x", false],

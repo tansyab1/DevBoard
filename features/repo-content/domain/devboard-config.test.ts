@@ -205,6 +205,7 @@ describe("own links", () => {
     ["nothing to see in the label", custom(...own('"\\u200B\\u2060"')), 3],
     ["a letter of a script that shows nothing", custom(...own('"\\u3164"')), 3],
     ["a mark for notes alone", custom(...own('"\\uFFF9"')), 3],
+    ["an empty pattern of Braille alone", custom(...own('"\\u2800"')), 3],
     ["a joiner alone", custom(...own('"\\u200D\\uFE0F"')), 3],
     ["the same address twice", custom(...own("A"), ...own("B")), 5],
     ["no list", "links:\n  custom:\n    label: A", 3],

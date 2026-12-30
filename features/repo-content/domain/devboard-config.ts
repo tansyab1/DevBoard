@@ -217,7 +217,10 @@ const LINK_KEYS = ["docs", "demo", "site", "package"] as const;
 const isLink = (url: string): boolean =>
   url.length <= MAX_URL && !/[\s\p{C}]/u.test(url) && isWebAddress(url);
 
-/** Control characters, halves of characters, line ends, and those that change the direction of text. */
+/**
+ * Control characters, halves of characters, line ends, and those that change the direction of text. A Hebrew or
+ * Arabic label with a direction mark, such as U+200F or U+061C, is thus refused too.
+ */
 const HARMFUL = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 const isShort = (text: string): boolean => [...text].length <= MAX_LABEL;
 /** A character that shows something. Some letters and symbols are empty by design, such as U+2800. */

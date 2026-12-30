@@ -2,4 +2,5 @@
 const WITH_HOST = /^https?:\/\/[^\s/\\]/i;
 
 /** If the address may be a link. That of a live site is free text on GitHub and in `.devboard.yml`. */
-export const isWebAddress = (url: string): boolean => WITH_HOST.test(url) && URL.canParse(url);
+export const isWebAddress = (url: string): boolean =>
+  WITH_HOST.test(url.trimStart()) && URL.canParse(url);

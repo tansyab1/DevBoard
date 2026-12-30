@@ -250,15 +250,13 @@ describe("a later job", () => {
     await given([issueOf(1, "new-one", 1)]);
     const [item] = await world.owner.select().from(activityItems);
     const openedAt = ago(9 * DAY);
-    await world.owner
-      .insert(activityItems)
-      .values({
-        ...present(item),
-        id: randomUUID(),
-        appId: world.appIdOf(1),
-        number: 99,
-        openedAt,
-      });
+    await world.owner.insert(activityItems).values({
+      ...present(item),
+      id: randomUUID(),
+      appId: world.appIdOf(1),
+      number: 99,
+      openedAt,
+    });
     await enrich();
     expect(await stateOf(1)).toBe(true);
   });

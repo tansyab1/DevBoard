@@ -252,9 +252,13 @@ describe("a part that cannot be shown (R-017)", () => {
 
   it("without Retry, the focus stays where it is when the failure is gone", () => {
     const failed = <PartFailed failure="Couldn't load releases." />;
-    const { rerender } = show(`${APP}/releases`, { releases: failed });
-    act(() => tab("Releases").focus());
-    rerender(inPage(<Page pages={{ releases: <p>the releases</p> }} />));
-    expect(tab("Releases")).toHaveFocus();
+    for (const isOnTab of [true, false]) {
+      const { rerender, unmount } = show(`${APP}/releases`, { releases: failed });
+      if (isOnTab) act(() => tab("Releases").focus());
+      const focused = document.activeElement;
+      rerender(inPage(<Page pages={{ releases: <p>the releases</p> }} />));
+      expect(focused).toHaveFocus();
+      unmount();
+    }
   });
 });

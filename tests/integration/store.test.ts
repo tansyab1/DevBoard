@@ -306,7 +306,8 @@ describe("what a sync stores", () => {
     const code = expect.stringMatching(/^(failed|too_slow|too_large)$/) as string;
     const { publishedAt } = release(4);
     expect(rows).toMatchObject([
-      { ...none, notesSource: broken, warningCode: code },
+      // With its version, so that the next change of the list does not parse it again.
+      { ...none, notesSource: broken, rendererVersion: RENDERER_VERSION, warningCode: code },
       { ...none, warningCode: "too_large" },
       none,
       { tag: "v4", publishedAt, notesSource: notes, rendererVersion: RENDERER_VERSION },

@@ -176,8 +176,11 @@ describe("the registry fails", () => {
     const stop = new AbortController();
     const job = enrich({ signal: stop.signal });
     await vi.waitUntil(() => registries.control.requests({ kind: "npm_package" }).length > 0);
+    const stoppedAt = performance.now();
     stop.abort(new Error("stop"));
     await expect(job).rejects.toThrow("stop");
+    // It does not wait for the time limit of the registry, which is 10 seconds.
+    expect(performance.now() - stoppedAt).toBeLessThan(5_000);
     expect(await stored()).toEqual([]);
   });
 });

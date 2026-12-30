@@ -11,6 +11,7 @@ import { getWebDatabase } from "@/platform/db";
 import { logger } from "@/platform/logging";
 import { AppActions } from "./_header-slots/app-actions";
 import { ConfigWarning } from "./_header-slots/config-warning";
+import { HiddenGuard } from "./hidden-guard";
 
 interface Address {
   readonly owner: string;
@@ -30,13 +31,15 @@ export default async function AppLayout({
 
   return (
     <ClientMessages namespaces={["appActions", "appDetail", "common", "status", "sync", "time"]}>
-      <div className="group flex flex-col gap-6">
-        <Suspense fallback={<AppHeaderSkeleton />}>
-          <Header {...address} />
-        </Suspense>
-        {/* The failure of the header stands for the whole page. */}
-        <div className="group-has-data-[slot=app-load-failed]:hidden">{children}</div>
-      </div>
+      <HiddenGuard {...address}>
+        <div className="group flex flex-col gap-6">
+          <Suspense fallback={<AppHeaderSkeleton />}>
+            <Header {...address} />
+          </Suspense>
+          {/* The failure of the header stands for the whole page. */}
+          <div className="group-has-data-[slot=app-load-failed]:hidden">{children}</div>
+        </div>
+      </HiddenGuard>
     </ClientMessages>
   );
 }

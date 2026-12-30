@@ -73,6 +73,12 @@ describe("the bars of the shell", () => {
     expect(styles(table)).toEqual({});
   });
 
+  it("leave room for the tabs of an app at every width", () => {
+    expect(styles(':root:has([data-slot="tabs-list"].sticky)')).toEqual({
+      "--sticky-extra": "var(--shell-tab-list-height)",
+    });
+  });
+
   it("move with the page at a height of 400 px or less, and need no room there", () => {
     const LOW = "(max-height: calc(0.25rem * 100))";
 

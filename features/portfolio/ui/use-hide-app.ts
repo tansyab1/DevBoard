@@ -104,6 +104,8 @@ async function send(client: QueryClient, change: VisibilityChange) {
     .getMutationCache()
     .build<unknown, Error, VisibilityChange, unknown>(client, {
       mutationKey: VISIBILITY,
+      // The page of a hidden app can come back from the cache of the router at any time.
+      gcTime: Infinity,
       scope: { id: `${VISIBILITY.join()}:${id}` },
       // Without a connection it fails at once. It would wait else, and nobody would hear of it.
       networkMode: "always",

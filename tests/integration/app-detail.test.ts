@@ -198,7 +198,8 @@ describe("without a session", () => {
       await expect(layoutOf(address)).rejects.toMatchObject(TO_SIGN_IN);
       expect(JSON.stringify(query.mock.calls.map(([call]) => call))).not.toContain('"apps"');
       query.mockRestore();
-      await expect(AppOverviewPage()).rejects.toMatchObject(TO_SIGN_IN);
+      const params = Promise.resolve({ owner: "octo-labs", repo: "trail.notes" });
+      await expect(AppOverviewPage({ params })).rejects.toMatchObject(TO_SIGN_IN);
     }
   });
 });

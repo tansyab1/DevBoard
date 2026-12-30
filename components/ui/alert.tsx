@@ -5,7 +5,9 @@ import { cn } from "@/lib/utils";
 const alertVariants = cva(
   // Controls inside are underlined and have the colour of the alert, because a button with a border
   // of its own misses 3:1 on these surfaces (design-system.md §2).
-  "grid w-full grid-cols-[0_minmax(0,1fr)] items-start gap-y-1 rounded-lg border px-4 py-3 text-sm wrap-break-word has-[>svg]:grid-cols-[auto_minmax(0,1fr)] has-[>svg]:gap-x-3 [&_:is(a,button)]:text-inherit [&_:is(a,button)]:underline [&_:is(a,button)]:underline-offset-4 [&>svg]:size-4 [&>svg]:translate-y-0.5",
+  "@container grid w-full grid-cols-[0_minmax(0,1fr)] items-start gap-y-1 rounded-lg border px-4 py-3 text-sm wrap-break-word has-[>svg]:grid-cols-[auto_minmax(0,1fr)] has-[>svg]:gap-x-3 [&_:is(a,button)]:text-inherit [&_:is(a,button)]:underline [&_:is(a,button)]:underline-offset-4 [&>svg]:size-4 [&>svg]:translate-y-0.5 " +
+    // Large text on a small screen: a column beside the icon would be narrower than a word.
+    "@max-[--spacing(40)]:*:col-span-full @max-[--spacing(40)]:*:-mx-3",
   {
     variants: {
       variant: {

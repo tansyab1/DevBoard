@@ -231,6 +231,19 @@ export async function readReconciles(
   return counts;
 }
 
+/** While `act` runs, DevBoard cannot read the page of an app: a column that only this page needs is missing. */
+export async function withoutReadableApps(
+  stack: RunningStack,
+  act: () => Promise<void>,
+): Promise<void> {
+  await runSql(stack, "alter table apps rename column licence to licence_away");
+  try {
+    await act();
+  } finally {
+    await runSql(stack, "alter table apps rename column licence_away to licence");
+  }
+}
+
 const readRows = async <Row>(stack: RunningStack, query: string): Promise<Row[]> =>
   JSON.parse(
     await runSql(stack, `select coalesce(json_agg(found), '[]') from (${query}) found`),

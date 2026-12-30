@@ -5,6 +5,7 @@ import { countFilters, NO_FILTERS, parseFilters, writeFilters } from "./filters/
 import {
   answer,
   askedFor,
+  BOARD,
   CLI,
   itemsOf,
   openAddress,

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { IntlProvider } from "@/i18n/intl-provider";
@@ -14,6 +14,7 @@ import {
   pageOf,
   startOf,
 } from "@/tests/fixtures/inbox-screen";
+import { parseFilters } from "./filters/filters";
 import { InboxCount } from "./list/inbox-count";
 
 const address = vi.hoisted(() => ({ path: "/" }));
@@ -66,6 +67,27 @@ it("on the inbox, the list gives the count without a request of its own", async 
   expect(await screen.findByText("14")).toBeVisible();
   expect(callApi).not.toHaveBeenCalled();
 });
+
+it.each(["?type=issue", "?dismissed=true"])(
+  "with %s, the total of the list is never the count of the badge",
+  async (search) => {
+    address.path = "/inbox";
+    openAddress(search);
+    vi.mocked(callApi).mockReturnValue(new Promise(() => undefined) as never);
+    const client = newClient();
+    const start = startOf(pageOf(itemsOf(2), { total: 15 }), parseFilters(search));
+    const { container } = render(
+      <>
+        <nav>{badge(client)}</nav>
+        {inboxPage(Promise.resolve(start), { client })}
+      </>,
+    );
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    // The badge hears of a count a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(container.querySelector("nav")).not.toHaveTextContent("15");
+  },
+);
 
 it.each(["type", "dismissed"] as const)(
   "on the inbox with the filter %s, the badge still counts what waits",

@@ -213,6 +213,8 @@ describe("the count", () => {
   it("the count is read after a filter changes, and not before", async () => {
     answer(() => pageOf(itemsOf(3)));
     await show();
+    // Longer than the pause before a count is read.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
     expect(live()).toBeEmptyDOMElement();
     await userEvent.click(screen.getByRole("radio", { name: "PRs" }));
     await waitFor(() => expect(live()).toHaveTextContent("3 items"));

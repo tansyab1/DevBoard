@@ -21,7 +21,15 @@ import type {
   RepositoryFacts,
 } from "@/platform/github/reads";
 import type { Validator } from "@/platform/github/validators";
-import { renderMarkdown, RENDERER_VERSION } from "@/platform/markdown";
+import type { JobContext } from "@/platform/jobs";
+import {
+  inTurn,
+  isSettled,
+  type ParseBudget,
+  renderMarkdown,
+  RENDERER_VERSION,
+} from "@/platform/markdown";
+import { hasMoved } from "../domain/moved";
 
 /*
  * Stores what a sync has read about one app, all of it or nothing (ADR-0005, ADR-0007, NR-016). The guard of
@@ -97,6 +105,9 @@ export type StoreOutcome =
 
 type Transaction = LockedTransaction<"key share">;
 
+/** For a caller without an end. */
+const NO_JOB = { signal: new AbortController().signal, write: writeWithLock };
+
 /** `null` if nothing may be synced: the app is gone or hidden, or the instance has no owner. */
 export async function readSyncStart(db: Database, appId: string): Promise<SyncStart | null> {
   // One statement, so that the time and both generations belong together.
@@ -139,18 +150,21 @@ export function readOpenItems(db: Database, appId: string): Promise<readonly Ite
  * is not as it was at the start. `alongside` writes what belongs to other features, such as the documents, in
  * the same transaction and after the items. It must not call GitHub.
  *
- * The notes of the releases are rendered before the transaction, so that no lock waits for a parser.
+ * The notes of the releases are rendered before the transaction, so that no lock waits for a parser. After the
+ * end of the job, neither a parse nor the transaction goes on.
  */
 export async function storeSync(
   db: Database,
   start: SyncStart,
   result: SyncResult,
   alongside: (transaction: Transaction) => Promise<void> = () => Promise.resolve(),
+  job: StoreJob = NO_JOB,
 ): Promise<StoreOutcome> {
-  const notes = await renderReleases(start, result);
+  const notes = await renderReleases(db, start, result, job);
+  await job.afterNotes?.();
   const lock = { lock: "key share", generation: start.dataGeneration } as const;
   try {
-    const written = await writeWithLock(db, lock, async (transaction): Promise<StoreOutcome> => {
+    const written = await job.write(db, lock, async (transaction): Promise<StoreOutcome> => {
       const reason = await lockApp(transaction, start, "lastSyncedAt");
       if (reason) return { outcome: "discarded", reason };
       await storeApp(transaction, start, result);
@@ -361,39 +375,87 @@ async function replaceMilestones(
 const KEPT_RELEASES = 10;
 type ReleaseRow = Omit<typeof releases.$inferInsert, "appId">;
 
+type Notes = Pick<ReleaseRow, "notesSource" | "notesHtml" | "rendererVersion" | "warningCode">;
+type StoreJob = Pick<JobContext, "signal" | "write"> & {
+  readonly budget?: ParseBudget;
+  /** Tries notes again whose parse failed. */
+  readonly isFullPass?: boolean;
+  /** Parses what had to wait for the notes, before the transaction. */
+  readonly afterNotes?: () => Promise<void>;
+};
+
 /** The newest releases with their HTML, or `null` if they did not change. */
 async function renderReleases(
+  db: Database,
   start: SyncStart,
   { repository, releases: read }: SyncResult,
+  job: StoreJob,
 ): Promise<readonly ReleaseRow[] | null> {
   if (!read.isChanged) return null;
-  const { owner, name } = repository.isChanged ? repository.data : start.repository;
+  const place = repository.isChanged ? repository.data : start.repository;
   const newest = [...new Map(read.data.map((release) => [release.id, release])).values()]
     .toSorted((first, second) => second.publishedAt.getTime() - first.publishedAt.getTime())
     .slice(0, KEPT_RELEASES);
-  // The pipeline takes one document at a time anyway.
-  return Promise.all(
-    newest.map(async (release) => ({
+  // The links lead to the repository. After a rename or a transfer, all stored HTML has the old ones.
+  const stored = await readNotes(db, start.appId);
+  const isMoved = hasMoved(start.repository, place);
+  const textOf = ({ tag }: Release) => {
+    const notes = stored.get(tag);
+    return notes && { source: notes.notesSource, rendererVersion: notes.rendererVersion };
+  };
+  const inOrder = inTurn(
+    newest,
+    textOf,
+    ({ tag, notes }) => stored.get(tag)?.notesSource === notes,
+  );
+  const rows: ReleaseRow[] = [];
+  // One after the other, so that the syncs of other apps take turns with this one.
+  for (const release of inOrder) {
+    rows.push({
       githubReleaseId: release.id,
       tag: release.tag,
       publishedAt: release.publishedAt,
       isPrerelease: release.isPrerelease,
       url: release.url,
-      ...(await renderNotes(release, { owner, repo: name })),
-    })),
-  );
+      ...(await renderNotes(release, isMoved ? undefined : stored.get(release.tag), place, job)),
+    });
+  }
+  return rows;
 }
 
+/** By the tag, which is a part of the HTML: the links of the notes lead to it. */
+async function readNotes(db: Database, appId: string): Promise<ReadonlyMap<string, Notes>> {
+  const { tag, notesSource, notesHtml, rendererVersion, warningCode } = releases;
+  const rows = await db
+    .select({ tag, notes: { notesSource, notesHtml, rendererVersion, warningCode } })
+    .from(releases)
+    .where(eq(releases.appId, appId));
+  return new Map(rows.map((row) => [row.tag, row.notes]));
+}
+
+/**
+ * The version is kept for a failure too, see `isSettled()`. Without time for the notes, they stay as they are, and
+ * new ones have only their source. The next sync goes on with both.
+ */
 async function renderNotes(
   { tag, notes, areNotesTooLarge }: Release,
-  repository: { readonly owner: string; readonly repo: string },
-): Promise<Pick<ReleaseRow, "notesSource" | "notesHtml" | "rendererVersion" | "warningCode">> {
+  stored: Notes | undefined,
+  { owner, name }: { readonly owner: string; readonly name: string },
+  { signal, budget, isFullPass = false }: StoreJob,
+): Promise<Notes> {
   const none = { notesSource: notes, notesHtml: null, rendererVersion: null, warningCode: null };
   if (notes === null) return areNotesTooLarge ? { ...none, warningCode: "too_large" } : none;
-  const rendered = await renderMarkdown(notes, { ...repository, ref: tag, path: "" });
-  return rendered.ok
-    ? { ...none, notesHtml: rendered.html, rendererVersion: RENDERER_VERSION }
-    : { ...none, warningCode: rendered.code };
+  const known = stored?.notesSource === notes ? stored : undefined;
+  if (known && isSettled(known, isFullPass)) return known;
+  const place = { owner, repo: name, ref: tag, path: "" };
+  const rendered = await renderMarkdown(notes, place, signal, budget);
+  if (!rendered) return known ?? none;
+  return {
+    notesSource: notes,
+    notesHtml: rendered.ok ? rendered.html : null,
+    rendererVersion: !rendered.ok && rendered.isUntried ? null : RENDERER_VERSION,
+    warningCode: rendered.ok ? null : rendered.code,
+  };
 }
 
 async function replaceReleases(

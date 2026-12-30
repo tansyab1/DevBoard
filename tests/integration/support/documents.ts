@@ -74,7 +74,8 @@ export async function setUp(files: Files = {}, links: Files = {}) {
     });
   const readBranch = () => readDefaultBranch(gateway, target);
   type Branch = Awaited<ReturnType<typeof readBranch>> | null;
-  const prepare = (branch: Branch) => prepareDocuments(app, gateway, { ...target, appId, branch });
+  const prepare = (branch: Branch, more: Partial<Parameters<typeof prepareDocuments>[2]> = {}) =>
+    prepareDocuments(app, gateway, { ...target, appId, branch, ...more });
   const store = (prepared: Awaited<ReturnType<typeof prepare>>) =>
     writeWithLock(app, LOCK, (transaction) => storeDocuments(transaction, prepared));
   /** Gives the number of files that changed. `null` stands for a sync without a push. */

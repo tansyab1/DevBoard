@@ -1,7 +1,8 @@
 import { eq, ne } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { storeDocuments } from "@/features/repo-content/application/ports/store-documents";
-import { readDocuments } from "@/features/repo-content/infrastructure/documents";
+import { KNOWN_PATHS } from "@/platform/github/graphql/repository";
+import { readDocuments, readReleaseNotes } from "@/features/repo-content/infrastructure/documents";
 import { readSyncStart, storeSync, type SyncResult } from "@/features/sync/infrastructure/store";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import { apps, releases, repoDocuments } from "@/platform/db/schema";
@@ -62,7 +63,7 @@ describe("the files of a repository", () => {
         warningCode: null,
       },
     ]);
-    const shown = await readDocuments(app, appId);
+    const shown = await readDocuments(app, appId, [ROADMAP, "package.json"]);
     expect(shown.map(({ path }) => path).toSorted()).toEqual([ROADMAP, "package.json"]);
     const html = shown.find(({ path }) => path === ROADMAP)?.html;
     expect(html).toContain("Notes");
@@ -519,7 +520,7 @@ describe("the transaction", () => {
 
     expect(await ofOther()).toEqual(before);
     expect(await owner.$count(repoDocuments)).toBe(1);
-    expect(await readDocuments(database.app, appId)).toEqual([]);
+    expect(await readDocuments(database.app, appId, [...KNOWN_PATHS])).toEqual([]);
   });
 
   test("the store of a sync writes the files, but none of an app that was hidden or purged", async () => {
@@ -550,4 +551,31 @@ describe("the transaction", () => {
     expect(await store()).toMatchObject({ outcome: "discarded", reason: "app_gone" });
     expect(await rows()).toEqual([]);
   });
+});
+
+test("after a rename, the notes of a list that GitHub calls unchanged get new links or no HTML", async () => {
+  const { database, prepare, store, readBranch, appId, owner, name } = await setUp();
+  await owner.insert(releases).values(
+    ["v1", "v2"].map((tag, index) => ({
+      ...{ appId, githubReleaseId: index, tag, isPrerelease: false, publishedAt: new Date() },
+      ...{ url: `https://github.com/${LOGIN}/${name}/releases/tag/${tag}` },
+      ...{ notesSource: "[Guide](docs/guide.md)", notesHtml: "<p>old</p>" },
+      rendererVersion: RENDERER_VERSION,
+    })),
+  );
+  let texts = 0;
+  const budget: markdown.ParseBudget = {
+    isSpent: () => texts > 0,
+    measure: (parse) => {
+      texts += 1;
+      return parse();
+    },
+  };
+  const repository = { owner: LOGIN, name: "renamed" };
+
+  await store(await prepare(await readBranch(), { repository, isMoved: true, budget }));
+
+  const read = await readReleaseNotes(database.app, appId);
+  expect(read.filter(({ isPending }) => isPending)).toHaveLength(1);
+  expect(read.find(({ isPending }) => !isPending)?.html).toContain(`${LOGIN}/renamed/blob/`);
 });

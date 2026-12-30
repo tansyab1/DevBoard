@@ -12,4 +12,9 @@ export type MarkdownWarning =
 /** Never holds an error text, because that could quote the source. */
 export type MarkdownResult =
   | { readonly ok: true; readonly html: SanitisedHtml }
-  | { readonly ok: false; readonly code: MarkdownWarning };
+  | {
+      readonly ok: false;
+      readonly code: MarkdownWarning;
+      /** The system gave no process, which says nothing about the source. The next sync has to try it. */
+      readonly isUntried?: true;
+    };

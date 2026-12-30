@@ -2,6 +2,7 @@ import "server-only";
 import type { KeyObject } from "node:crypto";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { dropMovedHtml } from "@/features/repo-content/application";
 import { recordUsageEvent } from "@/features/usage/application";
 import type { Config } from "@/platform/config";
 import type { Database } from "@/platform/db";
@@ -354,6 +355,9 @@ const keyOf = ({ owner, name }: Name) => `${owner}/${name}`.toLowerCase();
  * Gives every app the name of its repository, also a hidden one: nothing else corrects that, and the app that
  * has its old name now could not store its sync. The index is checked row by row, so apps that swap their
  * names first get a name that GitHub does not allow.
+ *
+ * A sync that runs meanwhile has read the old name, so it stores nothing: the generation of the app is another one.
+ * The app stays due, and the next sync reads all of it again.
  */
 async function storeNames(tx: Transaction, listed: readonly RepositoryFacts[]): Promise<void> {
   const names = new Map<number, Name>(listed.map((repository) => [repository.id, repository]));
@@ -365,6 +369,11 @@ async function storeNames(tx: Transaction, listed: readonly RepositoryFacts[]): 
   if (!(await inOrder()).some(newNameOf)) return;
   // All of them, because a sync stores names too, and could take one that is given here.
   const rows = await inOrder().for("update");
+  // Also of those that cannot have their new name yet. It finds nothing in the runs after this one.
+  await dropMovedHtml(
+    tx,
+    rows.filter(newNameOf).map(({ id }) => id),
+  );
   const changes = withoutTaken(
     rows.map((row) => ({ id: row.id, before: row, after: newNameOf(row) ?? row })),
   ).filter(({ before, after }) => before !== after);
@@ -372,7 +381,7 @@ async function storeNames(tx: Transaction, listed: readonly RepositoryFacts[]): 
   const ids = changes.map(({ id }) => id);
   await tx
     .update(apps)
-    .set({ name: sql`'/' || ${apps.id}` })
+    .set({ name: sql`'/' || ${apps.id}`, syncGeneration: sql`${apps.syncGeneration} + 1` })
     .where(inArray(apps.id, ids));
   for (const { id, after } of changes) {
     await tx.update(apps).set({ ownerLogin: after.owner, name: after.name }).where(eq(apps.id, id));

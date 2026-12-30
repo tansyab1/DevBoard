@@ -98,6 +98,40 @@ test("Refresh all during a scheduled sync goes on waiting, because the sync may 
   ]);
 });
 
+// The tick takes an item back whose job is lost. If the job was only slow, its sync still ends the item.
+test("a sync whose item has gone back to the queue meanwhile counts it all the same", async () => {
+  await startImport(world.appIdOf());
+  const gateway = world.interruptedAt("GET /repos/{owner}/{repo}", () =>
+    world.owner
+      .update(syncRunItems)
+      .set({ status: "deferred", deferredReason: "budget", expectedAt: ago(-HOUR) }),
+  );
+
+  await world.run(SHARED, { priority: "import", gateway });
+
+  expect((await world.row()).lastSyncedAt).not.toBeNull();
+  expect(await world.runItems()).toMatchObject([
+    { trigger: "import", status: "succeeded", run: "completed", expectedAt: null },
+  ]);
+});
+
+test("a sync that stored nothing leaves such an item to the queue", async () => {
+  await startImport(world.appIdOf());
+  const gateway = world.interruptedAt("GET /repos/{owner}/{repo}", async () => {
+    await world.owner
+      .update(syncRunItems)
+      .set({ status: "deferred", deferredReason: "budget", expectedAt: ago(-HOUR) });
+    world.control.addFault({ match: { kind: "graphql" }, effect: { type: "answer", status: 500 } });
+  });
+
+  await world.run(SHARED, { priority: "import", gateway });
+
+  expect(await world.row()).toMatchObject({ lastSyncedAt: null, consecutiveFailures: 1 });
+  expect(await world.runItems()).toMatchObject([
+    { trigger: "import", status: "deferred", run: "running", deferredReason: "budget" },
+  ]);
+});
+
 describe("a tick without room", () => {
   test("leaves an item alone whose sync has started since the tick looked", async () => {
     await startImport(world.appIdOf());

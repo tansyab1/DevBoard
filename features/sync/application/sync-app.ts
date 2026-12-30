@@ -50,9 +50,11 @@ import {
 import { TokenError } from "@/platform/github/tokens";
 import type { Validator } from "@/platform/github/validators";
 import { JobFailure, JOBS, type Jobs, type SharedPurpose } from "@/platform/jobs";
+import { createParseBudget, type ParseBudget } from "@/platform/markdown";
 import type { Logger } from "@/platform/logging";
 import { metrics } from "@/platform/metrics";
 import type { SyncErrorCode } from "../domain/error-state";
+import { hasMoved } from "../domain/moved";
 import { isDue, isFullPassDue } from "../domain/slots";
 import type { FinishedSync, ResultWriter } from "./record-result";
 import type { createSyncRuns, RunItemEnd, RunningItems, Trigger } from "./runs";
@@ -98,6 +100,11 @@ interface Result {
   readonly milestones?: Probed<readonly Milestone[]>;
 }
 
+type StoreJob = Pick<SyncJob, "signal" | "write"> & {
+  readonly budget: ParseBudget;
+  readonly isFullPass?: boolean;
+  readonly afterNotes?: () => Promise<void>;
+};
 /** Are functions of `infrastructure/store.ts`. */
 interface SyncStore<S extends Start> {
   readonly readSyncStart: (db: Database, appId: string) => Promise<S | null>;
@@ -107,6 +114,7 @@ interface SyncStore<S extends Start> {
     start: S,
     result: Result,
     alongside: (transaction: Transaction) => Promise<void>,
+    job: StoreJob,
   ) => Promise<{ readonly outcome: "stored" } | { readonly outcome: "discarded"; reason: string }>;
 }
 
@@ -396,7 +404,8 @@ function endOfDiscarded(reason: string): Ending {
   if (reason === "name_taken") return NAME_TAKEN;
   // The later sync has stored newer data, so the runs of this one have what they asked for.
   if (reason === "newer_sync") return { item: { kind: "succeeded" } };
-  // Deleted, purged or hidden. The items of such an app are no work any more.
+  // Deleted, purged or hidden: the items of such an app are no work any more. Or the reconcile has stored another
+  // name: then the items wait, and the app is still due.
   return INTERRUPTED;
 }
 
@@ -465,23 +474,36 @@ async function assertAllowed(transaction: Transaction): Promise<void> {
   if (isRefused) throw new TokenError("excess_permissions");
 }
 
+/** For what comes after the last parse has got its turn: a parse of each worker of both queues at most, and the store. */
+const AFTER_PARSES_MS = 70_000;
+/**
+ * From then on, a sync leaves its texts to the next one, whoever has used the time. With four apps of slow texts at
+ * once, each parses about 10 texts and not 12. Then a text can be left more often than once in a row, if all texts
+ * of the app also change before every sync.
+ */
+const PARSES_END_MS = JOBS.appSync.deadlineSeconds * 1_000 - AFTER_PARSES_MS;
+
 /** Reads and stores. If a request fails, this fails too, and nothing is stored. */
 async function readAndStore<S extends Start>(
   { database, gateway, jobs, store, results }: SyncDependencies<S>,
   start: S,
-  { signal, ...plan }: ReadPlan & { readonly signal: AbortSignal },
+  plan: ReadPlan,
+  job: StoreJob,
 ): Promise<Ending> {
   const { appId } = start;
   const { isFullPass } = plan;
   const read = start.lastSyncedAt ? readChanges : readEverything;
-  const { result, documents } = await read({ database, gateway, store }, start, {
-    ...plan,
-    signal,
-  });
+  const { result, documents } = await read({ database, gateway, store }, start, plan);
+  const { repository } = result;
   // Also after a sync without a change, because the pipeline can have a new version (NR-010).
-  const prepared = await prepareDocuments(database, gateway, documents);
-  signal.throwIfAborted();
-  const stored = await store.storeSync(database, start, result, async (transaction) => {
+  let prepared = await prepareDocuments(database, gateway, {
+    ...documents,
+    budget: job.budget,
+    hasNewReleases: result.releases.isChanged,
+    isFullPass,
+    isMoved: repository.isChanged && hasMoved(start.repository, repository.data),
+  });
+  const alongside = async (transaction: Transaction) => {
     await assertAllowed(transaction);
     await storeDocuments(transaction, prepared);
     await applyAppSettings(transaction, { appId });
@@ -492,6 +514,13 @@ async function readAndStore<S extends Start>(
     await startTrends(transaction, { appId, jobs });
     if (hasChanges(result)) await jobs.send(transaction, JOBS.appEnrich, { appId });
     if (isFullPass) await queueStarBackfill(transaction, { appId, jobs });
+  };
+  const stored = await store.storeSync(database, start, result, alongside, {
+    ...job,
+    isFullPass,
+    afterNotes: async () => {
+      prepared = (await prepared.finish?.()) ?? prepared;
+    },
   });
   return stored.outcome === "stored"
     ? { item: { kind: "succeeded" }, isStored: true }
@@ -536,6 +565,7 @@ async function tell(
 async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob): Promise<void> {
   const { database, clock, log, store, results, runs } = deps;
   const { appId, signal } = job;
+  const budget = createParseBudget(clock, clock.now() + PARSES_END_MS);
   const isScheduled = job.purpose === "scheduled";
   const plan = await readPlan(database, appId);
   if (!plan || (isScheduled && !isDue(plan))) return;
@@ -548,17 +578,20 @@ async function syncApp<S extends Start>(deps: SyncDependencies<S>, job: SyncJob)
   if (!running) return;
 
   const startedAt = clock.now();
-  const ending = await readAndStore(deps, start, {
+  const readPlanned: ReadPlan = {
     owner: plan.owner,
     purpose: purposeOfSync(job.purpose, running.trigger),
     mayRetry: plan.consecutiveFailures < FAILURES_WITHOUT_RETRY,
     isFullPass: isScheduled && isFullPassDue(start.lastFullSyncAt, start.startedAt),
     signal,
-  }).catch((error: unknown) => {
-    // The error of a statement holds its parameters. The logger leaves them out, and nothing else gets it.
-    if (!isExplained(error, signal)) log.error("a sync failed", { appId }, error);
-    return endOfError(error, signal, running.trigger);
-  });
+  };
+  const ending = await readAndStore(deps, start, readPlanned, { ...job, budget }).catch(
+    (error: unknown) => {
+      // The error of a statement holds its parameters. The logger leaves them out, and nothing else gets it.
+      if (!isExplained(error, signal)) log.error("a sync failed", { appId }, error);
+      return endOfError(error, signal, running.trigger);
+    },
+  );
   const durationMs = Math.round(clock.now() - startedAt);
   let isDiscarded = false;
   try {

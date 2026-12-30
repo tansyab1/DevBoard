@@ -66,6 +66,7 @@ let preview: (forks: boolean, archived: boolean) => Answer;
 let start: () => Answer;
 const IMPORT_RUN = { id: "run-1", kind: "import", total: 42, finished: 1 } as const;
 let activeRun: Schemas["SyncStatus"]["activeRun"];
+let syncStatus: () => Answer;
 let calls: { name: string; body: unknown }[];
 const callsOf = (name: string) => calls.filter((call) => call.name.startsWith(name));
 const POST = "POST /api/v1/imports";
@@ -81,6 +82,7 @@ beforeEach(() => {
   preview = (forks, archived) => answer(previewOf(forks, archived));
   start = () => answer({ id: "run-1" }, 202);
   activeRun = null;
+  syncStatus = () => answer({ activeRun, apps: [] });
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (address, init) => {
@@ -89,7 +91,7 @@ beforeEach(() => {
       calls.push({ name: `${init?.method} ${url.pathname}`, body });
       if (init?.method === "POST") return start();
       if (url.pathname.endsWith("/settings")) return settings();
-      if (url.pathname.endsWith("/sync-status")) return answer({ activeRun, apps: [] });
+      if (url.pathname.endsWith("/sync-status")) return syncStatus();
       if (url.pathname.endsWith("/github-connection")) return connection();
       return preview(
         url.searchParams.get("includeForks") === "true",
@@ -507,6 +509,18 @@ describe("Start import", () => {
     await click(startButton());
     expect(screen.getByRole("alert")).toHaveTextContent(NOT_STARTED);
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("no answer to either question: says that it did not start, and a second press may", async () => {
+    await open();
+    start = noNetwork;
+    syncStatus = noNetwork;
+    await click(startButton());
+    expect(screen.getByRole("alert")).toHaveTextContent(NOT_STARTED);
+
+    start = () => answer({ id: "run-1" }, 202);
+    await click(startButton());
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/onboarding?step=import");
   });
 
   it("a refusal is an answer: it does not look for an import", async () => {

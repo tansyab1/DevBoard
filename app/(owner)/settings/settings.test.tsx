@@ -23,7 +23,9 @@ vi.mock("next/headers", () => ({ cookies: () => Promise.resolve({ get: mocks.coo
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   usePathname: mocks.path,
+  useRouter: () => ({ refresh: () => {} }),
 }));
+vi.mock("./apps/read-hidden-facts", () => ({ readHiddenFacts: () => Promise.resolve({}) }));
 
 const REFUSED = new Error("no session");
 

@@ -62,7 +62,11 @@ interface PurgeApp {
   readonly id: string;
 }
 
-/** The purge of one app. `onEnd` is also called when the owner has left the page. */
+/**
+ * The purge of one app. It goes on to its end when the owner has left the page, also through the waits for a 429,
+ * and calls `onEnd` then. That is on purpose: the owner has confirmed the purge, only a repeat finds out how it
+ * ended, and without its end the lists could go on showing an app that is gone.
+ */
 export function usePurge<App extends PurgeApp>(app: App, onEnd: (end: PurgeEnd) => void) {
   const [isChecking, setIsChecking] = useState(false);
   /** The page hears of a request a moment after it has begun, and a second press can come before. */

@@ -16,10 +16,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { type PurgeEnd, usePurge } from "./purge";
 
-/** Nothing was done for sure, and the next request can end otherwise. */
 /** The second press of a double tap on "Purge data…" can land on the button that confirms. */
 const DOUBLE_TAP_MS = 500;
 
+/** Nothing was done for sure, and the next request can end otherwise. */
 const canTryAgain = (end: PurgeEnd) =>
   end === "rolledBack" || (typeof end === "object" && end.refusal === "rate_limited");
 
@@ -47,10 +47,12 @@ export function PurgeDialog({ app, onEnd, onClosed }: PurgeDialogProps) {
   useEffect(() => {
     openedAt.current = performance.now();
   }, []);
-  const confirm = ({ detail }: MouseEvent) => {
+  const confirm = ({ detail, nativeEvent }: MouseEvent) => {
     // A key and a screen reader count no presses, and they must first go to the button.
     const isPointer = detail > 0;
-    if (isPointer && performance.now() - openedAt.current < DOUBLE_TAP_MS) return;
+    // The time of the press, on the same clock: a slow page can handle it much later. Not the `timeStamp` of React,
+    // which takes another clock at 0.
+    if (isPointer && nativeEvent.timeStamp - openedAt.current < DOUBLE_TAP_MS) return;
     purge();
   };
 

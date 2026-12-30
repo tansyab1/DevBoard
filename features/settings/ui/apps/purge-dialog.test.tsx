@@ -1,5 +1,5 @@
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
@@ -119,8 +119,11 @@ describe("the dialog", () => {
 
 describe("the second press of a double tap on the button that opens it", () => {
   /** A finger or a mouse, unlike a key or a screen reader, counts its presses. */
-  const press = async () => {
-    fireEvent.click(button("Purge data"), { detail: 1 });
+  const press = async (madeAt = performance.now()) => {
+    const click = createEvent.click(button("Purge data"), { detail: 1 });
+    // The clock of jsdom is not that of the test.
+    Object.defineProperty(click, "timeStamp", { value: madeAt });
+    fireEvent(button("Purge data"), click);
     await pass(1);
   };
 
@@ -132,6 +135,16 @@ describe("the second press of a double tap on the button that opens it", () => {
     expect(send).not.toHaveBeenCalled();
     expect(button("Cancel")).toHaveFocus();
     await pass(300);
+    await press();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("does not confirm either if a slow page handles it late", async () => {
+    open();
+    const madeAt = performance.now() + 250;
+    await pass(900);
+    await press(madeAt);
+    expect(send).not.toHaveBeenCalled();
     await press();
     expect(send).toHaveBeenCalledOnce();
   });

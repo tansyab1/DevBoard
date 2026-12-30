@@ -28,8 +28,12 @@ export function useDismissals(): Dismissals {
   const client = useQueryClient();
   const t = useTranslations("inbox.toast");
   const common = useTranslations("common");
+  const problem = useTranslations("problem");
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
-  const page = useMemo(() => ({ client, t, common, setLeaving }), [client, t, common]);
+  const page = useMemo(
+    () => ({ client, t, common, problem, setLeaving }),
+    [client, t, common, problem],
+  );
 
   const onDismiss = useCallback((id: string) => start(page, id, true), [page]);
   const onRestore = useCallback((id: string) => start(page, id, false), [page]);
@@ -40,6 +44,7 @@ interface Page {
   readonly client: QueryClient;
   readonly t: ReturnType<typeof useTranslations<"inbox.toast">>;
   readonly common: ReturnType<typeof useTranslations<"common">>;
+  readonly problem: ReturnType<typeof useTranslations<"problem">>;
   readonly setLeaving: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }
 
@@ -55,10 +60,11 @@ function start(page: Page, id: string, isDismissed: boolean): void {
 }
 
 async function run(page: Page, change: Change): Promise<void> {
-  const { client, t, common } = page;
+  const { client, t, common, problem } = page;
   const { item, isDismissed } = change;
   const progress = progressOf(client, item);
   progress.newest = change;
+  progress.failed = undefined;
   const isNewest = () => progress.newest === change;
 
   const undo = {
@@ -83,16 +89,36 @@ async function run(page: Page, change: Change): Promise<void> {
     say(progress, undefined);
   } else if (error) {
     await show(client, progress, { item, isDismissed: !isDismissed });
+    const failure = t(isDismissed ? "dismissFailed" : "restoreFailed");
     const retry = { label: common("retry"), onClick: () => void run(page, change) };
     say(
       progress,
-      toast.error(t(isDismissed ? "dismissFailed" : "restoreFailed"), { action: retry }),
+      toast.error(
+        isAnswer(error, "rate_limited") ? `${failure} ${problem("rate_limited")}` : failure,
+        {
+          action: retry,
+        },
+      ),
     );
+    progress.failed = change;
   }
   if (isNewest()) progress.newest = undefined;
   // While another item is on its way, the server could still give it as it was.
   if (client.isMutating({ mutationKey: DISMISSAL }) > 0) return;
   await client.invalidateQueries({ queryKey: [INBOX_ITEMS] });
+  withdrawFailures(client);
+}
+
+/** Only the answer can have been lost. If the lists show that the change has worked, its message is wrong. */
+function withdrawFailures(client: QueryClient): void {
+  for (const progress of progresses.get(client)?.values() ?? []) {
+    const { failed } = progress;
+    if (!failed) continue;
+    const item = findItem(client, failed.item.id);
+    if (item && item.isDismissed !== failed.isDismissed) continue;
+    progress.failed = undefined;
+    say(progress, undefined);
+  }
 }
 
 async function fade({ setLeaving }: Page, id: string): Promise<void> {
@@ -126,6 +152,8 @@ interface Progress {
   /** What the lists show, so that no count changes twice. */
   isShownDismissed: boolean;
   message: string | number | undefined;
+  /** The change that `message` offers to repeat. */
+  failed: Change | undefined;
 }
 const progresses = new WeakMap<QueryClient, Map<string, Progress>>();
 
@@ -133,7 +161,7 @@ function progressOf(client: QueryClient, { id, isDismissed }: InboxItemData): Pr
   const all = progresses.get(client) ?? new Map<string, Progress>();
   progresses.set(client, all);
   const progress = all.get(id) ?? {
-    ...{ newest: undefined, isShownDismissed: isDismissed, message: undefined },
+    ...{ newest: undefined, isShownDismissed: isDismissed, message: undefined, failed: undefined },
   };
   all.set(id, progress);
   return progress;

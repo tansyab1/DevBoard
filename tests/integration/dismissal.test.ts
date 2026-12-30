@@ -207,6 +207,24 @@ describe.each(["PUT", "DELETE"] as const)("%s", (method) => {
   });
 });
 
+test("an item of a hidden app is not there, as in the inbox, and keeps its dismissal", async () => {
+  const hide = (visibility: "hidden" | "visible") =>
+    writeRows(db, async (tx) => {
+      await tx
+        .update(apps)
+        .set({ visibility, hiddenAt: visibility === "hidden" ? sql`now()` : null });
+    });
+  await hide("hidden");
+  await refuse(await ask("PUT"), "PUT", 404, "not_found");
+  expect(await db.select().from(inboxDismissals)).toEqual([]);
+
+  await hide("visible");
+  await change("PUT");
+  await hide("hidden");
+  await refuse(await ask("DELETE"), "DELETE", 404, "not_found");
+  expect(await db.select().from(inboxDismissals)).toHaveLength(1);
+});
+
 test("a dismissal that waits for a deletion is not stored", async () => {
   const race = await deletionFirst(database, () => ask("PUT"));
   expect(race.writer.status).toBe("fulfilled");

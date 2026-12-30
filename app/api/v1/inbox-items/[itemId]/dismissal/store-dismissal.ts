@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "@/platform/db";
 import {
@@ -7,7 +7,7 @@ import {
   writeWithLock,
   type WriteResult,
 } from "@/platform/db/instance-lock";
-import { activityItems, inboxDismissals } from "@/platform/db/schema";
+import { activityItems, apps, inboxDismissals } from "@/platform/db/schema";
 
 export interface Dismissal {
   readonly itemId: string;
@@ -15,12 +15,16 @@ export interface Dismissal {
   readonly generation: number;
 }
 
-/** Hides the item from the inbox until it has new activity (R-029). The value is `false` without such an item. */
+/**
+ * Hides the item from the inbox until it has new activity (R-029). The value is `false` without such an item
+ * in a visible app.
+ */
 export const dismiss = (db: Database, dismissal: Dismissal) =>
   change(db, dismissal, async (transaction, { id, lastActivityAt }) => {
     const values = {
       dismissedAt: sql`clock_timestamp()`,
-      // The owner can only have read what was stored before.
+      // The newest activity that is stored now. A sync can have stored it after the page of the owner had loaded.
+      // Then the owner has not seen it, and only yet newer activity brings the item back.
       activityMarker: sql`${lastActivityAt}::timestamptz`,
     };
     await transaction
@@ -56,8 +60,9 @@ async function change(
         lastActivityAt: sql<string>`${activityItems.lastActivityAt}::text`,
       })
       .from(activityItems)
+      .innerJoin(apps, and(eq(apps.id, activityItems.appId), eq(apps.visibility, "visible")))
       .where(eq(activityItems.id, itemId))
-      .for("key share");
+      .for("key share", { of: activityItems });
     if (!item) return false;
     await write(transaction, item);
     return true;

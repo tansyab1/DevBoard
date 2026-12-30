@@ -21,7 +21,7 @@ export default async function InboxPage({ searchParams }: InboxPageProps) {
   const filters = parseFilters(textOf(await searchParams));
 
   return (
-    <ClientMessages namespaces={["common", "contributor", "inbox", "sync", "time"]}>
+    <ClientMessages namespaces={["common", "contributor", "inbox", "problem", "sync", "time"]}>
       <InboxScreen initial={readInboxStart(filters)} />
     </ClientMessages>
   );

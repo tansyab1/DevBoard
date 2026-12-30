@@ -40,6 +40,10 @@ let items: InboxItemData[];
 let respond: (method: Method, id: string) => Promise<void> | void;
 let sent: string[];
 let isReduced: boolean;
+/** A further page waits for this. */
+let nextPage: Promise<void> | undefined;
+/** And every other list for this. */
+let firstPage: Promise<void> | undefined;
 
 /** An answer that does not come during the test. Then it does, or its request would go on in the next one. */
 let unanswered: (() => void)[] = [];
@@ -48,6 +52,8 @@ const never = () => new Promise<void>((resolve) => void unanswered.push(resolve)
 beforeEach(() => {
   openAddress();
   isReduced = false;
+  nextPage = undefined;
+  firstPage = undefined;
   items = itemsOf(4);
   sent = [];
   respond = () => undefined;
@@ -57,7 +63,10 @@ beforeEach(() => {
     path: string,
     input: { query?: Query; path?: { itemId: string } } = {},
   ) => {
-    if (path === "/api/v1/inbox-items") return list(input.query ?? {});
+    if (path === "/api/v1/inbox-items") {
+      await (input.query?.cursor ? nextPage : firstPage);
+      return list(input.query ?? {});
+    }
     if (path !== "/api/v1/inbox-items/{itemId}/dismissal") throw new NoAnswerError(path);
     const id = input.path?.itemId ?? "";
     sent.push(`${method} ${id}`);
@@ -78,7 +87,7 @@ afterEach(async () => {
 const store = (id: string, isDismissed: boolean) =>
   void (items = items.map((item) => (item.id === id ? { ...item, isDismissed } : item)));
 
-function list({ app, type, first, dismissed, limit = 50 }: Query) {
+function list({ app, type, first, dismissed, cursor, limit = 50 }: Query & { cursor?: string }) {
   const found = items.filter(
     (item) =>
       (app ?? item.app.id) === item.app.id &&
@@ -86,7 +95,12 @@ function list({ app, type, first, dismissed, limit = 50 }: Query) {
       (!first || item.isFirstTimeContributor) &&
       (dismissed || !item.isDismissed),
   );
-  const { items: data, meta } = pageOf(found.slice(0, limit), { total: found.length });
+  // As on the server, the item that the last page ended with can be gone.
+  const place = items.findIndex(({ id }) => id === cursor);
+  const rest = found.filter((item) => items.indexOf(item) > place);
+  const given = rest.slice(0, limit);
+  const nextCursor = rest.length > limit ? (given.at(-1)?.id ?? null) : null;
+  const { items: data, meta } = pageOf(given, { total: found.length, nextCursor });
   return { data, meta };
 }
 
@@ -144,8 +158,11 @@ const dismiss = (number: number) => press(button(/^Dismiss /, rowOf(number)));
 const restore = (number: number) => press(button(/^Restore /, rowOf(number)));
 const title = (number: number) => within(rowOf(number)).getAllByRole("link")[0];
 const says = (text: string) => expect(screen.getByText(text)).toBeVisible();
-const count = (text: string) =>
-  expect(within(screen.getByRole("main")).getByText(text)).toBeVisible();
+/** The first is for the eyes. A second one can be read aloud after a change of the filter. */
+const count = (text: string, place?: number) => {
+  const main = within(screen.getByRole("main"));
+  expect(place === undefined ? main.getByText(text) : main.getAllByText(text)[place]).toBeVisible();
+};
 
 describe("dismissing", () => {
   it("the row fades out and leaves, the counts fall, and the focus goes to the next item", async () => {
@@ -335,6 +352,169 @@ describe("while the server has not answered", () => {
   });
 });
 
+describe("more than one page", () => {
+  const numbers = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) => from + index);
+  const region = () => screen.getByRole("region", { name: "Items" });
+  beforeEach(() => {
+    isReduced = true;
+    items = itemsOf(55);
+  });
+
+  it.each(["", "?type=issue"])(
+    "all loaded items dismissed: it does not say that nothing waits, and the next ones come (%s)",
+    async (search) => {
+      await open(search);
+      if (search === "") {
+        // The number is read aloud a moment after the filter has changed.
+        act(() => screen.getByRole("radio", { name: "Issues" }).click());
+        await pass();
+        act(() => screen.getByRole("radio", { name: "All" }).click());
+        await pass();
+      }
+      respond = never;
+      for (const number of numbers(1, 50)) dismiss(number);
+      await pass(1000);
+      expect(shown()).toEqual([]);
+      count("5 items", 0);
+      expect(screen.queryByText("All caught up")).toBeNull();
+      expect(screen.queryByText("No items match these filters.")).toBeNull();
+      expect(region()).toHaveAttribute("aria-busy", "true");
+
+      unanswered.forEach((resolve) => resolve());
+      await pass();
+      expect(shown()).toEqual(numbers(51, 55));
+      count("5 items", 0);
+    },
+  );
+
+  it("all loaded items dismissed, and the next ones cannot load: Retry", async () => {
+    await open();
+    respond = never;
+    for (const number of numbers(1, 50)) dismiss(number);
+    await pass();
+    const { promise, reject } = Promise.withResolvers<never>();
+    const api = vi.mocked(callApi).getMockImplementation();
+    vi.mocked(callApi).mockImplementation(((...given: Parameters<typeof callApi>) =>
+      given[0] === "get" ? promise : (api?.(...given) as unknown)) as never);
+    unanswered.forEach((resolve) => resolve());
+    await pass();
+    reject(new NoAnswerError("down"));
+    await pass();
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the inbox.");
+    expect(region()).toHaveAttribute("aria-busy", "false");
+    expect(screen.queryByText("All caught up")).toBeNull();
+
+    if (api) vi.mocked(callApi).mockImplementation(api);
+    press(button("Retry"));
+    await pass();
+    expect(shown()).toEqual(numbers(51, 55));
+  });
+
+  it.each(["before", "after"])(
+    "a dismissal does not throw away the next page: its answer comes %s that page",
+    async (order) => {
+      await open();
+      const page = Promise.withResolvers<void>();
+      nextPage = page.promise;
+      press(button("Load more"));
+      await pass();
+      const put = Promise.withResolvers<void>();
+      respond = () => put.promise;
+      dismiss(2);
+      await pass();
+      expect(shown()).toHaveLength(49);
+      expect(button("Load more")).toHaveAttribute("aria-busy", "true");
+
+      const steps = [put.resolve, page.resolve];
+      for (const step of order === "before" ? steps : steps.toReversed()) {
+        step();
+        await pass();
+        expect(shown()).not.toContain(2);
+      }
+      expect(shown()).toEqual([1, ...numbers(3, 55)]);
+      count("54 items");
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it("nor does the answer to an earlier dismissal, and the focus goes to the first new item", async () => {
+    await open();
+    const put = Promise.withResolvers<void>();
+    respond = () => put.promise;
+    dismiss(2);
+    await pass();
+    const page = Promise.withResolvers<void>();
+    nextPage = page.promise;
+    press(button("Load more"));
+    await pass();
+    const reload = Promise.withResolvers<void>();
+    firstPage = reload.promise;
+    // Another tab has done this.
+    store("item-7", true);
+    put.resolve();
+    await pass();
+    expect(button("Load more")).toHaveAttribute("aria-busy", "true");
+    page.resolve();
+    await pass();
+    reload.resolve();
+    await pass();
+    expect(shown()).toEqual([1, ...numbers(3, 6), ...numbers(8, 55)]);
+    expect(title(51)).toHaveFocus();
+  });
+
+  it("asking again for the next page does not throw away the reload after the dismissal", async () => {
+    await open();
+    const page = Promise.withResolvers<void>();
+    nextPage = page.promise;
+    press(button("Load more"));
+    await pass();
+    const reload = Promise.withResolvers<void>();
+    firstPage = reload.promise;
+    // Another tab has done this.
+    store("item-7", true);
+    dismiss(2);
+    await pass();
+    reload.resolve();
+    page.resolve();
+    await pass();
+    expect(shown()).toEqual([1, ...numbers(3, 6), ...numbers(8, 55)]);
+  });
+
+  it("a next page that fails after a dismissal says so beside the button", async () => {
+    await open();
+    const page = Promise.withResolvers<void>();
+    nextPage = page.promise;
+    press(button("Load more"));
+    await pass();
+    dismiss(2);
+    await pass();
+    page.reject(new NoAnswerError("down"));
+    await pass();
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the inbox.");
+    expect(button("Load more")).not.toHaveAttribute("aria-busy", "true");
+  });
+
+  it("another filter does not get the next page that the last one asked for", async () => {
+    await open();
+    // The browser has this list already.
+    act(() => screen.getByRole("radio", { name: "Issues" }).click());
+    await pass();
+    act(() => screen.getByRole("radio", { name: "All" }).click());
+    await pass();
+    nextPage = never();
+    press(button("Load more"));
+    await pass();
+    act(() => screen.getByRole("radio", { name: "Issues" }).click());
+    await pass();
+    expect(shown()).toHaveLength(50);
+    expect(button("Load more")).not.toHaveAttribute("aria-busy", "true");
+    const further = askedFor().filter((query) => "cursor" in query);
+    expect(further).toHaveLength(1);
+  });
+});
+
 describe("Undo", () => {
   it("brings the item back to its place for 10 seconds", async () => {
     await open();
@@ -437,6 +617,7 @@ describe("a failure", () => {
     says(DISMISSED);
     await settle();
     expect(screen.queryByText("Couldn't dismiss the item.")).toBeNull();
+    says(DISMISSED);
   });
 
   it("of Undo: the item leaves again, and Retry restores it", async () => {
@@ -461,6 +642,74 @@ describe("a failure", () => {
     await pass(FADE + 10);
     expect(shown()).toEqual([1, 2, 3, 4]);
     count("4 items");
+  });
+
+  it.each(["dismiss", "restore"])(
+    "only the answer got lost: the message goes when the list shows that it worked (%s)",
+    async (what) => {
+      const search = what === "restore" ? "?dismissed=true" : "";
+      if (what === "restore") store("item-2", true);
+      await open(search);
+      respond = (method, id) => {
+        store(id, method === "put");
+        throw new NoAnswerError("down");
+      };
+      (what === "restore" ? restore : dismiss)(2);
+      await pass(FADE + 10);
+      await settle();
+      expect(screen.queryByText(/^Couldn't/)).toBeNull();
+      expect(shown()).toEqual(what === "restore" ? [1, 2, 3, 4] : [1, 3, 4]);
+    },
+  );
+
+  it("only one of two answers got lost: the message of the other stays", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    respond = async (method, id) => {
+      if (id === "item-3") await promise;
+      else store(id, method === "put");
+      throw new NoAnswerError("down");
+    };
+    await open();
+    dismiss(2);
+    dismiss(3);
+    await pass(FADE + 10);
+    resolve();
+    await pass();
+    await settle();
+    expect(screen.getAllByText("Couldn't dismiss the item.")).toHaveLength(1);
+    expect(shown()).toEqual([1, 3, 4]);
+    respond = () => undefined;
+    press(button("Retry"));
+    await pass(FADE + 10);
+    expect(sent.at(-1)).toBe("put item-3");
+  });
+
+  it("of a request that Undo has made old says nothing", async () => {
+    const { promise, reject } = Promise.withResolvers<void>();
+    respond = (method) => (method === "put" ? promise : undefined);
+    await open();
+    dismiss(2);
+    await pass(FADE + 10);
+    press(button("Undo"));
+    await pass();
+    reject(new NoAnswerError("down"));
+    await pass();
+    await settle();
+    expect(screen.queryByText(/^Couldn't/)).toBeNull();
+    says("Restored to your inbox.");
+    expect(sent).toEqual(["put item-2", "delete item-2"]);
+    expect(shown()).toEqual([1, 2, 3, 4]);
+  });
+
+  it("names the limit of requests", async () => {
+    respond = () => {
+      throw new ApiError("rate_limited", 429, "", [], undefined);
+    };
+    await open();
+    dismiss(2);
+    await pass(FADE + 10);
+    says("Couldn't dismiss the item. Too many requests. Wait a moment, then try again.");
+    expect(button("Retry")).toBeVisible();
   });
 
   it("without a session there is no message, because the page is being left", async () => {

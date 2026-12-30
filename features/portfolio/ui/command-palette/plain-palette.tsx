@@ -1,5 +1,5 @@
 import { useTranslations } from "next-intl";
-import { type ReactNode, useId } from "react";
+import { type ComponentProps, type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,6 +18,13 @@ export interface PlainPaletteProps extends PaletteEntries {
 export function PlainPalette({ hasFailed, query, onQueryChange, ...entries }: PlainPaletteProps) {
   const t = useTranslations("palette");
   const field = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const hadFocus = useRef(false);
+
+  // The field goes, and the dialog would take its focus. There the keys do nothing.
+  useLayoutEffect(() => {
+    if (hasFailed && hadFocus.current) list.current?.querySelector("button")?.focus();
+  }, [hasFailed]);
 
   return (
     <div className="flex min-h-0 flex-col p-1" aria-busy={!hasFailed}>
@@ -29,8 +36,9 @@ export function PlainPalette({ hasFailed, query, onQueryChange, ...entries }: Pl
           >
             {t("label")}
           </label>
-          <Input
+          <Field
             id={field}
+            hadFocus={hadFocus}
             className="mx-1 mb-2 w-auto shrink-0"
             placeholder={t("placeholder")}
             autoComplete="off"
@@ -43,11 +51,26 @@ export function PlainPalette({ hasFailed, query, onQueryChange, ...entries }: Pl
         {t(hasFailed ? "searchUnavailable" : "loading")}
       </p>
       {/* Firefox makes a scrolling part a stop for Tab, and this one has buttons inside. */}
-      <div tabIndex={-1} className="h-80 overflow-y-auto">
+      <div ref={list} tabIndex={-1} className="h-80 overflow-y-auto">
         {hasFailed ? <Entries {...entries} /> : <LoadingRows />}
       </div>
     </div>
   );
+}
+
+/** Tells at its end whether it had the focus. Its own component, because the effects of a parent end later. */
+function Field({
+  hadFocus,
+  ...props
+}: ComponentProps<typeof Input> & { hadFocus: { current: boolean } }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const field = ref.current;
+    return () => {
+      hadFocus.current = document.activeElement === field;
+    };
+  }, [hadFocus]);
+  return <Input ref={ref} {...props} />;
 }
 
 export const LoadingRows = () => (

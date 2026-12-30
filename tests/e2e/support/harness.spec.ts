@@ -17,6 +17,17 @@ import { setTheme, waitUntilStill } from "./theme";
 import { expectNoOverflow, WIDTHS } from "./widths";
 import { startOutsideProxy, watchPolicy } from "./watch";
 
+/** Asks from a page for an address, and says whether an answer came. */
+const askFrom = (page: Page, address: string) =>
+  page.evaluate(
+    (to) =>
+      fetch(to, { mode: "no-cors" }).then(
+        () => "answer",
+        () => "refused",
+      ),
+    address,
+  );
+
 test("a violation of the policy is seen in every engine, without the query of an address", async ({
   browser,
 }) => {
@@ -48,16 +59,7 @@ test("a request to an outside host is refused and named, without its path", asyn
     await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
       await page.goto(url);
       expect(() => outside.check()).not.toThrow();
-      const get = (address: string) =>
-        page.evaluate(
-          (to) =>
-            fetch(to, { mode: "no-cors" }).then(
-              () => "answer",
-              () => "refused",
-            ),
-          address,
-        );
-      expect(await get("https://outside.test/path?token=marker")).toBe("refused");
+      expect(await askFrom(page, "https://outside.test/path?token=marker")).toBe("refused");
     });
     expect(() => outside.check()).toThrow(/outside\.test:443$/m);
     expect(() => outside.check()).not.toThrow();
@@ -112,6 +114,64 @@ test("only the names of this machine are let through, and not a name that holds 
     }
   });
   await context.close();
+});
+
+const AUTOFILL = "content-autofill.googleapis.com";
+
+test("the host that Chromium asks by itself is refused, but it alone is not reported", async ({
+  browser,
+  outside,
+}) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
+    await page.goto(url);
+    expect(await askFrom(page, `https://${AUTOFILL}/v1/pages/marker`)).toBe("refused");
+    expect(() => outside.check()).not.toThrow();
+    for (const host of [
+      "fonts.googleapis.com:443",
+      "googleapis.com:443",
+      `other.${AUTOFILL}:443`,
+      `${AUTOFILL}.outside.test:443`,
+      `${AUTOFILL}:8443`,
+    ]) {
+      expect(await askFrom(page, `https://${host}/`), host).toBe("refused");
+      expect(() => outside.check(), host).toThrow(`refused:\n  ${host}`);
+    }
+    expect(await askFrom(page, `http://${AUTOFILL}/`)).toBe("refused");
+    expect(() => outside.check()).toThrow(`refused:\n  ${AUTOFILL}:80`);
+  });
+  await context.close();
+});
+
+test("a page that asks for that host is reported, in whatever way it asks", async ({
+  page,
+  outside,
+}) => {
+  const address = `https://${AUTOFILL}/a`;
+  const isReported = () => expect(() => outside.check()).toThrow(`refused:\n  ${AUTOFILL}:443`);
+  await withSeededPage({ body: "<h1>Seeded</h1>" }, async (url) => {
+    await page.goto(url);
+    expect(await askFrom(page, address)).toBe("refused");
+    isReported();
+    // The policy of DevBoard lets a script add another one from any host ('strict-dynamic').
+    for (const [tag, attributes] of [
+      ["script", { src: address }],
+      ["img", { src: address }],
+      ["link", { rel: "stylesheet", href: address }],
+    ] as const) {
+      await page.evaluate(
+        ([name, all]) =>
+          new Promise((resolve) => {
+            const element = Object.assign(document.createElement(name), all);
+            element.addEventListener("error", resolve);
+            document.head.append(element);
+          }),
+        [tag, attributes] as const,
+      );
+      isReported();
+    }
+  });
 });
 
 test("a context without the settings of a test, as for the shared sign-in, has the same proxy", async ({

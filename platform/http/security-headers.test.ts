@@ -156,6 +156,20 @@ describe("proxy.ts", () => {
   const passedOn = (headers: Headers, name: string) =>
     headers.get(`x-middleware-request-${name}`) ?? undefined;
 
+  test.each(["/apps/octo-labs/%", "/apps/%E0%A4%A/x?a=1", "/api/v1/apps/%zz"])(
+    "%s, which nobody can decode, is not found",
+    (path) => {
+      const { status, headers } = ask(path, { host: OWN });
+      expect(status).toBe(404);
+      expect(nonceOf(headers)).toBeDefined();
+      expect(headers.get("cache-control")).toBe("private, no-store");
+    },
+  );
+
+  test("an address that can be decoded goes on", () => {
+    expect(ask("/apps/octo-labs/%25%E2%84%AA", { host: OWN }).status).toBe(200);
+  });
+
   test("lets a request to the own host through, with a new nonce and every header", () => {
     const answers = [ask("/", { host: OWN }), ask("/", { host: OWN })];
 

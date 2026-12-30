@@ -43,6 +43,15 @@ describe("callApi", () => {
     });
   });
 
+  it("lets a request outlive the page if the caller asks for it", async () => {
+    send.mockImplementation(() => Promise.resolve(success(excludedRepositories, page)));
+
+    await callApi("get", EXCLUDED, { keepalive: true });
+    await callApi("get", EXCLUDED);
+
+    expect(send.mock.calls.map(([, init]) => init?.keepalive)).toEqual([true, false]);
+  });
+
   it("leaves out query values that are undefined", async () => {
     send.mockResolvedValue(success(excludedRepositories, page));
 

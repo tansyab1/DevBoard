@@ -59,7 +59,7 @@ describe.each(["light", "dark"])("Card in the %s theme", (theme) => {
     const { container } = render(
       <Card interactive>
         <CardTitle headingLevel={3}>
-          <a href="/apps/octo-owner/alpha">alpha</a>
+          <a href="https://devboard.example/apps/octo-owner/alpha">alpha</a>
         </CardTitle>
       </Card>,
     );

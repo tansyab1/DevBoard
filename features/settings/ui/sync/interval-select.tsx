@@ -45,7 +45,7 @@ export function IntervalSelect({ id, minutes }: { id: string; minutes: Minutes }
           id={id}
           aria-invalid={isError || undefined}
           aria-describedby={isError ? `${helpId} ${errorId}` : helpId}
-          className="min-w-40 max-md:h-(--density-control-lg) max-md:w-full"
+          className="min-w-[min(100%,--spacing(40))] max-md:h-(--density-control-lg) max-md:w-full"
         >
           <SelectValue />
         </SelectTrigger>

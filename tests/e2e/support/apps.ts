@@ -112,8 +112,36 @@ export async function closePullRequest(stack: RunningStack, number: number): Pro
   );
 }
 
+/** Sets columns of one of these apps, as in "stars = 12, licence = 'MIT'". */
+export async function changeApp(stack: RunningStack, number: number, columns: string) {
+  await runSql(stack, `update apps set ${columns} where github_repo_id = ${FIRST_ID + number}`);
+}
+
+/** Without its table of packages, no app can be read. */
+export async function movePackages(stack: RunningStack, to: "away" | "back") {
+  const [from, name] =
+    to === "away" ? ["packages", "packages_away"] : ["packages_away", "packages"];
+  await runSql(stack, `alter table ${from} rename to ${name}`);
+}
+
 export async function removeApp(stack: RunningStack, number: number): Promise<void> {
-  await runSql(stack, `delete from apps where github_repo_id = ${FIRST_ID + number}`);
+  await deleteApps(stack, `github_repo_id = ${FIRST_ID + number}`);
+}
+
+/** The longest name, description, topics and licence that GitHub allows. The name is this one afterwards. */
+export async function makeLong(stack: RunningStack, number: number): Promise<string> {
+  const name = "W".repeat(100);
+  // At GitHub too, or a comparison with it would bring the old name back.
+  await githubControl(stack.controlUrl).send("updateRepository", { id: FIRST_ID + number, name });
+  await changeApp(
+    stack,
+    number,
+    `name = '${name}', stars = 1234567, forks = 76543, description = repeat('W', 350),
+     licence = 'GNU Affero General Public License v3.0 or later',
+     homepage_url = 'https://long.example', last_commit_at = now() - interval '23 hours',
+     topics = (select array_agg(repeat('w', 48) || n) from generate_series(10, 29) n)`,
+  );
+  return name;
 }
 
 /**
@@ -126,7 +154,25 @@ export async function answerVisits(page: Page): Promise<void> {
 
 /** Removes what `storeApps()` has stored. The tests of a run share one database. */
 export async function removeApps(stack: RunningStack): Promise<void> {
-  await runSql(stack, `delete from apps where github_repo_id > ${FIRST_ID}`);
+  await deleteApps(stack, `github_repo_id > ${FIRST_ID}`);
+}
+
+/**
+ * Deletes apps with the runs and the events of their syncs. "Undo" starts a sync, and without a connection it
+ * fails. DevBoard shows that error until a sync succeeds, also when the app is gone, so it would stay for the
+ * next test. What belongs to other apps too, or to none, is kept.
+ */
+async function deleteApps(stack: RunningStack, which: string): Promise<void> {
+  const ids = `select id from apps where ${which}`;
+  await runSql(
+    stack,
+    // The lock comes first. A sync that ends now cannot add an event between the statements.
+    `do $$ begin perform id from apps where ${which} order by id for update; end $$;
+     delete from usage_events where app_id in (${ids});
+     delete from sync_runs where id in (select run_id from sync_run_items where app_id in (${ids}))
+       and id not in (select run_id from sync_run_items where app_id not in (${ids}));
+     delete from apps where ${which};`,
+  );
 }
 
 export interface StoredApp {
@@ -146,6 +192,18 @@ export const readStoredApps = (stack: RunningStack): Promise<StoredApp[]> =>
        sync_interval_minutes as "intervalMinutes"
      from apps, instance_state where github_repo_id > ${FIRST_ID} order by github_repo_id`,
   );
+
+/** How many runs and how many events of a sync are stored, also of apps that are gone. */
+export async function readSyncTraces(
+  stack: RunningStack,
+): Promise<{ readonly runs: number; readonly events: number }> {
+  const [counts = { runs: 0, events: 0 }] = await readRows<{ runs: number; events: number }>(
+    stack,
+    `select (select count(*) from sync_runs) as runs,
+       (select count(*) from usage_events where event in ('sync_completed', 'sync_failed')) as events`,
+  );
+  return counts;
+}
 
 /** How many comparisons with GitHub have ended, and how many wait or run. */
 export async function readReconciles(

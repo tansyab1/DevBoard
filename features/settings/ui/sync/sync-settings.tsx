@@ -60,7 +60,7 @@ export function SyncSettings() {
             <IntervalSelect id={controlId} minutes={data.syncIntervalMinutes} />
           ) : (
             <>
-              <Skeleton className="w-40" />
+              <Skeleton className="w-[min(100%,--spacing(40))]" />
               <Skeleton
                 variant="block"
                 className="h-(--density-control-lg) md:h-(--density-control-md) md:w-40"

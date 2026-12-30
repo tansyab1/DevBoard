@@ -292,8 +292,8 @@ export function freshnessState(
 const LONGEST_LABEL = 80;
 
 /**
- * The derived links, and those of `.devboard.yml`, which replace derived ones of the same type (R-012). A
- * private repository has no link to a package at all (R-023).
+ * The derived links, and those of `.devboard.yml`, which replace derived ones of the same type (R-012). No
+ * package is derived for a private repository (R-023), but the owner may link to one.
  */
 function linksOf(
   app: StoredApp,
@@ -307,14 +307,12 @@ function linksOf(
     ...(homepageUrl
       ? [{ type: "homepage", label: labels.homepage, url: homepageUrl } as const]
       : []),
-    ...packages.map(packageLink),
+    ...(app.isPrivate ? [] : packages.map(packageLink)),
   ];
   const replaced = new Set<Link["type"]>(ownLinks.map(({ type }) => type));
   // The interface calls both "Live site".
   if (replaced.has("site")) replaced.add("homepage");
-  return [...derived.filter(({ type }) => !replaced.has(type)), ...ownLinks].filter(
-    ({ type }) => !(app.isPrivate && type === "package"),
-  );
+  return [...derived.filter(({ type }) => !replaced.has(type)), ...ownLinks];
 }
 
 function packageLink({ registry, name }: StoredApp["packages"][number]): Link {

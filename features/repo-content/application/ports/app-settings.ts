@@ -1,10 +1,13 @@
 import "server-only";
-import type { TablesRelationalConfig } from "drizzle-orm";
-import type { PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
+import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { getWebDatabase, type Database } from "@/platform/db";
+import type { LockedTransaction } from "@/platform/db/instance-lock";
+import { apps, repoDocuments } from "@/platform/db/schema";
 import type { components } from "@/platform/http/api-types.gen";
+import type { KnownPath } from "@/platform/github/graphql/repository";
+import { settingsOf, warningOf, type ConfigWarning } from "../../domain/devboard-config";
 
-/** Any Drizzle transaction. The task that replaces this file narrows it to the type of platform/db. */
-type Transaction = PgTransaction<PgQueryResultHKT, Record<string, unknown>, TablesRelationalConfig>;
+export type { ConfigWarning };
 
 type Schemas = components["schemas"];
 
@@ -26,10 +29,55 @@ type ReadAppSettings = (appIds: readonly string[]) => Promise<ReadonlyMap<string
  * Takes over the `.devboard.yml` that `storeDocuments` left in the same transaction, or removes the
  * old settings if the file is gone. `true` only if settings were written or removed.
  */
-type ApplyAppSettings = (tx: Transaction, input: { readonly appId: string }) => Promise<boolean>;
+type ApplyAppSettings = (
+  tx: LockedTransaction,
+  input: { readonly appId: string },
+) => Promise<boolean>;
 
-/** @stub T-080 finds no settings, so every status stays the derived one. */
-export const readAppSettings: ReadAppSettings = () => Promise.resolve(new Map());
+const PATH: KnownPath = ".devboard.yml";
 
-/** @stub T-080 stores nothing and says so. */
-export const applyAppSettings: ApplyAppSettings = () => Promise.resolve(false);
+export const readAppSettings: ReadAppSettings = async (appIds) => {
+  if (appIds.length === 0) return new Map();
+  const { id, configStatus: status, configLinks } = apps;
+  const rows = await getWebDatabase()
+    // Only `applyAppSettings` writes the links, after a check of each one.
+    .select({ id, status, links: sql<AppSettings["links"]>`${configLinks}` })
+    .from(apps)
+    .where(
+      and(inArray(id, [...appIds]), or(isNotNull(status), sql`${configLinks} <> '[]'::jsonb`)),
+    );
+  return new Map(rows.map((row) => [row.id, { status: row.status, links: row.links }]));
+};
+
+/** The file is the only place where the owner sets them, so there is nothing else that could win over it. */
+export const applyAppSettings: ApplyAppSettings = async (tx, { appId }) => {
+  const { status, links } = settingsOf(await readFile(tx, appId));
+  const { id, configStatus, configLinks } = apps;
+  const written = await tx
+    .update(apps)
+    .set({ configStatus: status, configLinks: links })
+    .where(
+      and(
+        eq(id, appId),
+        or(
+          sql`${configStatus} is distinct from ${status}`,
+          sql`${configLinks} <> ${JSON.stringify(links)}::jsonb`,
+        ),
+      ),
+    )
+    .returning({ id });
+  return written.length > 0;
+};
+
+/** Why the file of the app is ignored, or `null` if it is not. */
+export const readConfigWarning = async (appId: string): Promise<ConfigWarning | null> =>
+  warningOf(await readFile(getWebDatabase(), appId));
+
+async function readFile(db: Pick<Database, "select"> | LockedTransaction, appId: string) {
+  const { source, warningCode, path } = repoDocuments;
+  const [file] = await db
+    .select({ source, warningCode })
+    .from(repoDocuments)
+    .where(and(eq(repoDocuments.appId, appId), eq(path, PATH)));
+  return file;
+}

@@ -1,5 +1,1 @@
-/**
- * Beside "Inbox" in the navigation: a `NavCount`, or a `Skeleton` until the count is there.
- * @stub T-095
- */
-export const InboxBadge = () => null;
+export { InboxCount as InboxBadge } from "@/features/inbox/ui/list/inbox-count";

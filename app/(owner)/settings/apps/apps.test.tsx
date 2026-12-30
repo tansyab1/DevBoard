@@ -156,6 +156,24 @@ describe("Hide", () => {
   });
 });
 
+describe("a list that is newer than what this tab has done", () => {
+  it("takes away an app that was hidden here and purged elsewhere", async () => {
+    await open();
+    fireEvent.click(button("Hide octo/app-1"));
+    await waitFor(() => expect(rows()).toContain("octo/app-1Hidden 29 Dec 2026"));
+    server.apps = server.apps.filter(({ id }) => id !== "id-1");
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(rows()).toEqual(["octo/app-2", ...START_ROWS.slice(2)]));
+  });
+
+  it("the date is that of the last time, not that of the page", async () => {
+    await open();
+    fireEvent.click(button("Unhide octo/app-3"));
+    fireEvent.click(await screen.findByRole("button", { name: "Hide octo/app-3" }));
+    await waitFor(() => expect(rows()).toContain("octo/app-3Hidden 29 Dec 2026"));
+  });
+});
+
 describe("Unhide", () => {
   it("takes the row away at once, says that it syncs, and moves the focus on", async () => {
     await open();
@@ -242,6 +260,17 @@ describe("a purge", () => {
     await act(() => Promise.resolve(endList()));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(rows()).not.toContain(START_ROWS[2]);
+  });
+
+  it("the row goes before the new list is there", async () => {
+    await open();
+    let endList = () => {};
+    server.listGates = [new Promise<void>((resolve) => (endList = resolve))];
+    await purge("octo/app-3");
+    await screen.findByText("Data purged for octo/app-3.");
+    await waitFor(() => expect(server.listGates).toEqual([]));
+    expect(rows()).not.toContain(START_ROWS[2]);
+    await act(() => Promise.resolve(endList()));
   });
 
   it("of an app that another tab has made visible shows it in its list", async () => {

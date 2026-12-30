@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { refreshFirstTime } from "@/features/inbox/application/first-time";
+import { refreshFirstTime, type FirstTimeCheck } from "@/features/inbox/application/first-time";
 import { refreshPackageVersions } from "@/features/packages/application";
 import {
   readEnrichTarget,
@@ -228,6 +229,40 @@ describe("a later job", () => {
     expect([creators(), await stateOf(12)]).toEqual([[], false]);
   });
 
+  test("asks and writes nothing when each item has its answer", async () => {
+    await given([
+      issueOf(1, "had-issue", 9, { state: "closed", closedAt: at(HOUR), updatedAt: at(HOUR) }),
+      issueOf(2, "had-issue", 2),
+      issueOf(3, "new-one", 1),
+    ]);
+    await enrich();
+    expect([await stateOf(2), await stateOf(3)]).toEqual([false, true]);
+    const calls: string[] = [];
+    await checkOnly(world.watched({ asked: (name) => calls.push(name) }), () => {
+      calls.push("write");
+      return Promise.resolve();
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("an earlier item of another app does not count", async () => {
+    world = await startSyncWorld(postgres, 2);
+    await given([issueOf(1, "new-one", 1)]);
+    const [item] = await world.owner.select().from(activityItems);
+    const openedAt = ago(9 * DAY);
+    await world.owner
+      .insert(activityItems)
+      .values({
+        ...present(item),
+        id: randomUUID(),
+        appId: world.appIdOf(1),
+        number: 99,
+        openedAt,
+      });
+    await enrich();
+    expect(await stateOf(1)).toBe(true);
+  });
+
   test("a badge does not outlive the account of its author", async () => {
     await given([issueOf(1, "new-one", 1)]);
     await enrich();
@@ -409,7 +444,10 @@ describe("when something goes wrong", () => {
 });
 
 /** The check alone: the other parts of the job wait for the deletion in their own tests. */
-async function checkOnly(gateway: GithubGateway = world.context.gateway) {
+async function checkOnly(
+  gateway: GithubGateway = world.context.gateway,
+  store?: FirstTimeCheck["store"],
+) {
   const { signal } = new AbortController();
   const appId = world.appIdOf();
   const context = { ...world.context, gateway, signal, write: writeWithLock };
@@ -417,6 +455,6 @@ async function checkOnly(gateway: GithubGateway = world.context.gateway) {
   await refreshFirstTime({
     ...{ ...context, appId },
     request: requestOf(target, context),
-    store: (store) => storeOfApp(context, target, store),
+    store: store ?? ((write) => storeOfApp(context, target, write)),
   });
 }

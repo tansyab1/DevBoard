@@ -86,8 +86,7 @@ export async function refreshFirstTime(check: FirstTimeCheck): Promise<void> {
       }
     }
   } catch (error) {
-    request.signal.throwIfAborted();
-    // What is known by now is not asked for again.
+    // What is known by now is not asked for again. After a stop, the write is refused.
     failure = { error };
   }
   if (answers.size > 0) {

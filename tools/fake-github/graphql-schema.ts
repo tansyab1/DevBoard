@@ -241,10 +241,13 @@ const within = <T>({ repository, content }: In<unknown>, it: T): In<T> => ({
   it,
 });
 
+/** The fake knows an account that an import made up by its login. On GitHub every login is possible. */
+const MANNEQUIN = "mannequin-";
 const typedPerson = ({ world }: Context, login: string | null): Typed | null => {
   if (login === null) return null;
   const person = personOf(world, login);
-  return typed(person.type, { ...person, login: person.login.replace(/\[bot\]$/, "") });
+  const type = login.startsWith(MANNEQUIN) ? "Mannequin" : person.type;
+  return typed(type, { ...person, login: person.login.replace(/\[bot\]$/, "") });
 };
 const repositoryUrl = ({ repository }: In<unknown>, { origins, world }: Context) =>
   `${origins.web}/${world.fullName(repository)}`;
@@ -687,6 +690,7 @@ export const TYPES: Readonly<Record<string, Readonly<Record<string, Field>>>> = 
     }),
   },
   Bot: actorFields,
+  Mannequin: actorFields,
   Organization: { ...actorFields, name: text<Person>(({ name }) => name) },
   ReadyForReviewEvent: eventFields,
   ConvertToDraftEvent: eventFields,
@@ -717,7 +721,10 @@ export const TYPES: Readonly<Record<string, Readonly<Record<string, Field>>>> = 
 export const ABSTRACT: Readonly<
   Record<string, { types: readonly string[]; fields: readonly string[] }>
 > = {
-  Actor: { types: ["User", "Bot", "Organization"], fields: ["login", "avatarUrl", "url"] },
+  Actor: {
+    types: ["User", "Bot", "Organization", "Mannequin"],
+    fields: ["login", "avatarUrl", "url"],
+  },
   RepositoryOwner: {
     types: ["User", "Organization"],
     fields: ["id", "login", "avatarUrl", "url"],

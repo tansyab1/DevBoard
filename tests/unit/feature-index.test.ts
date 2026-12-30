@@ -119,7 +119,6 @@ const NEUTRAL: [feature: string, port: string, name: string, args: unknown[], an
             number: 1,
             readyAt: null,
             firstOwnerResponseAt: null,
-            earlierItemsOfAuthor: [],
           },
         ],
       },

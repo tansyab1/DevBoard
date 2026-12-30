@@ -117,6 +117,20 @@ export async function changeApp(stack: RunningStack, number: number, columns: st
   await runSql(stack, `update apps set ${columns} where github_repo_id = ${FIRST_ID + number}`);
 }
 
+/** As a sync stores a `.devboard.yml` with a mistake. `place` is where it is, in the form of the product. */
+export async function storeConfigMistake(
+  stack: RunningStack,
+  number: number,
+  { code, ...place }: { code: string; line?: number; key?: string },
+): Promise<void> {
+  await runSql(
+    stack,
+    `insert into repo_documents (app_id, path, blob_sha, byte_size, source, renderer_version, warning_code)
+     select id, '.devboard.yml', 'sha', 1, '${JSON.stringify(place)}', 1, '${code}'
+     from apps where github_repo_id = ${FIRST_ID + number}`,
+  );
+}
+
 /** Without its table of packages, no app can be read. */
 export async function movePackages(stack: RunningStack, to: "away" | "back") {
   const [from, name] =
@@ -172,6 +186,17 @@ async function deleteApps(stack: RunningStack, which: string): Promise<void> {
      delete from sync_runs where id in (select run_id from sync_run_items where app_id in (${ids}))
        and id not in (select run_id from sync_run_items where app_id not in (${ids}));
      delete from apps where ${which};`,
+  );
+}
+
+/** Takes back an import that has ended: its apps, runs and events, and what it stored about the instance. */
+export async function undoImport(stack: RunningStack): Promise<void> {
+  await runSql(
+    stack,
+    `delete from sync_runs;
+     delete from usage_events;
+     delete from apps;
+     update instance_state set status = 'onboarding', include_forks = false, include_archived = true;`,
   );
 }
 

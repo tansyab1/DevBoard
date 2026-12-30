@@ -14,7 +14,7 @@ export function SettingsNav({ className }: { className?: string }) {
 
   return (
     <nav aria-label={t("navigation")} className={className}>
-      <ul className="flex flex-wrap gap-1 lg:flex-col">
+      <ul className="flex flex-wrap gap-1 lg:@xl:flex-col">
         {PAGES.map((page) => {
           const href = `/settings/${page}`;
           const isOpen = path === href;
@@ -25,7 +25,7 @@ export function SettingsNav({ className }: { className?: string }) {
                 prefetch={false}
                 aria-current={isOpen ? "page" : undefined}
                 className={cn(
-                  "flex h-(--density-control-lg) items-center rounded-full px-4 text-sm font-medium md:h-(--density-control-md) lg:rounded-md lg:px-3",
+                  "flex h-(--density-control-lg) items-center rounded-full px-4 text-sm font-medium md:h-(--density-control-md) lg:@xl:rounded-md lg:@xl:px-3",
                   isOpen
                     ? "bg-accent font-semibold text-accent-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",

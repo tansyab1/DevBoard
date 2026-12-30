@@ -14,22 +14,29 @@ const GROUPS: Readonly<Partial<Record<Purpose, Group>>> = {
   manual: "waitedFor",
 };
 
+/** The order in which waiting requests leave: those with a lower number first. The others have 1. */
+const RANKS: Readonly<Partial<Record<Purpose, number>>> = { probe: 0, enrich: 2, star_history: 2 };
+const USUAL_RANK = 1;
+
 type Signal = AbortSignal | undefined;
 
 export interface Pace {
   /** Waits until one more may run, and gives what ends its turn. Fails with the reason of the signal. */
   readonly takeTurn: (purpose: Purpose, signal: Signal) => Promise<() => void>;
-  /** Waits until the next request may leave. A test request goes first, because sync waits for it. */
+  /**
+   * Waits until the next request may leave. A test request goes first, because sync waits for it. What is there for
+   * the time after a sync goes last (R-005): it leaves when no other request waits.
+   */
   readonly space: (purpose: Purpose, signal: Signal) => Promise<void>;
 }
 
 interface Waiter {
-  readonly isFirst: boolean;
+  readonly rank: number;
   readonly start: () => void;
   readonly fail: (error: Error) => void;
 }
 
-/** First come, first served, but those that are `isFirst` before the others. */
+/** First come, first served, among those with the lowest rank. */
 function createQueue() {
   let waiters: readonly Waiter[] = [];
   const remove = (waiter: Waiter): void => {
@@ -38,7 +45,8 @@ function createQueue() {
   return {
     isEmpty: () => waiters.length === 0,
     take(): Waiter | undefined {
-      const next = waiters.find(({ isFirst }) => isFirst) ?? waiters[0];
+      const lowest = Math.min(...waiters.map(({ rank }) => rank));
+      const next = waiters.find(({ rank }) => rank === lowest);
       if (next) remove(next);
       return next;
     },
@@ -47,7 +55,7 @@ function createQueue() {
       waiters = [];
       for (const { fail } of all) fail(error);
     },
-    wait: (signal: Signal, isFirst = false): Promise<void> =>
+    wait: (signal: Signal, rank = USUAL_RANK): Promise<void> =>
       new Promise((resolve, reject) => {
         const leave = () => {
           remove(waiter);
@@ -55,7 +63,7 @@ function createQueue() {
         };
         const stay = () => signal?.removeEventListener("abort", leave);
         const waiter: Waiter = {
-          isFirst,
+          rank,
           start: () => {
             stay();
             resolve();
@@ -123,7 +131,7 @@ function createSpacing(clock: GatewayClock) {
   return async (purpose: Purpose, signal: Signal): Promise<void> => {
     signal?.throwIfAborted();
     if (!isWorking && timeLeft() <= 0) return leaveNow();
-    const ended = queue.wait(signal, purpose === "probe");
+    const ended = queue.wait(signal, RANKS[purpose]);
     if (!isWorking) void work();
     await ended;
   };

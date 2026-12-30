@@ -268,7 +268,6 @@ describe("closed items", () => {
             number: 2,
             readyAt: null,
             firstOwnerResponseAt: null,
-            earlierItemsOfAuthor: null,
           },
         ],
       },
@@ -309,7 +308,9 @@ describe("the job", () => {
     world.content({ contributors: people(2), items: [closedItem(2, 3)] });
     await enrich();
     expect([await countOf(), await numbers()]).toEqual([2, [2]]);
-    expect(vi.mocked(refreshPackageVersions).mock.calls).toEqual([[{ appId: world.appIdOf() }]]);
+    expect(refreshPackageVersions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ appId: world.appIdOf() }),
+    );
   });
 
   test("it costs 1 request and 3 queries, and one more query for each further 33 closed items", async () => {
@@ -532,6 +533,9 @@ describe("without room or access", () => {
 
   test("open, question 25: without budget after the import, the contributors wait for a change or the next full pass", async () => {
     world.content({ contributors: people(2) });
+    // The second sync stores the validator that the first one leaves out.
+    await world.run(SCHEDULED);
+    await world.makeDue();
     await world.run(SCHEDULED);
     expect(await enrichJobs()).toBe(1);
     await spendBudget();

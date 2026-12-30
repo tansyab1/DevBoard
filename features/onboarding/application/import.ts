@@ -49,6 +49,17 @@ const isNotPurged = (db: Reader) =>
       .where(eq(excludedRepositories.githubRepoId, grantedRepositories.githubRepoId)),
   );
 
+/** A hidden app stays hidden, so no import brings its repository. */
+const isNotHidden = (db: Reader) =>
+  notExists(
+    db
+      .select({ one: sql`1` })
+      .from(apps)
+      .where(
+        and(eq(apps.githubRepoId, grantedRepositories.githubRepoId), eq(apps.visibility, "hidden")),
+      ),
+  );
+
 const isChosen = (db: Reader, { includeForks, includeArchived }: Choices) =>
   and(
     isNotPurged(db),
@@ -64,7 +75,7 @@ async function isConnected(db: Reader): Promise<boolean> {
 
 /**
  * What an import with these choices would bring. A fork that is archived too counts as a fork only, so the
- * numbers add up to `granted`. `null` without a connection that works.
+ * numbers add up to `granted`, which holds no purged repository and no hidden app. `null` without a connection that works.
  */
 export async function readImportPreview(
   db: Reader,
@@ -85,7 +96,7 @@ export async function readImportPreview(
       serverTime: NOW,
     })
     .from(grantedRepositories)
-    .where(isNotPurged(db));
+    .where(and(isNotPurged(db), isNotHidden(db)));
   const { serverTime, ...data } = existing(found);
   return { data, serverTime };
 }
@@ -186,9 +197,8 @@ type ImportOutcome<Run> =
  * "Start import" (R-005): apps with their slots, a run with an item for each, their jobs, the saved choices and
  * the status `active`, all or nothing. An import that is still running is returned, and nothing changes.
  *
- * The run holds every visible app that fits the choices, also one that was imported before. Before the first
- * import nothing is hidden, so its total is that of the preview. Later the preview still counts hidden apps,
- * and the run does not. A preview that is shown then would need a count of its own for them.
+ * The run holds every visible app that fits the choices, also one that was imported before, as the preview
+ * counts them.
  */
 export function createStartImport<Run>(dependencies: ImportDependencies<Run>) {
   const { database, write, jobs, readRun, slotOfApp: slotOf, nextSlot: next } = dependencies;

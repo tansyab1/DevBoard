@@ -65,9 +65,10 @@ const at = (ms: number) =>
   ago(ms)
     .toISOString()
     .replace(/\.\d+Z$/, "Z");
-/** A full sync has run, and the next one is due. */
+/** All is read and has its validator, and the next sync is due. The first sync leaves one out. */
 async function syncOnce(): Promise<void> {
   await world.run();
+  await world.run(SHARED);
   world.requests();
   await world.makeDue();
   vi.clearAllMocks();
@@ -123,7 +124,7 @@ describe("a sync", () => {
 
   test("last_synced_at is the start time", async () => {
     world.control.addFault({
-      match: { kind: "issue_list" },
+      match: { kind: "release_list" },
       effect: { type: "delay", ms: 700 },
     });
     const before = Date.now();
@@ -354,12 +355,12 @@ describe("what is read again", () => {
 });
 
 describe("the items", () => {
-  const ALL_OPEN = { states: ["OPEN"] };
-  /** Runs a sync and gives the filters of its queries for issues. */
+  /** Runs a sync and gives the filters of its queries for issues, or the name of the query for all open ones. */
   async function askedSince(): Promise<unknown[]> {
     const filters: unknown[] = [];
     const gateway = world.watched({
       asked: (name, request) => {
+        if (name === "FirstSync") filters.push(name);
         if (name === "Issues" && "variables" in request) filters.push(request.variables?.filter);
       },
     });
@@ -373,7 +374,8 @@ describe("the items", () => {
 
   test("items are read from last_synced_at minus 10 minutes, and all open items when it is empty", async () => {
     world.content({ items: [{ title: "Bug", createdAt: at(HOUR) }] });
-    expect(await askedSince()).toEqual([ALL_OPEN]);
+    expect(await askedSince()).toEqual(["FirstSync"]);
+    expect(await world.items()).toHaveLength(1);
     const limit = present((await world.row()).lastSyncedAt).getTime() - 10 * MINUTE;
     comment();
     const since = new Date(limit).toISOString().replace(/\.\d+Z$/, "Z");
@@ -400,7 +402,7 @@ describe("the items", () => {
     await world.setApp({ lastSyncedAt: ago(-5 * HOUR) });
     world.content({ items: [{ title: "Two", number: 2, updatedAt: at(0) }] });
     world.requests();
-    expect(await askedSince()).toEqual([ALL_OPEN]);
+    expect(await askedSince()).toEqual([{ states: ["OPEN"] }]);
     expect(world.requests()).toContain("Issue");
     expect(await world.items()).toMatchObject([{ number: 2 }]);
     expectBetween((await world.row()).lastSyncedAt, Date.now() - MINUTE, Date.now());
@@ -499,7 +501,10 @@ describe("the daily full pass", () => {
   test("the daily full pass calls trends/queue-backfill", async () => {
     const appId = world.appIdOf();
     await world.run();
-    expect(queueStarBackfill).toHaveBeenCalledExactlyOnceWith(expect.anything(), { appId });
+    expect(queueStarBackfill).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      appId,
+      jobs: world.jobs,
+    });
     await world.makeDue();
     await world.run();
     expect(queueStarBackfill).toHaveBeenCalledTimes(1);
@@ -588,7 +593,7 @@ describe("other features", () => {
     await world.run();
     expect(prepareDocuments).toHaveBeenCalledTimes(1);
     expect(storeDocuments).toHaveBeenCalledTimes(1);
-    const none = { firstOwnerResponseAt: null, earlierItemsOfAuthor: null };
+    const none = { firstOwnerResponseAt: null };
     expect(storeWaitingState).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
       appId: world.appIdOf(),
       observations: [{ kind: "pull_request", number: 1, readyAt: new Date(readyAt), ...none }],
@@ -753,6 +758,8 @@ describe("the queues", () => {
       await world.run(SHARED, { gateway });
       return [...found];
     };
+    // The query of the first sync has one attempt anyway.
+    await syncOnce();
     await world.setApp({ consecutiveFailures: 2 });
     expect(await chances()).toEqual([true]);
     await world.setApp({ consecutiveFailures: 3 });

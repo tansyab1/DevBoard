@@ -24,6 +24,7 @@ import {
   type MarkdownWarning,
   type RepositoryFile,
 } from "@/platform/markdown";
+import { CONFIG_VERSION, keepConfig } from "../domain/devboard-config";
 
 /*
  * The known files of a repository (ADR-0005) and their HTML (ADR-0006). A sync reads and renders outside of
@@ -64,6 +65,12 @@ const packageName = z
   .regex(/^\P{Cc}*$/u)
   .optional();
 
+/** A file of which not the text is stored, but what `keep` makes of it. It never throws. */
+interface Reduced {
+  readonly version: number;
+  readonly keep: (text: string) => Text;
+}
+
 interface Manifest {
   readonly version: number;
   /** For a parser that needs much more time or memory than the text is long. */
@@ -75,33 +82,34 @@ interface Manifest {
 
 /**
  * Files of which only these fields are stored, always as JSON (ADR-0006). A missing field is no mistake.
- * Raise `version` with every change of `fields`: the files are then fetched again, because the stored text
+ * Raise `version` with every change of what is kept: the files are then fetched again, because the stored text
  * lacks what was not known before. It is stored as `renderer_version`, which is empty for a text as it was
  * read.
  */
-const MANIFESTS: Partial<Record<KnownPath, Manifest>> = {
+const REDUCED: Partial<Record<KnownPath, Reduced>> = {
+  ".devboard.yml": { version: CONFIG_VERSION, keep: keepConfig },
   // FR-16: the name of the npm package, unless it is private.
-  "package.json": {
+  "package.json": manifest({
     version: 2,
     parse: (text) => JSON.parse(text) as unknown,
     fields: z.object({ name: packageName, private: z.boolean().optional() }),
-  },
+  }),
   // FR-16: the name of the PyPI package.
-  "pyproject.toml": {
+  "pyproject.toml": manifest({
     version: 1,
     // One dotted key of 1 MB takes 0.3 s and 300 MB. Of this size, the worst file found takes 0.1 s and 112 MB.
     maxBytes: 256 * 1_024,
     // Without the option, one number over 2^53 anywhere in the file would be an error.
     parse: (text) => parseToml(text, { integersAsBigInt: "asNeeded" }),
     fields: z.object({ project: z.object({ name: packageName }).optional() }),
-  },
+  }),
 };
 /** NR-010 asks for a warning at 10,000 nested lists. A manifest needs fewer than ten levels. */
 const DEEPEST_MANIFEST = 100;
 
 /** The version of what is made of a file, or `null` if its text is stored as it is. */
 const versionOf = (path: KnownPath): number | null =>
-  isMarkdown(path) ? RENDERER_VERSION : (MANIFESTS[path]?.version ?? null);
+  isMarkdown(path) ? RENDERER_VERSION : (REDUCED[path]?.version ?? null);
 
 /** For links in a text whose commit is not known. GitHub leads it to the default branch. */
 const DEFAULT_BRANCH = "HEAD";
@@ -136,33 +144,72 @@ async function prepareFiles(
   const stored = new Map(rows.map((row) => [row.path, row]));
   const ref = lastCommit?.sha ?? DEFAULT_BRANCH;
   const documents: StoredFile[] = [];
-  const gone: string[] = [];
-  // One after the other, as GitHub recommends.
+  const open: OpenFile[] = [];
   for (const path of KNOWN_PATHS) {
     const file = files[path];
-    if (file === null) gone.push(path);
-    else documents.push(await prepareFile(gateway, options, { path, ref, file }, stored.get(path)));
+    if (file === null) continue;
+    const row = stored.get(path);
+    const known = row?.blobSha === file.sha ? row : undefined;
+    const settled = settledFile(path, file, known);
+    if (settled) documents.push(settled);
+    else open.push({ path, file, known });
   }
-  return { documents, gone };
+  const texts = await readTexts(gateway, options, open);
+  // One after the other, because each Markdown file is rendered in a process of its own.
+  for (const { path, file, text } of texts) {
+    const processed = await processText(text, options, { path, ref });
+    documents.push({ path, blobSha: file.sha, byteSize: file.byteSize, ...processed });
+  }
+  return { documents, gone: KNOWN_PATHS.filter((path) => files[path] === null) };
 }
 
-async function prepareFile(
+/** A file whose text is not processed yet. */
+interface OpenFile {
+  readonly path: KnownPath;
+  readonly file: KnownFile;
+  /** What is stored of this version of the file. */
+  readonly known: Row | undefined;
+}
+
+/** What is stored of a file that needs no text, or `null` if it needs one. */
+function settledFile(path: KnownPath, file: KnownFile, known: Row | undefined): StoredFile | null {
+  if (file.isText) return known && isDone(known, versionOf(path)) ? known : null;
+  // A link is never followed. No approved text names it or a binary file, so it cannot be processed.
+  const warningCode = file.byteSize > MAX_SOURCE_BYTES ? "too_large" : "failed";
+  const nothing = { source: null, html: null, rendererVersion: null };
+  return { path, blobSha: file.sha, byteSize: file.byteSize, ...nothing, warningCode };
+}
+
+/**
+ * The texts, those that are not stored all at the same time, because an import has to read many apps in 2 minutes
+ * (R-005). The gateway decides how many requests run at once. The first failure ends the others, and this waits for
+ * their end, so no request outlives the job.
+ */
+async function readTexts(
   gateway: GithubGateway,
   options: PrepareOptions,
-  { path, ref, file }: { readonly path: KnownPath; readonly ref: string; readonly file: KnownFile },
-  stored: Row | undefined,
-): Promise<StoredFile> {
-  const identity = { path, blobSha: file.sha, byteSize: file.byteSize };
-  if (!file.isText) {
-    // A link is never followed. No approved text names it or a binary file, so it cannot be processed.
-    const warningCode = file.byteSize > MAX_SOURCE_BYTES ? "too_large" : "failed";
-    return { ...identity, source: null, html: null, rendererVersion: null, warningCode };
-  }
-  const known = stored?.blobSha === file.sha ? stored : undefined;
-  if (known && isDone(known, versionOf(path))) return known;
-
-  const read = known && isWhole(known) ? known : await download(gateway, options, file);
-  return { ...identity, ...(await processText(read, options, { path, ref })) };
+  open: readonly OpenFile[],
+): Promise<readonly (OpenFile & { readonly text: Text })[]> {
+  const failures: unknown[] = [];
+  const stop = new AbortController();
+  const signals = [stop.signal, ...(options.signal ? [options.signal] : [])];
+  const stoppable = { ...options, signal: AbortSignal.any(signals) };
+  const read = async (one: OpenFile) => {
+    try {
+      const { known, file } = one;
+      const text = known && isWhole(known) ? known : await download(gateway, stoppable, file);
+      return { ...one, text };
+    } catch (error) {
+      failures.push(error);
+      // Without the error, or each of the others would count as such a failure too.
+      stop.abort();
+      throw error;
+    }
+  };
+  const reads = open.map(read);
+  await Promise.allSettled(reads);
+  if (failures.length > 0) throw failures[0];
+  return Promise.all(reads);
 }
 
 /** A download that failed is tried again whenever the files are read. One over 1 MB has nothing to try. */
@@ -185,16 +232,18 @@ async function processText(
   if (source !== null && isMarkdown(place.path)) {
     return { source, ...(await render(source, options, place)) };
   }
-  const manifest = MANIFESTS[place.path];
-  if (source === null || !manifest)
+  const reduced = REDUCED[place.path];
+  if (source === null || !reduced)
     return { source, html: null, rendererVersion: null, warningCode };
-  const kept = keepFields(source, manifest);
-  return {
-    source: kept,
-    html: null,
-    rendererVersion: manifest.version,
-    warningCode: kept === null ? "failed" : null,
+  return { ...reduced.keep(source), html: null, rendererVersion: reduced.version };
+}
+
+function manifest(form: Manifest): Reduced {
+  const keep = (text: string): Text => {
+    const source = keepFields(text, form);
+    return { source, warningCode: source === null ? "failed" : null };
   };
+  return { version: form.version, keep };
 }
 
 /** `null` if the text does not fit. Why is not said, because the errors of the parsers quote it. */
@@ -277,7 +326,7 @@ async function remakeStoredFiles(
         isNotNull(source),
         or(
           and(like(path, "%.md"), isOutdated(rendererVersion)),
-          and(inArray(path, Object.keys(MANIFESTS)), isNull(rendererVersion)),
+          and(inArray(path, Object.keys(REDUCED)), isNull(rendererVersion)),
         ),
       ),
     );

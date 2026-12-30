@@ -66,6 +66,7 @@ const OWNER = asOwner({
   ...{ githubUserId: 1001, login: "demo-owner", displayName: null, avatarUrl: null },
 });
 const DEFAULTS = { includeForks: false, includeArchived: true };
+const HIDDEN = { visibility: "hidden", hiddenAt: new Date() } as const;
 const ALL = { includeForks: true, includeArchived: true };
 const NONE = { params: Promise.resolve({}) };
 const COUNTS = { stars: 7, forks: 2, open_issues: 0 };
@@ -331,8 +332,7 @@ describe("start", () => {
     await startImport(ALL);
     await world.owner.update(syncRuns).set({ status: "completed", finishedAt: new Date() });
     await world.owner.update(syncRunItems).set({ status: "succeeded" });
-    const hidden = { visibility: "hidden", hiddenAt: new Date() } as const;
-    await world.owner.update(apps).set(hidden).where(eq(apps.githubRepoId, 1));
+    await world.owner.update(apps).set(HIDDEN).where(eq(apps.githubRepoId, 1));
     const second = await startImport();
     expect(second.total).toBe(2);
     expect(await repositoryIds()).toEqual([1, 2, 3, 8]);
@@ -340,14 +340,15 @@ describe("start", () => {
     expect((await instance()).nextSlotNumber).toBe(4);
   });
 
-  test("after the first import the preview still counts a hidden app, and the run does not", async () => {
+  test("the preview leaves out hidden apps, as the run does, and with only hidden ones it promises nothing", async () => {
     await grant(1, 3);
     await world.setInstance({ status: "active" });
     await later();
-    const hidden = { visibility: "hidden", hiddenAt: new Date() } as const;
-    await world.owner.update(apps).set(hidden).where(eq(apps.githubRepoId, 1));
-    expect(await preview()).toMatchObject({ willImport: 3, granted: 3 });
+    await world.owner.update(apps).set(HIDDEN).where(eq(apps.githubRepoId, 1));
+    expect(await preview()).toMatchObject({ willImport: 2, granted: 2 });
     expect((await startImport()).total).toBe(2);
+    await world.owner.update(apps).set(HIDDEN);
+    expect(await preview("?includeForks=true")).toMatchObject({ willImport: 0, granted: 0 });
   });
 
   test("with nothing to import nothing is stored", async () => {
@@ -623,8 +624,7 @@ describe("later grants", () => {
     await grant(3, 1, { isFork: true });
     await grant(4, 2);
     await world.owner.insert(excludedRepositories).values({ githubRepoId: 4 });
-    const hidden = { visibility: "hidden", hiddenAt: new Date() } as const;
-    await insertApp(world.database, { githubRepoId: 5, name: "x", ownerLogin: "y", ...hidden });
+    await insertApp(world.database, { githubRepoId: 5, name: "x", ownerLogin: "y", ...HIDDEN });
     await later();
     expect(await repositoryIds()).toEqual([1, 5]);
     expect((await rows())[1]?.visibility).toBe("hidden");
@@ -691,9 +691,8 @@ describe("at the same time", () => {
 
   /** An app of an earlier import, hidden and never synced, that can be purged. */
   const hiddenApp = async (githubRepoId: number) => {
-    const hidden = { visibility: "hidden", hiddenAt: new Date() } as const;
     const name = `repo-${githubRepoId}`;
-    return insertApp(world.database, { githubRepoId, name, ownerLogin: OWNER.login, ...hidden });
+    return insertApp(world.database, { githubRepoId, name, ownerLogin: OWNER.login, ...HIDDEN });
   };
   const purge = (appId: string) =>
     purgeApp({ appId, requestId: "" }, { db: world.app, checkOwner: () => Promise.resolve() });

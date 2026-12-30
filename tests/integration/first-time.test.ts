@@ -7,7 +7,7 @@ import {
   requestOf,
   storeOfApp,
 } from "@/features/trends/application/contributors";
-import { activityItems } from "@/platform/db/schema";
+import { activityItems, githubUsers } from "@/platform/db/schema";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import { GatewayError, type GatewayErrorCode, type GithubGateway } from "@/platform/github/gateway";
 import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
@@ -259,6 +259,43 @@ describe("a later job", () => {
     });
     await enrich();
     expect(await stateOf(1)).toBe(true);
+  });
+
+  /** GitHub has given the author another login since the last sync that met him. */
+  const storeLogin = (login: string) => world.owner.update(githubUsers).set({ login });
+
+  test("an author who was renamed gets no badge from an empty list", async () => {
+    await given([oldItem(1, "new-name"), issueOf(11, "new-name", 1)]);
+    await storeLogin("old-name");
+    await enrich();
+    expect([creators(), await stateOf(11)]).toEqual([["old-name"], false]);
+    // `false` is an answer: he takes no place in the next jobs.
+    await enrich();
+    expect(creators()).toEqual([]);
+  });
+
+  test("an author whose old login belongs to somebody else gets no badge from that list", async () => {
+    const unmerged = { kind: "pull", state: "closed" };
+    await given([
+      oldItem(1, "new-name"),
+      oldItem(2, "other-person", unmerged),
+      issueOf(11, "new-name", 1),
+    ]);
+    await storeLogin("other-person");
+    await enrich();
+    expect([creators(), await stateOf(11)]).toEqual([["other-person"], false]);
+  });
+
+  test("a list of 100 items that does not reach the item gives no badge", async () => {
+    const unmerged = { kind: "pull", state: "closed" };
+    await given([
+      ...Array.from({ length: 100 }, (_, index) => oldItem(index + 1, "busy", unmerged)),
+      // Later than those, and like them not stored here.
+      { ...oldItem(101, "busy"), createdAt: at(250 * DAY) },
+      issueOf(102, "busy", 1),
+    ]);
+    await enrich();
+    expect([creators(), await stateOf(102)]).toEqual([["busy"], false]);
   });
 
   test("a badge does not outlive the account of its author", async () => {

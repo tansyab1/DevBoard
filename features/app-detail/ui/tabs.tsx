@@ -188,5 +188,57 @@ export function PanelSkeleton({ tab }: { tab: AppTab }) {
         ))}
       </div>
     );
+  if (tab === "community") return <CommunitySkeleton />;
   return <SectionSkeleton rows={4} isList />;
+}
+
+const ROWS = Array.from({ length: 10 }, (_, row) => row);
+
+/**
+ * Stands for `CommunitySections` with full lists, and has its gaps. `data-placeholder` marks what the page puts
+ * in the same place.
+ */
+function CommunitySkeleton() {
+  return (
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-4">
+        <Skeleton data-placeholder className="h-7 w-32" />
+        <div data-placeholder className="flex flex-wrap gap-x-10 gap-y-3">
+          {["issues", "prs", "contributors"].map((count) => (
+            <Skeleton key={count} variant="block" className="h-13 w-20" />
+          ))}
+        </div>
+        <div className="grid gap-x-8 gap-y-6 lg:grid-cols-2">
+          {["issues", "prs"].map((list) => (
+            <div key={list} className="flex min-w-0 flex-col gap-2">
+              <Skeleton data-placeholder className="h-6 w-40 max-w-full" />
+              <div data-placeholder className="divide-y border-y">
+                {ROWS.map((row) => (
+                  // The title of an item has two lines on a phone.
+                  <div key={row} className="flex h-29 flex-col gap-2 py-3 md:h-18.5">
+                    <Skeleton className="w-4/5" />
+                    <Skeleton className="w-3/5" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-col gap-3">
+        <Skeleton data-placeholder className="h-7 w-36" />
+        <div
+          data-placeholder
+          className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,max(--spacing(72),40%)),1fr))] gap-x-8"
+        >
+          {ROWS.map((row) => (
+            <div key={row} className="flex items-center gap-3 border-b py-2">
+              <Skeleton variant="block" className="size-8 rounded-full" />
+              <Skeleton className="w-1/2" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }

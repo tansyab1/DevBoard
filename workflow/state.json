@@ -1,0 +1,295 @@
+{
+  "workflow": "master-ai-app-workflow",
+  "version": "2.1",
+  "current_stage": "implementation",
+  "status": "not_started",
+  "cycle": 1,
+  "stages": {
+    "intake": {
+      "status": "completed",
+      "approved": false,
+      "approved_by": null,
+      "approved_at": null,
+      "approval_type": null,
+      "gate_report": null,
+      "attempts": 0,
+      "artifacts": [
+        "docs/idea.md"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-23T13:13:53+00:00",
+          "text": "Artifacts verified."
+        }
+      ]
+    },
+    "product": {
+      "status": "completed",
+      "approved": true,
+      "approved_by": "auto:gate-reviewer",
+      "approved_at": "2026-12-23T13:24:56+00:00",
+      "approval_type": "auto",
+      "gate_report": "docs/reports/gates/product.md",
+      "attempts": 1,
+      "artifacts": [
+        "docs/product/brief.md",
+        "docs/product/prd.md"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-23T13:24:56+00:00",
+          "text": "check product: brief.md ok, prd.md ok; gate-reviewer iteration 2 Result: PASS (7 prior findings fixed, 1 minor accepted: avatar host in allow-list/CSP for spec stage); report docs/reports/gates/product.md"
+        }
+      ]
+    },
+    "design": {
+      "status": "completed",
+      "approved": true,
+      "approved_by": "auto:gate-reviewer",
+      "approved_at": "2026-12-23T14:18:22+00:00",
+      "approval_type": "auto",
+      "gate_report": "docs/reports/gates/design.md",
+      "attempts": 2,
+      "artifacts": [
+        "docs/design/ux-spec.md",
+        "docs/design/design-system.md",
+        "docs/design/accessibility.md",
+        "design/tokens.json"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-23T14:18:22+00:00",
+          "text": "check design 4/4 ok; check_tokens.py 278 tokens 0 errors; contrast.py 71 pairs 0 failures; headless Chrome mock-up focus and width measurements reproduced by gate-reviewer; gate PASS on attempt 3 with 2 minor findings carried to specification (InboxItem size/skeletons, absolute-date form); docs/reports/gates/design.md"
+        }
+      ]
+    },
+    "architecture": {
+      "status": "completed",
+      "approved": true,
+      "approved_by": "auto:gate-reviewer",
+      "approved_at": "2026-12-23T22:08:36+00:00",
+      "approval_type": "auto",
+      "gate_report": "docs/reports/gates/architecture.md",
+      "attempts": 2,
+      "artifacts": [
+        "docs/architecture/architecture.md",
+        "docs/architecture/threat-model.md",
+        "docs/architecture/adr/"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-23T22:08:36+00:00",
+          "text": "check product 2/2, design 4/4, architecture 3/3 ok; gate-reviewer PASS on attempt 3 final artifacts (0 major, 5 minor); reviewer reran on PostgreSQL 18: full-size delete-all 4.7-8.6 s, two-worker takeover without overlap; reviewer reran selected sync simulations: over 15 min net in 194 of 13,920 runs with 2-5 apps in outages, and in a 30-min partial outage (18.88 min), carried to specification with 3 other minors; live GitHub calls not run; PRD wording, clarifications D-F, G3 meaning, RR-1 to RR-7 unconfirmed by user; docs/reports/gates/architecture.md"
+        }
+      ]
+    },
+    "specification": {
+      "status": "completed",
+      "approved": true,
+      "approved_by": "auto:gate-reviewer",
+      "approved_at": "2026-12-24T10:00:24+00:00",
+      "approval_type": "auto",
+      "gate_report": "docs/reports/gates/specification.md",
+      "attempts": 1,
+      "artifacts": [
+        "specs/constitution.md",
+        "specs/requirements.md",
+        "specs/plan.md",
+        "specs/tasks.md"
+      ],
+      "evidence": [
+        {
+          "time": "2026-12-24T10:00:24+00:00",
+          "text": "check specification 4/4 ok; validate OK; independent gate review and delta review PASS (0 major, 1 minor: T-139 port list omits trends/queue-backfill); reviewer script: 158 tasks, no cycles, 365 scenarios assigned, 14 tasks blocked on undecided RF-1 to RF-4; docs/reports/gates/specification.md"
+        }
+      ]
+    },
+    "implementation": {
+      "status": "in_progress",
+      "approved": false,
+      "approved_by": null,
+      "approved_at": null,
+      "approval_type": null,
+      "gate_report": null,
+      "attempts": 0,
+      "artifacts": [],
+      "evidence": []
+    },
+    "qa": {
+      "status": "pending",
+      "approved": false,
+      "approved_by": null,
+      "approved_at": null,
+      "approval_type": null,
+      "gate_report": null,
+      "attempts": 0,
+      "artifacts": [],
+      "evidence": []
+    },
+    "deployment": {
+      "status": "pending",
+      "approved": false,
+      "approved_by": null,
+      "approved_at": null,
+      "approval_type": null,
+      "gate_report": null,
+      "attempts": 0,
+      "artifacts": [],
+      "evidence": []
+    },
+    "maintenance": {
+      "status": "pending",
+      "approved": false,
+      "approved_by": null,
+      "approved_at": null,
+      "approval_type": null,
+      "gate_report": null,
+      "attempts": 0,
+      "artifacts": [],
+      "evidence": []
+    }
+  },
+  "history": [
+    {
+      "time": "2026-12-23T13:12:41+00:00",
+      "event": "init",
+      "stage": "intake"
+    },
+    {
+      "time": "2026-12-23T13:13:53+00:00",
+      "event": "completed",
+      "stage": "intake",
+      "evidence": ""
+    },
+    {
+      "time": "2026-12-23T13:20:43+00:00",
+      "event": "failed",
+      "stage": "product",
+      "reason": "Gate FAIL: attention score undefined (FR-8 untestable); purge action, star-history assumption, NFR refs, usage_events FR, G3 wording, autopilot decision labels",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-23T13:24:56+00:00",
+      "event": "approved",
+      "stage": "product",
+      "by": "auto:gate-reviewer",
+      "kind": "auto",
+      "report": "docs/reports/gates/product.md",
+      "note": ""
+    },
+    {
+      "time": "2026-12-23T13:24:56+00:00",
+      "event": "completed",
+      "stage": "product",
+      "evidence": "check product: brief.md ok, prd.md ok; gate-reviewer iteration 2 Result: PASS (7 prior findings fixed, 1 minor accepted: avatar host in allow-list/CSP for spec stage); report docs/reports/gates/product.md"
+    },
+    {
+      "time": "2026-12-23T13:41:06+00:00",
+      "event": "failed",
+      "stage": "design",
+      "reason": "Gate FAIL: tokens.json aliases unresolved/not DTCG; FR-4 hide has no UI; FR-5 fields dropped at 1024/320; BottomTabBar missing, shell contradiction; +9 minor",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-23T14:01:31+00:00",
+      "event": "failed",
+      "stage": "design",
+      "reason": "Gate FAIL: S2 sticky stack exceeds scroll-padding, hides keyboard focus (WCAG 2.4.11/NFR-4); S2 column widths cannot hold content at 768-1439; +6 minor",
+      "attempts": 2
+    },
+    {
+      "time": "2026-12-23T14:18:22+00:00",
+      "event": "approved",
+      "stage": "design",
+      "by": "auto:gate-reviewer",
+      "kind": "auto",
+      "report": "docs/reports/gates/design.md",
+      "note": ""
+    },
+    {
+      "time": "2026-12-23T14:18:22+00:00",
+      "event": "completed",
+      "stage": "design",
+      "evidence": "check design 4/4 ok; check_tokens.py 278 tokens 0 errors; contrast.py 71 pairs 0 failures; headless Chrome mock-up focus and width measurements reproduced by gate-reviewer; gate PASS on attempt 3 with 2 minor findings carried to specification (InboxItem size/skeletons, absolute-date form); docs/reports/gates/design.md"
+    },
+    {
+      "time": "2026-12-23T14:40:25+00:00",
+      "event": "failed",
+      "stage": "architecture",
+      "reason": "Gate FAIL: FR-18 stargazer backfill needs Contents write, conflicts with read-only App (needs human PRD decision); proxy access log retains purged/private repo names; +13 minor",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-23T15:17:56+00:00",
+      "event": "failed",
+      "stage": "architecture",
+      "reason": "Gate FAIL: default 12-min interval lets apps exceed 15-min freshness after import/refresh-all (NFR-3/FR-23); pg-boss job.output retains repo names after purge (FR-4/NFR-8); +9 minor",
+      "attempts": 2
+    },
+    {
+      "time": "2026-12-23T22:08:36+00:00",
+      "event": "approved",
+      "stage": "architecture",
+      "by": "auto:gate-reviewer",
+      "kind": "auto",
+      "report": "docs/reports/gates/architecture.md",
+      "note": ""
+    },
+    {
+      "time": "2026-12-23T22:08:36+00:00",
+      "event": "completed",
+      "stage": "architecture",
+      "evidence": "check product 2/2, design 4/4, architecture 3/3 ok; gate-reviewer PASS on attempt 3 final artifacts (0 major, 5 minor); reviewer reran on PostgreSQL 18: full-size delete-all 4.7-8.6 s, two-worker takeover without overlap; reviewer reran selected sync simulations: over 15 min net in 194 of 13,920 runs with 2-5 apps in outages, and in a 30-min partial outage (18.88 min), carried to specification with 3 other minors; live GitHub calls not run; PRD wording, clarifications D-F, G3 meaning, RR-1 to RR-7 unconfirmed by user; docs/reports/gates/architecture.md"
+    },
+    {
+      "time": "2026-12-23T22:49:08+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate FAIL attempt 1: usage events have no workable owner/order/test (FR-30); [P] marks and several task dependencies not real; RF-1 overrides approved ADR-0005 without a change proposal; TLS in transit (NFR-8) has no requirement; +6 minor",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-23T23:15:32+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate FAIL attempt 2: tasks.md does not mark RF-1..RF-4 tasks as awaiting decision; RF-1 rules/evidence incomplete (already-broken repos + outage 15.97-23.64 min); recovery of many repos up to 30.99 min breaks FR-23; gateway/worker/security-event wiring has no owning task; +4 minor",
+      "attempts": 2
+    },
+    {
+      "time": "2026-12-24T07:58:38+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate FAIL attempt 3: RF-1 test-app choice lets healthy apps reach 17.11 min when the same 10% of apps fails twice; no defined storage/owner for an app's last attempt and failed-sync result (T-025, T-047, T-053); T-055 has a criterion that cannot be met at the 5-minute interval; +5 minor",
+      "attempts": 3
+    },
+    {
+      "time": "2026-12-24T08:06:29+00:00",
+      "event": "unblocked",
+      "stage": "specification",
+      "by": "<name>",
+      "note": "Fix the attempt 3 findings"
+    },
+    {
+      "time": "2026-12-24T09:20:32+00:00",
+      "event": "failed",
+      "stage": "specification",
+      "reason": "Gate review FAIL (1 major, 5 minor): no task makes sign-in and usage-event inserts take the instance_state lock (T-029, T-113, T-155, T-031) that sign out everywhere and delete all data rely on; minor: RF-3 rejection drops outage-row repair, 3 s answer limit wrong during outages, 30% 502 case missing from summary, task/contract slips, PRD section 6 states unconfirmed reading as fact",
+      "attempts": 1
+    },
+    {
+      "time": "2026-12-24T10:00:24+00:00",
+      "event": "approved",
+      "stage": "specification",
+      "by": "auto:gate-reviewer",
+      "kind": "auto",
+      "report": "docs/reports/gates/specification.md",
+      "note": ""
+    },
+    {
+      "time": "2026-12-24T10:00:24+00:00",
+      "event": "completed",
+      "stage": "specification",
+      "evidence": "check specification 4/4 ok; validate OK; independent gate review and delta review PASS (0 major, 1 minor: T-139 port list omits trends/queue-backfill); reviewer script: 158 tasks, no cycles, 365 scenarios assigned, 14 tasks blocked on undecided RF-1 to RF-4; docs/reports/gates/specification.md"
+    }
+  ]
+}

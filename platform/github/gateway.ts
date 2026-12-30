@@ -1,0 +1,489 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { Octokit } from "@octokit/core";
+import { z } from "zod";
+import {
+  OutboundError,
+  type OutboundErrorCode,
+  type OutboundFetch,
+} from "@/platform/http/outbound";
+import type { Logger } from "@/platform/logging";
+import { createBreaker } from "./breaker";
+import { createBudget } from "./budget";
+import {
+  type Changed,
+  GatewayError,
+  type GatewayErrorCode,
+  type GatewayOptions,
+  type GatewayParts,
+  type GithubGateway,
+  type GithubRequest,
+  type GraphqlRequest,
+  type Outcome,
+  type Purpose,
+  type RequestInfo,
+  type Reservation,
+  type RestRequest,
+  type Suspicion,
+  SYNC_PURPOSES,
+  FREE_ROUTE,
+  type Unchanged,
+} from "./contract";
+import { ruleOf, isOutageFailure } from "./failures";
+import { createPauseRecorder, createProbe } from "./probe";
+import {
+  graphqlErrorTypes,
+  readLimitNumbers,
+  readNextPage,
+  readRateLimitHit,
+  readRequestId,
+  type RateLimitHit,
+} from "./schemas";
+import { TokenError, type InstallationTokens } from "./tokens";
+import { conditionalHeaders, readValidator } from "./validators";
+
+export * from "./contract";
+export { isOutageFailure } from "./failures";
+
+// --- Rules ---------------------------------------------------------------------------------------
+
+const MAX_RETRIES = 2;
+const FIRST_RETRY_MS = 1_000;
+
+/** Doubles each time. The random half keeps requests that failed together from coming back together. */
+const retryDelay = (retry: number, random: number): number =>
+  FIRST_RETRY_MS * 2 ** (retry - 1) * (0.5 + random / 2);
+
+const OUTBOUND_CODES: Readonly<Record<OutboundErrorCode, GatewayErrorCode>> = {
+  network: "network",
+  timeout: "timeout",
+  too_large: "invalid_response",
+  redirect_refused: "invalid_response",
+  too_many_redirects: "invalid_response",
+  not_allowed: "invalid_request",
+  invalid_request: "invalid_request",
+};
+
+const REDIRECTION = 300;
+const NOT_MODIFIED = 304;
+const CLIENT_ERROR = 400;
+const UNAUTHORIZED = 401;
+const SERVER_ERROR = 500;
+const CODES_BY_STATUS: Readonly<Partial<Record<number, GatewayErrorCode>>> = {
+  [UNAUTHORIZED]: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+};
+
+/** Why a status is no success, or nothing. */
+function codeOf(status: number): GatewayErrorCode | undefined {
+  if (status >= SERVER_ERROR) return "server_error";
+  if (status >= CLIENT_ERROR) return CODES_BY_STATUS[status] ?? "refused";
+  // The outbound module follows redirects, so one that arrives here has no address.
+  return status >= REDIRECTION ? "invalid_response" : undefined;
+}
+
+// --- One attempt ---------------------------------------------------------------------------------
+
+const API_HEADERS = {
+  accept: "application/vnd.github+json",
+  "user-agent": "DevBoard",
+  "x-github-api-version": "2026-03-10",
+};
+/** Octokit would print the address of an endpoint that will end. */
+const SILENT = { warn: () => {} };
+
+interface Received {
+  readonly response: Response;
+  /** Not checked. */
+  readonly data: unknown;
+}
+/** What came back: an answer, or the reason why there is none. */
+type Sent =
+  Received | { readonly response?: undefined; readonly error: unknown; readonly hasLeft: boolean };
+
+/** A request of either kind, in the form that all steps use. */
+interface Call<T> {
+  readonly request: GithubRequest;
+  readonly info: RequestInfo;
+  readonly route: string;
+  readonly parameters: Readonly<Record<string, unknown>>;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly isRead: boolean;
+  readonly credential: string | undefined;
+  /** Called when the request leaves. */
+  readonly onSent?: () => void;
+  /** Checks an answer that is a success, or a `304`. Fails with `GatewayError`. */
+  readonly read: (received: Received) => T;
+}
+
+const isRest = (request: GithubRequest): request is RestRequest => "route" in request;
+
+/** Octokit reads these from the parameters, and sends another request than the route says. */
+const OCTOKIT_KEYS = ["url", "method", "baseUrl", "headers", "request", "mediaType", "data"];
+
+/** In a path, `.` and `..` lead to another address, and an empty value joins its neighbours. */
+const isPlaceholderValue = (value: unknown): boolean =>
+  typeof value === "number" || (typeof value === "string" && !["", ".", ".."].includes(value));
+
+/** The parameters for Octokit. Those of the repository win. */
+function restParameters({ route, parameters, repository }: RestRequest): Record<string, unknown> {
+  const all: Record<string, unknown> = {
+    ...parameters,
+    ...(repository && { owner: repository.owner, repo: repository.name }),
+  };
+  const placeholders = [...route.matchAll(/\{([^{}]*)\}/g)].map(([, name]) => String(name));
+  const isWrong =
+    OCTOKIT_KEYS.some((key) => key in all) ||
+    placeholders.some((name) => !isPlaceholderValue(all[name]));
+  if (isWrong) throw new GatewayError("invalid_request");
+  return all;
+}
+
+function restCall<T>(request: RestRequest<T>): Call<Changed<T> | Unchanged> {
+  const { purpose, route, repository, validator, credential, schema } = request;
+  const headers = validator ? conditionalHeaders(validator) : {};
+  return {
+    request,
+    info: { purpose, resource: "rest", cost: route === FREE_ROUTE ? 0 : 1, repository },
+    route,
+    parameters: restParameters(request),
+    headers,
+    isRead: route.startsWith("GET "),
+    credential,
+    read({ response, data }) {
+      const isConditional = Object.keys(headers).length > 0;
+      if (response.status === NOT_MODIFIED && isConditional) return { isChanged: false };
+      const checked = check(schema, response, data);
+      const nextPage = readNextPage(response.headers);
+      // To go on without the next page would make items look deleted.
+      if (nextPage === undefined) {
+        throw new GatewayError("invalid_response", { status: response.status });
+      }
+      const validator = readValidator(response.headers);
+      return { isChanged: true, data: checked, validator, nextPage };
+    },
+  };
+}
+
+function graphqlCall<T>(request: GraphqlRequest<T>): Call<T> {
+  const { purpose, operation, query, repository, variables, cost = 1, schema } = request;
+  return {
+    request,
+    info: { purpose, resource: "graphql", cost, repository },
+    route: "POST /graphql",
+    parameters: {
+      query,
+      operationName: operation,
+      variables: {
+        ...variables,
+        ...(repository && { owner: repository.owner, name: repository.name }),
+      },
+    },
+    headers: {},
+    isRead: true,
+    credential: undefined,
+    read({ response, data }) {
+      const errorTypes = graphqlErrorTypes(data);
+      if (errorTypes) {
+        throw new GatewayError("graphql_errors", { status: response.status, errorTypes });
+      }
+      return check(schema, response, (data as { data?: unknown } | null)?.data);
+    },
+  };
+}
+
+/** The error of the schema is dropped, because it can quote the answer. So can one that it throws. */
+function check<T>(schema: z.ZodType<T>, { status }: Response, data: unknown): T {
+  try {
+    if (status < REDIRECTION) return schema.parse(data);
+  } catch {
+    // Fails below.
+  }
+  throw new GatewayError("invalid_response", { status });
+}
+
+/** Sends one request. Never fails: the budget must hear of every request that left. */
+async function send(
+  octokit: Octokit,
+  outbound: OutboundFetch,
+  call: Call<unknown>,
+  token: string,
+): Promise<Sent> {
+  const { signal } = call.request;
+  // Kept here, because Octokit loses the answer if it cannot read its content type.
+  const kept: { response?: Response; hasLeft: boolean } = { hasLeft: false };
+  const fetch: OutboundFetch = async (url, init) => {
+    kept.hasLeft = true;
+    call.onSent?.();
+    kept.response = await outbound(url, init);
+    return kept.response;
+  };
+  try {
+    const answer: { data: unknown } = await octokit.request(call.route, {
+      ...call.parameters,
+      headers: { ...API_HEADERS, ...call.headers, authorization: `Bearer ${token}` },
+      request: { fetch, signal, log: SILENT },
+    });
+    // Octokit has just read it.
+    return { response: kept.response as Response, data: answer.data };
+  } catch (error) {
+    // Octokit throws for every status from 304 on. Its error must not leave this function.
+    const { response, cause } = error as { response?: { data?: unknown }; cause?: unknown };
+    if (kept.response) return { response: kept.response, data: response?.data };
+    const { hasLeft } = kept;
+    // Octokit could not build the request.
+    if (!hasLeft) return { hasLeft, error: new GatewayError("invalid_request") };
+    if (signal?.aborted) return { hasLeft, error: signal.reason };
+    // The outbound module fails with nothing else. A text of another error could hold anything.
+    if (!(cause instanceof OutboundError)) return { hasLeft, error: new GatewayError("network") };
+    return { hasLeft, error: new GatewayError(OUTBOUND_CODES[cause.code], { cause }) };
+  }
+}
+
+/**
+ * The numbers belong to whoever GitHub took for the sender. After a `401` that is nobody, and with a
+ * credential of the request it can be the App itself. Neither may replace those of the installation.
+ */
+const isFromInstallation = ({ credential }: Call<unknown>, status: number): boolean =>
+  credential === undefined && status !== UNAUTHORIZED;
+
+function outcomeOf(sent: Sent, call: Call<unknown>, now: number): Outcome {
+  if (!sent.response) {
+    return sent.hasLeft
+      ? { isSent: true, status: null, numbers: null, hit: null }
+      : { isSent: false };
+  }
+  const { response, data } = sent;
+  const { status, headers } = response;
+  const { resource } = call.info;
+  return {
+    isSent: true,
+    status,
+    numbers: isFromInstallation(call, status) ? readLimitNumbers(headers, resource, now) : null,
+    hit: readRateLimitHit(response, data, now),
+  };
+}
+
+const limitError = (status: number, { retryAt }: RateLimitHit): GatewayError =>
+  new GatewayError("rate_limited", {
+    status,
+    expectedAt: retryAt === null ? undefined : new Date(retryAt),
+  });
+
+/** The token of the installation, and not a credential of the request. */
+const isTokenRefused = ({ credential }: Call<unknown>, status: number | undefined): boolean =>
+  credential === undefined && status === UNAUTHORIZED;
+
+/** The checked answer, or the error that the caller gets. */
+type Result<T> = { readonly value: T } | { readonly error: unknown };
+
+function resultOf<T>(call: Call<T>, sent: Sent, hit: RateLimitHit | null): Result<T> {
+  if (!sent.response) return sent;
+  const { status } = sent.response;
+  if (hit) return { error: limitError(status, hit) };
+  if (isTokenRefused(call, status)) return { error: new GatewayError("token_refused", { status }) };
+  const code = status === NOT_MODIFIED ? undefined : codeOf(status);
+  if (code) return { error: new GatewayError(code, { status }) };
+  try {
+    return { value: call.read(sent) };
+  } catch (error) {
+    return { error };
+  }
+}
+
+function logEnd(log: Logger, call: Call<unknown>, sent: Sent, result: Result<unknown>, ms: number) {
+  const { request, info, route } = call;
+  const error = "error" in result ? result.error : undefined;
+  const fields = {
+    route,
+    operation: isRest(request) ? undefined : request.operation,
+    purpose: info.purpose,
+    appId: info.repository?.appId,
+    status: sent.response?.status,
+    code: error instanceof GatewayError ? error.code : undefined,
+    durationMs: ms,
+    githubRequestId: sent.response && readRequestId(sent.response.headers),
+  };
+  // To a token that is given back, GitHub says that it is gone already.
+  const isDone = info.purpose === "revoke" && fields.code === "unauthorized";
+  if ("error" in result && !isDone) log.warn("Request to GitHub failed", fields);
+  else log.info("GitHub answered", fields);
+}
+
+// --- Gateway -------------------------------------------------------------------------------------
+
+const PARTS: GatewayParts = { createPauseRecorder, createProbe, createBudget, createBreaker };
+/** Many more than can be in use at once. */
+const REMEMBERED_TOKENS = 100;
+
+/**
+ * Calls `drop()` once for each token that GitHub refuses, although many requests can use the same one.
+ * It remembers a hash, so that no token stays in memory here after `drop()`.
+ */
+function createTokenRefusal(tokens: InstallationTokens): (token: string) => void {
+  let refused: readonly string[] = [];
+  return (token) => {
+    const hash = createHash("sha256").update(token).digest("base64");
+    if (refused.includes(hash)) return;
+    refused = [...refused, hash].slice(-REMEMBERED_TOKENS);
+    // No token of the memory is used any more. The promise never rejects, and `tokens` keeps the others
+    // until "Delete all data", so what it gives is not needed here.
+    void tokens.drop(token);
+  };
+}
+
+/**
+ * Stands for a failed request for a token in a test of the breaker (R-032 rule 10). It is never sent as it
+ * is: the test asks for a token again, and only the answer to that counts.
+ */
+const TOKEN_ROUTE = "POST /app/installations/{installation_id}/access_tokens";
+const TOKEN_TEST: RestRequest = {
+  route: TOKEN_ROUTE,
+  // `tokens` knows the installation. A route without its value would be refused.
+  parameters: { installation_id: "unknown" },
+  purpose: "reconcile",
+  schema: z.unknown(),
+};
+
+/**
+ * The failure of a request for a token, if it says nothing about the connection. Everything else is
+ * `undefined`: the caller must see a `TokenError` about the installation or its rights as it is.
+ */
+function tokenFailure(error: unknown): GatewayError | undefined {
+  const isAppFailure = false;
+  if (error instanceof OutboundError) {
+    return new GatewayError(OUTBOUND_CODES[error.code], { cause: error, isAppFailure });
+  }
+  if (!(error instanceof TokenError) || error.status === undefined) return undefined;
+  const { status, hit } = error;
+  if (hit) return limitError(status, hit);
+  if (status < SERVER_ERROR) return undefined;
+  return new GatewayError("server_error", { status, isAppFailure });
+}
+
+const refusalOf = ({ reason, expectedAt }: Extract<Reservation, { isGranted: false }>) =>
+  new GatewayError(reason === "budget" ? "no_budget" : "rate_limited", { expectedAt });
+
+/** Only a sync request for a repository can fail for its app (R-032 rules 10 and 11). */
+function withoutApp(error: unknown, { purpose, repository }: GithubRequest): unknown {
+  const isForApp = repository !== undefined && SYNC_PURPOSES.has(purpose);
+  if (isForApp || !(error instanceof GatewayError)) return error;
+  const { code, status, expectedAt, errorTypes } = error;
+  const cause = error.cause as OutboundError | undefined;
+  return new GatewayError(code, { status, expectedAt, errorTypes, cause, isAppFailure: false });
+}
+
+/** The only way to GitHub's API for the worker (ADR-0005). There is one for the whole process. */
+export function createGateway(options: GatewayOptions, parts: GatewayParts = PARTS): GithubGateway {
+  const { config, clock, random, log, tokens, fetch } = options;
+  const octokit = new Octokit({ baseUrl: config.githubApiUrl });
+  const refuse = createTokenRefusal(tokens);
+  const pauses = parts.createPauseRecorder(options);
+  const budget = parts.createBudget({ ...options, pauses });
+  const probe = parts.createProbe({
+    ...options,
+    send: async (request, onSent) => {
+      const once = { ...request, purpose: "probe", mayRetry: false } as const;
+      try {
+        const call = isRest(once) ? restCall(once) : graphqlCall(once);
+        if (call.route === TOKEN_ROUTE) return void (await tokenFor(call, clock.now()));
+        return await run<unknown>({ ...call, onSent });
+      } catch (error) {
+        throw withoutApp(error, once);
+      }
+    },
+  });
+  const breaker = parts.createBreaker({ ...options, pauses, probe });
+
+  /** One request that leaves, or none. */
+  async function attempt<T>(call: Call<T>, token: string): Promise<T> {
+    const { signal } = call.request;
+    signal?.throwIfAborted();
+    const reservation = await budget.reserve(call.info, signal);
+    if (!reservation.isGranted) throw refusalOf(reservation);
+    let outcome: Outcome = { isSent: false };
+    try {
+      signal?.throwIfAborted();
+      if (!breaker.admit(call.info)) throw new GatewayError("github_unavailable");
+      const startedAt = clock.now();
+      const sent = await send(octokit, fetch, call, token);
+      outcome = outcomeOf(sent, call, clock.now());
+      if (isTokenRefused(call, sent.response?.status)) refuse(token);
+      const result = resultOf(call, sent, outcome.isSent ? outcome.hit : null);
+      logEnd(log, call, sent, result, clock.now() - startedAt);
+      if ("error" in result) throw result.error;
+      return result.value;
+    } finally {
+      await reservation.settle(outcome);
+    }
+  }
+
+  /** The error that the caller gets. A failure of sync that can be an outage waits for the test. */
+  async function examine(error: unknown, purpose: Purpose, suspicion: Suspicion): Promise<unknown> {
+    if (!isOutageFailure(error) || !SYNC_PURPOSES.has(purpose)) return error;
+    const result = await breaker.test(suspicion);
+    if (result === "closed") return error;
+    return new GatewayError(result === "open" ? "github_unavailable" : "not_tested");
+  }
+
+  /** The token for one attempt. It is asked for before the reservation, as a request of its own. */
+  async function tokenFor(
+    { request, credential, info }: Call<unknown>,
+    failedAt: number,
+  ): Promise<string> {
+    if (credential !== undefined) return credential;
+    // A sync asks for no token during an outage. A test request does: without one, it would never end.
+    if (!breaker.admit(info)) throw new GatewayError("github_unavailable");
+    const admission = await budget.admitToken?.();
+    if (admission?.isGranted === false) throw refusalOf(admission);
+    // It can have come during the wait for the database.
+    request.signal?.throwIfAborted();
+    try {
+      return await tokens.get();
+    } catch (error) {
+      const failure = tokenFailure(error);
+      if (!failure) throw error;
+      if (error instanceof TokenError && error.hit) await admission?.hitLimit(error.hit);
+      throw await examine(failure, info.purpose, { request: TOKEN_TEST, failedAt });
+    }
+  }
+
+  /** A request with its retries, and with the test of the breaker if all of them fail. */
+  async function run<T>(call: Call<T>): Promise<T> {
+    const { request, info, isRead } = call;
+    const { mayRetry = true, signal } = request;
+    let failedAt: number | undefined;
+    for (let retry = 1; ; retry++) {
+      const startedAt = clock.now();
+      const token = await tokenFor(call, failedAt ?? startedAt);
+      try {
+        return await attempt(call, token);
+      } catch (error) {
+        failedAt ??= startedAt;
+        const isRepeated = ruleOf(error)?.isRetried && isRead && mayRetry && retry <= MAX_RETRIES;
+        if (!isRepeated) throw await examine(error, info.purpose, { request, failedAt });
+        await clock.wait(retryDelay(retry, random()), signal);
+      }
+    }
+  }
+
+  async function rest<T>(request: RestRequest<T>): Promise<Changed<T>> {
+    try {
+      // Without a validator, `read` never gives `Unchanged`.
+      return (await run(restCall(request))) as Changed<T>;
+    } catch (error) {
+      throw withoutApp(error, request);
+    }
+  }
+
+  async function graphql<T>(request: GraphqlRequest<T>): Promise<T> {
+    try {
+      return await run(graphqlCall(request));
+    } catch (error) {
+      throw withoutApp(error, request);
+    }
+  }
+
+  return { rest, graphql };
+}

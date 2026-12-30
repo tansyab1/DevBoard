@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DevBoard">
+  <title>DevBoard</title>
+  <!-- Full-bleed square; the phone rounds the corners. Tile: primary light (color.indigo.600); mark: primary-foreground light (color.indigo.50). -->
+  <rect width="512" height="512" fill="#3453d3"/>
+  <g transform="translate(96 96) scale(1.25)">
+    <g id="symbol" fill="#f8fafe">
+      <path d="M32 16H112A112 112 0 0 1 213.2 80H32Z"/>
+      <path d="M32 96H144V160H32Z"/>
+      <path d="M32 176H213.2A112 112 0 0 1 112 240H32Z"/>
+      <circle cx="192" cy="128" r="32"/>
+    </g>
+  </g>
+</svg>

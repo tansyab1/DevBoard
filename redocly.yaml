@@ -1,0 +1,25 @@
+# Rules of `pnpm api:lint` for specs/api/openapi.yaml.
+#
+# Do not add an `apis` section: `openapi-typescript` reads this file too, and would then ignore the
+# input and output that `pnpm api:types` gives it.
+
+# Nothing about this repository is sent to Redocly. The package script sets it as well.
+telemetry: off
+
+extends:
+  - recommended
+
+rules:
+  # A request must match one path only. The contract helper of the tests takes the first match.
+  no-ambiguous-paths: error
+
+# Five warnings of the recommended rules are known and stay visible. A rule can only be turned off
+# for the whole contract, and that would hide the same mistake in another operation.
+#
+# operation-2xx-response: these answer with a redirect, so 303 is their success.
+#   - GET /auth/github/start
+#   - GET /auth/github/callback
+#   - GET /github/setup
+# operation-4xx-response: the probes take no input, need no session and skip the `Host` check.
+#   - GET /healthz
+#   - GET /readyz

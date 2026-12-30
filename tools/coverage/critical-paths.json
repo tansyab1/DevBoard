@@ -1,0 +1,272 @@
+[
+  {
+    "path": "platform/config/",
+    "task": "T-010",
+    "reason": "Validation of settings and secrets"
+  },
+  {
+    "path": "platform/logging/",
+    "task": "T-012",
+    "reason": "Log redaction, console guard, security events"
+  },
+  {
+    "path": "platform/db/address.ts",
+    "task": "T-018",
+    "reason": "Database address with the password"
+  },
+  {
+    "path": "lib/github-addresses.ts",
+    "task": "T-029",
+    "reason": "Hosts of avatars and of links to GitHub"
+  },
+  {
+    "path": "proxy.ts",
+    "task": "T-011",
+    "reason": "Host check and headers"
+  },
+  {
+    "path": "platform/http/security-headers.ts",
+    "task": "T-011",
+    "reason": "Security headers and CSP"
+  },
+  {
+    "path": "platform/http/rate-limit.ts",
+    "task": "T-015",
+    "reason": "Rate limits"
+  },
+  {
+    "path": "platform/http/client-ip.ts",
+    "task": "T-015",
+    "reason": "Trusted client address for the rate limits"
+  },
+  {
+    "path": "app/api/_route/define-route.ts",
+    "task": "T-014",
+    "reason": "Decides which guards run, and checks signatures"
+  },
+  {
+    "path": "platform/http/body.ts",
+    "task": "T-014",
+    "reason": "Body limits, also before any sign-in"
+  },
+  {
+    "path": "app/api/_route/guards/rate-limit.ts",
+    "task": "T-015",
+    "reason": "Rate limits"
+  },
+  {
+    "path": "platform/http/outbound.ts",
+    "task": "T-032",
+    "reason": "Outbound allow-list"
+  },
+  {
+    "path": "features/auth/application/require-owner.ts",
+    "task": "T-028",
+    "reason": "requireOwner()"
+  },
+  {
+    "path": "features/auth/domain/",
+    "task": "T-028",
+    "reason": "Sessions and owner check"
+  },
+  {
+    "path": "features/auth/infrastructure/",
+    "task": "T-028",
+    "reason": "Sessions, and the OAuth client of T-029"
+  },
+  {
+    "path": "platform/http/csrf.ts",
+    "task": "T-028",
+    "reason": "CSRF check"
+  },
+  {
+    "path": "app/api/_route/guards/owner.ts",
+    "task": "T-028",
+    "reason": "Owner check of every route"
+  },
+  {
+    "path": "app/api/_route/guards/csrf.ts",
+    "task": "T-028",
+    "reason": "CSRF check of every route"
+  },
+  {
+    "path": "features/auth/application/sign-in.ts",
+    "task": "T-029",
+    "reason": "Sign-in and owner check"
+  },
+  {
+    "path": "app/auth/github/",
+    "task": "T-029",
+    "reason": "Sign-in: start and callback"
+  },
+  {
+    "path": "app/api/v1/session/",
+    "task": "T-112",
+    "reason": "Sign-out ends the session"
+  },
+  {
+    "path": "features/auth/application/sign-out-everywhere.ts",
+    "task": "T-155",
+    "reason": "Ends every session"
+  },
+  {
+    "path": "app/api/v1/sessions/",
+    "task": "T-155",
+    "reason": "Ends every session"
+  },
+  {
+    "path": "platform/seal/",
+    "task": "T-041",
+    "reason": "Sealing of the App key"
+  },
+  {
+    "path": "tools/github-app/",
+    "task": "T-134",
+    "reason": "Registration of the App, and sealing of its key (T-041)"
+  },
+  {
+    "path": "platform/github/app-jwt.ts",
+    "task": "T-042",
+    "reason": "Use of the App key"
+  },
+  {
+    "path": "platform/github/tokens.ts",
+    "task": "T-042",
+    "reason": "Installation tokens and their permission check"
+  },
+  {
+    "path": "platform/markdown/",
+    "task": "T-050",
+    "reason": "Markdown sanitiser"
+  },
+  {
+    "path": "platform/db/instance-lock.ts",
+    "task": "T-031",
+    "reason": "Instance lock"
+  },
+  {
+    "path": "features/portfolio/application/ports/delete-app-data.ts",
+    "task": "T-066",
+    "reason": "Deletion of the data of an app"
+  },
+  {
+    "path": "features/portfolio/application/purge.ts",
+    "task": "T-066",
+    "reason": "Purge"
+  },
+  {
+    "path": "app/api/v1/apps/[appId]/purge/",
+    "task": "T-066",
+    "reason": "Purge"
+  },
+  {
+    "path": "features/onboarding/application/reconcile.ts",
+    "task": "T-058",
+    "reason": "Reconcile: deletion after revoked access"
+  },
+  {
+    "path": "worker/handlers/installation-reconcile.ts",
+    "task": "T-058",
+    "reason": "Reconcile: deletion after revoked access"
+  },
+  {
+    "path": "features/settings/application/delete-all.ts",
+    "task": "T-109",
+    "reason": "Delete all data"
+  },
+  {
+    "path": "app/api/v1/instance/deletion/route.ts",
+    "task": "T-109",
+    "reason": "Delete all data"
+  },
+  {
+    "path": "app/api/v1/instance/deletion/[deletionId]/",
+    "task": "T-110",
+    "reason": "Result of \"Delete all data\""
+  },
+  {
+    "path": "worker/handlers/maintenance.ts",
+    "task": "T-114",
+    "reason": "Retention"
+  },
+  {
+    "path": "db/after-restore.ts",
+    "task": "T-121",
+    "reason": "Re-purge after a restore"
+  },
+  {
+    "path": "features/sync/application/webhooks.ts",
+    "task": "T-102",
+    "reason": "Webhook signatures"
+  },
+  {
+    "path": "app/api/webhooks/github/",
+    "task": "T-102",
+    "reason": "Webhook signatures"
+  },
+  {
+    "path": "worker/lock.ts",
+    "task": "T-038",
+    "reason": "Only one worker works at a time"
+  },
+  {
+    "path": "worker/run.ts",
+    "task": "T-038",
+    "reason": "Order of start and stop around the lock of the worker"
+  },
+  {
+    "path": "worker/main.ts",
+    "task": "T-038",
+    "reason": "Configuration and App key of the worker"
+  },
+  {
+    "path": "worker/health.ts",
+    "task": "T-038",
+    "reason": "Open port of the worker"
+  },
+  {
+    "path": "worker/heartbeat.ts",
+    "task": "T-158",
+    "reason": "Writes nothing after a deletion, and ends the pauses of a killed worker"
+  },
+  {
+    "path": "platform/github/gateway.ts",
+    "task": "T-043",
+    "reason": "The only way to the API of GitHub"
+  },
+  {
+    "path": "platform/github/contract.ts",
+    "task": "T-153",
+    "reason": "What the gateway, its parts and its callers know of each other"
+  },
+  {
+    "path": "platform/github/failures.ts",
+    "task": "T-153",
+    "reason": "Which failures can be an outage"
+  },
+  {
+    "path": "platform/github/breaker/",
+    "task": "T-044",
+    "reason": "Pauses the sync while GitHub is out"
+  },
+  {
+    "path": "platform/github/budget/",
+    "task": "T-045",
+    "reason": "DevBoard's share of the limits of GitHub"
+  },
+  {
+    "path": "platform/github/probe.ts",
+    "task": "T-153",
+    "reason": "Test requests, and the rows of the pauses"
+  },
+  {
+    "path": "worker/github.ts",
+    "task": "T-153",
+    "reason": "The one gateway and the one token memory of the worker"
+  },
+  {
+    "path": "worker/worker-stop.ts",
+    "task": "T-039",
+    "reason": "Pauses of a stopped worker"
+  }
+]

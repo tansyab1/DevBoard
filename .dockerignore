@@ -1,0 +1,35 @@
+# Everything stays outside, and only what the build reads comes in. So a new file, such as a key or a
+# `.env`, cannot reach the build by accident. The rules below the list apply inside these folders.
+*
+
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!next.config.ts
+!postcss.config.mjs
+!instrumentation.ts
+!proxy.ts
+
+!app
+!components
+!db
+!design/tokens.json
+!design/tools
+!features
+!hooks
+!i18n
+!lib
+!messages
+!platform
+!public
+!worker
+
+**/.*
+**/*.pem
+**/*.key
+**/*.md
+**/*.test.*
+**/*.fixture.*
+**/node_modules
+app/theme.css

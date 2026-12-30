@@ -1,0 +1,70 @@
+# Reference proxy of DevBoard. APP_URL is the only address that it serves. For `localhost` Caddy signs the
+# certificate itself; for a public name it gets one.
+{
+	admin off
+	persist_config off
+	skip_install_trust
+
+	# No access log is turned on. An error entry holds the whole request, with names in the address, so
+	# that field is deleted (ADR-0008).
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			# Until the whole request has arrived, as in `web`. The answer may take longer, such as that of
+			# "Delete all data".
+			read_body 10s
+			idle 2m
+		}
+		max_header_size 16KiB
+
+		# Answers 421 when `Host` is not the name of the TLS handshake. A name other than that of APP_URL has
+		# no certificate, so its handshake fails. A site for all other hosts would need the port of APP_URL.
+		strict_sni_host on
+	}
+}
+
+# Port 80, without TLS. Caddy still answers its own host with the redirect, and the checks of a
+# certificate authority.
+http:// {
+	respond 421
+}
+
+{$APP_URL} {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+
+	@refused method TRACE CONNECT
+	respond @refused 405
+
+	# `next start` never answers a request for an upgrade, such as to a WebSocket, and never closes its
+	# connection. DevBoard uses none. Without this header `web` gets an ordinary request.
+	request_header -Upgrade
+
+	# `web` has the exact limits: 5 MB for webhooks, and 64 KB for the rest. These are a little higher, so
+	# that `web` answers a body that is only just too large.
+	# A `path` matcher would also accept other spellings, such as upper case and `%67ithub`.
+	@webhook vars_regexp {uri} ^/api/webhooks/github(\?|$)
+	request_body @webhook {
+		max_size 5400KB
+	}
+	@other not vars_regexp {uri} ^/api/webhooks/github(\?|$)
+	request_body @other {
+		max_size 80KB
+	}
+
+	# Without `trusted_proxies`, which must stay unset, Caddy drops the client's own X-Forwarded-For and
+	# sends the address of the connection. This is the one hop of TRUSTED_PROXY_HOPS=1.
+	reverse_proxy {$WEB_UPSTREAM:web:3000}
+}

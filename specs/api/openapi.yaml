@@ -1,0 +1,2494 @@
+# DevBoard API contract. Edit this file by hand from now on; types are generated from it (T-013).
+openapi: 3.1.0
+info:
+  title: DevBoard API
+  version: 1.0.0
+  license:
+    name: MIT
+    identifier: MIT
+  description: 'Contract between the DevBoard browser client and its server. Source: architecture section 7 and
+    specs/requirements.md.
+
+
+    Success answers have the form `{data, meta}`. Errors are RFC 9457 problem details. Times are ISO 8601 in UTC,
+    fields are camelCase, IDs are opaque.
+
+
+    Every state-changing request also needs `Sec-Fetch-Site: same-origin`, or a matching `Origin` if that header
+    is missing.
+
+
+    A request may carry `X-Request-Id`. A value that is not a UUID is replaced. Problem details return the ID as
+    `requestId`.
+
+
+    `x-requirements` names the requirements that an operation fulfils.'
+servers:
+- url: /
+  description: The instance itself (`APP_URL`).
+security:
+- session: []
+tags:
+- name: apps
+  description: Portfolio, attention, hide and purge
+- name: inbox
+  description: Community items
+- name: sync
+  description: Freshness and refresh
+- name: connection
+  description: GitHub App and import
+- name: settings
+  description: Settings, limits and usage events
+- name: instance
+  description: Session and deletion
+- name: routes
+  description: Routes outside the versioned API
+paths:
+  /api/v1/apps:
+    get:
+      operationId: listApps
+      tags:
+      - apps
+      summary: List apps
+      description: 'Sorted by attention score. The browser sorts, filters and searches the loaded list. Rate limit:
+        300 requests per minute.'
+      x-requirements:
+      - R-010
+      - R-013
+      - R-016
+      - R-007
+      parameters:
+      - name: visibility
+        in: query
+        required: false
+        description: Which apps to list.
+        schema:
+          type: string
+          enum:
+          - visible
+          - hidden
+          default: visible
+      - name: limit
+        in: query
+        required: false
+        description: Page size.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 200
+      - name: cursor
+        in: query
+        required: false
+        description: Opaque cursor from `meta.nextCursor`.
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/App'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/apps/{appId}:
+    patch:
+      operationId: changeAppVisibility
+      tags:
+      - apps
+      summary: Hide or unhide an app
+      description: 'Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-007
+      parameters:
+      - name: appId
+        in: path
+        required: true
+        description: ID of an app.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppVisibilityChange'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/App'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/MalformedJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/apps/{appId}/attention:
+    get:
+      operationId: getAttentionBreakdown
+      tags:
+      - apps
+      summary: Explain the attention score
+      description: 'Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-014
+      parameters:
+      - name: appId
+        in: path
+        required: true
+        description: ID of an app.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AttentionBreakdown'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/apps/{appId}/purge:
+    post:
+      operationId: purgeApp
+      tags:
+      - apps
+      summary: Purge a hidden app
+      description: 'Without a body. Safe to repeat. Rate limit: 5 requests per minute.'
+      x-requirements:
+      - R-008
+      - R-009
+      parameters:
+      - name: appId
+        in: path
+        required: true
+        description: ID of an app.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '204':
+          description: The purge has committed.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '404':
+          description: The app is gone. For a repeated purge this means success.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`app_visible`: hide the app first.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: '`rolled_back`: nothing was changed. `result_unknown`: the result is not known; ask again.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/excluded-repositories:
+    get:
+      operationId: listExcludedRepositories
+      tags:
+      - apps
+      summary: List purged repositories
+      description: 'Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-008
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: Page size.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        required: false
+        description: Opaque cursor from `meta.nextCursor`.
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExcludedRepository'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/excluded-repositories/{githubRepoId}:
+    delete:
+      operationId: readmitRepository
+      tags:
+      - apps
+      summary: Allow a purged repository again and import it
+      description: 'Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-008
+      parameters:
+      - name: githubRepoId
+        in: path
+        required: true
+        description: Numeric ID of the repository at GitHub.
+        schema:
+          type: string
+          pattern: ^[0-9]{1,20}$
+      responses:
+        '202':
+          description: The import has started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncRun'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+          headers:
+            Location:
+              description: Path of the run.
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/inbox-items:
+    get:
+      operationId: listInboxItems
+      tags:
+      - inbox
+      summary: List items that wait for the owner
+      description: 'Longest waiting first. Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-027
+      - R-028
+      - R-029
+      parameters:
+      - name: app
+        in: query
+        required: false
+        description: ID of an app.
+        schema:
+          type: string
+          maxLength: 64
+      - name: type
+        in: query
+        required: false
+        description: Kind of item.
+        schema:
+          type: string
+          enum:
+          - issue
+          - pull_request
+      - name: first
+        in: query
+        required: false
+        description: Only first-time contributors.
+        schema:
+          type: boolean
+          default: false
+      - name: dismissed
+        in: query
+        required: false
+        description: Also return dismissed items.
+        schema:
+          type: boolean
+          default: false
+      - name: limit
+        in: query
+        required: false
+        description: Page size.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        required: false
+        description: Opaque cursor from `meta.nextCursor`.
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InboxItem'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/inbox-items/{itemId}/dismissal:
+    put:
+      operationId: dismissInboxItem
+      tags:
+      - inbox
+      summary: Dismiss an item until it has new activity
+      description: 'Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-029
+      parameters:
+      - name: itemId
+        in: path
+        required: true
+        description: ID of an item.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '204':
+          description: Done. No content.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: restoreInboxItem
+      tags:
+      - inbox
+      summary: Restore a dismissed item
+      description: 'Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-029
+      parameters:
+      - name: itemId
+        in: path
+        required: true
+        description: ID of an item.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '204':
+          description: Done. No content.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/sync-status:
+    get:
+      operationId: getSyncStatus
+      tags:
+      - sync
+      summary: Freshness of the instance and of each app
+      description: 'Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-036
+      - R-034
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: Page size.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 200
+      - name: cursor
+        in: query
+        required: false
+        description: Opaque cursor from `meta.nextCursor`.
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncStatus'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/sync-runs:
+    post:
+      operationId: startSyncRun
+      tags:
+      - sync
+      summary: Refresh all apps or one app
+      description: 'Rate limit: 10 requests per minute.'
+      x-requirements:
+      - R-034
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncRunStart'
+      responses:
+        '202':
+          description: Started, or the matching active run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncRun'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+          headers:
+            Location:
+              description: Path of the run.
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        '400':
+          $ref: '#/components/responses/MalformedJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`no_visible_apps`: there is nothing to refresh.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/sync-runs/{runId}:
+    get:
+      operationId: getSyncRun
+      tags:
+      - sync
+      summary: Progress and result of a run
+      description: 'Polled every 2 seconds while the run is active. Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-005
+      - R-034
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        description: ID of a run.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncRun'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/sync-runs/{runId}/retry:
+    post:
+      operationId: retrySyncRun
+      tags:
+      - sync
+      summary: Retry failed items or resume a stopped import
+      description: 'Rate limit: 10 requests per minute.'
+      x-requirements:
+      - R-005
+      - R-034
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        description: ID of a run.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '202':
+          description: Started, or the matching active run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncRun'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+          headers:
+            Location:
+              description: Path of the run.
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/github-connection:
+    get:
+      operationId: getGithubConnection
+      tags:
+      - connection
+      summary: State of the installation
+      description: 'Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-003
+      - R-004
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GithubConnection'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/github-connection/checks:
+    post:
+      operationId: checkGithubConnection
+      tags:
+      - connection
+      summary: Look for the installation again
+      description: 'Rate limit: 10 requests per minute.'
+      x-requirements:
+      - R-003
+      responses:
+        '202':
+          description: The check is queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GithubConnection'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/import-preview:
+    get:
+      operationId: getImportPreview
+      tags:
+      - connection
+      summary: Count what an import would bring
+      description: 'Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-004
+      parameters:
+      - name: includeForks
+        in: query
+        required: false
+        description: Count forks.
+        schema:
+          type: boolean
+          default: false
+      - name: includeArchived
+        in: query
+        required: false
+        description: Count archived repositories.
+        schema:
+          type: boolean
+          default: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ImportPreview'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '409':
+          description: '`not_connected`: no accepted installation.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/imports:
+    post:
+      operationId: startImport
+      tags:
+      - connection
+      summary: Start the import
+      description: 'Rate limit: 10 requests per minute.'
+      x-requirements:
+      - R-005
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportStart'
+      responses:
+        '202':
+          description: Started, or the running import.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncRun'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+          headers:
+            Location:
+              description: Path of the run.
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        '400':
+          $ref: '#/components/responses/MalformedJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '409':
+          description: '`not_connected`: no accepted installation.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/settings:
+    get:
+      operationId: getSettings
+      tags:
+      - settings
+      summary: Read the settings
+      description: 'Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-045
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Settings'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: changeSettings
+      tags:
+      - settings
+      summary: Change the sync interval
+      description: 'Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-045
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsChange'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Settings'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '400':
+          $ref: '#/components/responses/MalformedJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/rate-limits:
+    get:
+      operationId: getRateLimits
+      tags:
+      - settings
+      summary: Use of the GitHub limits
+      description: 'Rate limit: 300 requests per minute.'
+      x-requirements:
+      - R-037
+      - R-045
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RateLimits'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/usage-events:
+    post:
+      operationId: recordUsageEvent
+      tags:
+      - settings
+      summary: Store a local usage event
+      description: 'Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-042
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsageEvent'
+      responses:
+        '204':
+          description: Done. No content.
+        '400':
+          $ref: '#/components/responses/MalformedJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/sessions:
+    delete:
+      operationId: signOutEverywhere
+      tags:
+      - instance
+      summary: End every session, including this one
+      description: 'Also sets a notice cookie for 60 seconds, so that the sign-in page can confirm it, and `Clear-Site-Data:
+        "cache"`. A sign-in that is being written at the same moment is either finished first and ended too, or
+        starts afterwards and stays. After 5 seconds without the lock the answer is 500 and no session has ended.
+        A second call finds no session and gets 401. Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-046
+      responses:
+        '204':
+          description: Done. No content. The browser drops its cache.
+          headers:
+            Clear-Site-Data:
+              description: Only the cache, so that no page of the owner is shown again.
+              schema:
+                type: string
+                const: '"cache"'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/session:
+    delete:
+      operationId: signOut
+      tags:
+      - instance
+      summary: Sign out
+      description: 'Rate limit: 60 requests per minute.'
+      x-requirements:
+      - R-038
+      responses:
+        '204':
+          description: Done. No content. The browser drops its cache.
+          headers:
+            Clear-Site-Data:
+              description: Only the cache, so that no page of the owner is shown again.
+              schema:
+                type: string
+                const: '"cache"'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/instance/deletion:
+    post:
+      operationId: deleteAllData
+      tags:
+      - instance
+      summary: Delete all data
+      description: 'Can take up to 30 seconds. All or nothing. Rate limit: 5 requests per minute.'
+      x-requirements:
+      - R-039
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeletionStart'
+      responses:
+        '204':
+          description: All data is deleted.
+        '400':
+          $ref: '#/components/responses/MalformedJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CsrfRejected'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          description: '`confirmation_mismatch`, `deletion_id_expired` or `validation_failed`. Nothing was deleted.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: '`rolled_back`: nothing was changed. `result_unknown`: the result is not known; ask again.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/instance/deletion/{deletionId}:
+    get:
+      operationId: getDeletionResult
+      tags:
+      - instance
+      summary: Result of a deletion
+      description: 'Needs no session, because a successful deletion ends all sessions. Unknown IDs also get one
+        of the three words. Rate limit: 20 requests per minute, and at most 2 waiting at once in total.'
+      x-requirements:
+      - R-040
+      security: []
+      parameters:
+      - name: deletionId
+        in: path
+        required: true
+        description: UUIDv7 of the deletion.
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - meta
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DeletionResult'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/webhooks/github:
+    post:
+      operationId: receiveGithubWebhook
+      tags:
+      - routes
+      summary: Receive a GitHub webhook
+      x-requirements:
+      - R-035
+      description: 'The signature is checked over the raw body before parsing. No CSRF check. Rate limit: 600 requests
+        per minute.'
+      security:
+      - webhookSignature: []
+      parameters:
+      - name: X-GitHub-Delivery
+        in: header
+        required: true
+        description: ID of the delivery. Each one acts once.
+        schema:
+          type: string
+          format: uuid
+      - name: X-GitHub-Event
+        in: header
+        required: true
+        description: Name of the event.
+        schema:
+          type: string
+          maxLength: 64
+      requestBody:
+        required: true
+        description: At most 5 MB.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202':
+          description: Accepted, repeated or ignored.
+        '400':
+          $ref: '#/components/responses/MalformedJson'
+        '401':
+          description: '`invalid_signature`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: No webhook secret is configured.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /auth/github/start:
+    get:
+      operationId: startSignIn
+      tags:
+      - routes
+      summary: Start the sign-in
+      description: 'Sets the `state` and PKCE cookies and goes to GitHub. Rate limit: 10 requests per minute.'
+      x-requirements:
+      - R-001
+      - R-002
+      security: []
+      parameters:
+      - name: account
+        in: query
+        required: false
+        description: Only `other`, once, makes GitHub show its account picker. Every other value is ignored.
+        schema:
+          type: string
+          enum:
+          - other
+      responses:
+        '303':
+          description: Redirect.
+          headers:
+            Location:
+              description: Target.
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /auth/github/callback:
+    get:
+      operationId: finishSignIn
+      tags:
+      - routes
+      summary: Return from GitHub
+      description: 'Goes to the overview, to onboarding, to `/access-denied`, or to `/sign-in` with an error code.
+        Rate limit: 10 requests per minute.'
+      x-requirements:
+      - R-001
+      - R-002
+      security: []
+      parameters:
+      - name: code
+        in: query
+        required: false
+        description: Code from GitHub.
+        schema:
+          type: string
+          maxLength: 512
+      - name: state
+        in: query
+        required: false
+        description: Must equal the cookie.
+        schema:
+          type: string
+          maxLength: 512
+      - name: error
+        in: query
+        required: false
+        description: Error from GitHub.
+        schema:
+          type: string
+          maxLength: 128
+      responses:
+        '303':
+          description: Redirect.
+          headers:
+            Location:
+              description: Target.
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /github/setup:
+    get:
+      operationId: returnFromInstallation
+      tags:
+      - routes
+      summary: Return from the App installation
+      description: Ignores its parameters and goes to `/onboarding?step=connect`. Without a session it goes to `/sign-in`.
+      x-requirements:
+      - R-003
+      responses:
+        '303':
+          description: Redirect.
+          headers:
+            Location:
+              description: Target.
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        '421':
+          $ref: '#/components/responses/WrongHost'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /healthz:
+    get:
+      operationId: getHealthz
+      tags:
+      - routes
+      summary: Liveness
+      description: Exempt from the `Host` check. Holds no names.
+      security: []
+      x-requirements:
+      - NR-015
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /readyz:
+    get:
+      operationId: getReadyz
+      tags:
+      - routes
+      summary: Readiness
+      description: Exempt from the `Host` check. Holds no names.
+      security: []
+      x-requirements:
+      - NR-015
+      - NR-020
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Database not reachable or migrations missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-devboard_session
+      description: Session cookie of the owner.
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: HMAC SHA-256 over the raw body.
+  responses:
+    Unauthenticated:
+      description: No valid session.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CsrfRejected:
+      description: The request does not come from this site.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Unknown ID.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PayloadTooLarge:
+      description: 'The body is over its limit: 64 KB, or 5 MB for a webhook.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    MalformedJson:
+      description: '`malformed_json`: the body is not valid JSON. Valid JSON that breaks the schema gets 422.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnsupportedMediaType:
+      description: The body is not JSON.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    WrongHost:
+      description: '`Host` is not the host of `APP_URL`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ValidationFailed:
+      description: A parameter or field is not valid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: The rate limit is reached.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+    InternalError:
+      description: Unexpected error, with a reference.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Meta:
+      type: object
+      required:
+      - serverTime
+      additionalProperties: false
+      properties:
+        serverTime:
+          type: string
+          description: Database time of this answer. The browser computes ages from it.
+          format: date-time
+    PageMeta:
+      type: object
+      required:
+      - serverTime
+      - nextCursor
+      - total
+      additionalProperties: false
+      properties:
+        serverTime:
+          type: string
+          description: Database time of this answer.
+          format: date-time
+        nextCursor:
+          type:
+          - string
+          - 'null'
+          description: Cursor of the next page, or null on the last one.
+          maxLength: 512
+        total:
+          type: integer
+          description: Number of matching items in all pages.
+          minimum: 0
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - requestId
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          description: A URI reference that identifies the kind of problem.
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          enum:
+          - malformed_json
+          - validation_failed
+          - unauthenticated
+          - csrf_rejected
+          - not_found
+          - app_visible
+          - no_visible_apps
+          - not_connected
+          - payload_too_large
+          - unsupported_media_type
+          - wrong_host
+          - rate_limited
+          - confirmation_mismatch
+          - deletion_id_expired
+          - rolled_back
+          - result_unknown
+          - invalid_signature
+          - unavailable
+          - internal_error
+          description: Fixed code. The UI chooses its text by this code. `unavailable` always has the status 503, and `deletion_id_expired` 422.
+        detail:
+          type: string
+          description: Safe text without internals.
+        requestId:
+          type: string
+          description: Reference that the UI shows.
+          format: uuid
+        errors:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            additionalProperties: false
+            properties:
+              field:
+                type: string
+                description: JSON pointer or parameter name.
+              code:
+                type: string
+          description: Only for validation_failed.
+      description: RFC 9457 problem details.
+    SyncErrorCode:
+      type: string
+      enum:
+      - access_revoked
+      - connection_error
+      - github_unavailable
+      - github_error
+      - rate_limited
+      - timeout
+      - invalid_response
+      - worker_stopped
+      - internal_error
+    AppStatus:
+      type: string
+      enum:
+      - idea
+      - building
+      - released
+      - maintained
+      - archived
+    Link:
+      type: object
+      required:
+      - type
+      - label
+      - url
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum:
+          - github
+          - homepage
+          - docs
+          - demo
+          - site
+          - package
+          - custom
+        label:
+          type: string
+          maxLength: 80
+        url:
+          type: string
+          format: uri
+    Freshness:
+      type: object
+      required:
+      - state
+      - lastSyncedAt
+      - errorCode
+      additionalProperties: false
+      properties:
+        state:
+          type: string
+          enum:
+          - fresh
+          - syncing
+          - stale
+          - error
+          - never
+        lastSyncedAt:
+          type:
+          - string
+          - 'null'
+          description: Start time of the last stored sync.
+          format: date-time
+        errorCode:
+          oneOf:
+          - $ref: '#/components/schemas/SyncErrorCode'
+          - type: 'null'
+      description: '`error` is the sync error state: 3 failures in a row, or one access error. `stale` is older
+        than 30 minutes.'
+    App:
+      type: object
+      required:
+      - id
+      - owner
+      - name
+      - description
+      - topics
+      - isPrivate
+      - visibility
+      - status
+      - statusSource
+      - attention
+      - latestRelease
+      - openIssues
+      - pullRequestsAwaitingReview
+      - unansweredIssues
+      - lastCommitAt
+      - links
+      - freshness
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Opaque ID
+          minLength: 1
+          maxLength: 64
+        owner:
+          type: string
+        name:
+          type: string
+        description:
+          type:
+          - string
+          - 'null'
+        topics:
+          type: array
+          items:
+            type: string
+        isPrivate:
+          type: boolean
+        visibility:
+          type: string
+          enum:
+          - visible
+          - hidden
+        status:
+          $ref: '#/components/schemas/AppStatus'
+        statusSource:
+          type: string
+          enum:
+          - derived
+          - config
+        attention:
+          type: object
+          required:
+          - score
+          - needsAttention
+          - reason
+          - oldestWaitingSince
+          additionalProperties: false
+          properties:
+            score:
+              type: integer
+              minimum: 0
+            needsAttention:
+              type: boolean
+            reason:
+              type:
+              - string
+              - 'null'
+              description: 'Short reason for the flag, for example "PR #42 has waited 10 days".'
+              maxLength: 120
+            oldestWaitingSince:
+              type:
+              - string
+              - 'null'
+              format: date-time
+        latestRelease:
+          type:
+          - object
+          - 'null'
+          required:
+          - tag
+          - publishedAt
+          - url
+          additionalProperties: false
+          properties:
+            tag:
+              type: string
+            publishedAt:
+              type: string
+              format: date-time
+            url:
+              type: string
+              format: uri
+        openIssues:
+          type: integer
+          description: Without pull requests.
+          minimum: 0
+        pullRequestsAwaitingReview:
+          type: integer
+          minimum: 0
+        unansweredIssues:
+          type: integer
+          minimum: 0
+        lastCommitAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/Link'
+        freshness:
+          $ref: '#/components/schemas/Freshness'
+    AppVisibilityChange:
+      type: object
+      required:
+      - visibility
+      additionalProperties: false
+      properties:
+        visibility:
+          type: string
+          enum:
+          - visible
+          - hidden
+    AttentionBreakdown:
+      type: object
+      required:
+      - score
+      - isArchived
+      - lines
+      additionalProperties: false
+      properties:
+        score:
+          type: integer
+          minimum: 0
+        isArchived:
+          type: boolean
+          description: An archived app always scores 0.
+        lines:
+          type: array
+          items:
+            type: object
+            required:
+            - rule
+            - points
+            - itemKind
+            - itemNumber
+            - waitingSince
+            - url
+            additionalProperties: false
+            properties:
+              rule:
+                type: string
+                enum:
+                - pr_waiting_over_7_days
+                - pr_waiting
+                - issue_waiting_over_48_hours
+                - issue_waiting
+                - sync_error
+                - release_overdue
+              points:
+                type: integer
+                minimum: 0
+              itemKind:
+                type:
+                - string
+                - 'null'
+                enum:
+                - issue
+                - pull_request
+                - null
+              itemNumber:
+                type:
+                - integer
+                - 'null'
+                minimum: 0
+              waitingSince:
+                type:
+                - string
+                - 'null'
+                format: date-time
+              url:
+                type:
+                - string
+                - 'null'
+                format: uri
+          description: The points add up to `score`.
+    ExcludedRepository:
+      type: object
+      required:
+      - githubRepoId
+      additionalProperties: false
+      properties:
+        githubRepoId:
+          type: string
+          description: The only thing kept after a purge.
+          pattern: ^[0-9]{1,20}$
+    InboxItem:
+      type: object
+      required:
+      - id
+      - kind
+      - number
+      - title
+      - url
+      - app
+      - author
+      - isFirstTimeContributor
+      - waitingSince
+      - isOverThreshold
+      - isDismissed
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Opaque ID
+          minLength: 1
+          maxLength: 64
+        kind:
+          type: string
+          enum:
+          - issue
+          - pull_request
+        number:
+          type: integer
+          minimum: 0
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        app:
+          type: object
+          required:
+          - id
+          - owner
+          - name
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              description: Opaque ID
+              minLength: 1
+              maxLength: 64
+            owner:
+              type: string
+            name:
+              type: string
+        author:
+          type:
+          - object
+          - 'null'
+          required:
+          - login
+          - avatarUrl
+          additionalProperties: false
+          properties:
+            login:
+              type: string
+            avatarUrl:
+              type:
+              - string
+              - 'null'
+              format: uri
+        isFirstTimeContributor:
+          type: boolean
+        waitingSince:
+          type: string
+          format: date-time
+        isOverThreshold:
+          type: boolean
+          description: Over 7 days for a pull request, over 48 hours for an issue.
+        isDismissed:
+          type: boolean
+    SyncRunItem:
+      type: object
+      required:
+      - appId
+      - name
+      - status
+      - errorCode
+      - deferredReason
+      - expectedAt
+      - durationMs
+      additionalProperties: false
+      properties:
+        appId:
+          type:
+          - string
+          - 'null'
+          description: Empty while a repository of an import has no app yet.
+        name:
+          type:
+          - string
+          - 'null'
+          description: owner/name, or null if the app is gone.
+        status:
+          type: string
+          enum:
+          - waiting
+          - deferred
+          - running
+          - succeeded
+          - failed
+        errorCode:
+          oneOf:
+          - $ref: '#/components/schemas/SyncErrorCode'
+          - type: 'null'
+        deferredReason:
+          type:
+          - string
+          - 'null'
+          enum:
+          - budget
+          - rate_limit
+          - null
+        expectedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        durationMs:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+    SyncRun:
+      type: object
+      required:
+      - id
+      - kind
+      - status
+      - total
+      - succeeded
+      - failed
+      - startedAt
+      - finishedAt
+      - items
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Opaque ID
+          minLength: 1
+          maxLength: 64
+        kind:
+          type: string
+          enum:
+          - import
+          - refresh_all
+          - refresh_app
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - completed
+          - stopped
+        total:
+          type: integer
+          minimum: 0
+        succeeded:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncRunItem'
+          description: Failed and unfinished items first, at most 200.
+          maxItems: 200
+    SyncRunStart:
+      oneOf:
+      - type: object
+        required:
+        - scope
+        additionalProperties: false
+        properties:
+          scope:
+            const: all
+      - type: object
+        required:
+        - scope
+        - appId
+        additionalProperties: false
+        properties:
+          scope:
+            const: app
+          appId:
+            type: string
+            description: Opaque ID
+            minLength: 1
+            maxLength: 64
+    SyncStatus:
+      type: object
+      required:
+      - global
+      - appsInError
+      - activeRun
+      - apps
+      additionalProperties: false
+      properties:
+        global:
+          $ref: '#/components/schemas/Freshness'
+        appsInError:
+          type: integer
+          minimum: 0
+        activeRun:
+          type:
+          - object
+          - 'null'
+          required:
+          - id
+          - kind
+          - total
+          - finished
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              description: Opaque ID
+              minLength: 1
+              maxLength: 64
+            kind:
+              type: string
+              enum:
+              - import
+              - refresh_all
+              - refresh_app
+            total:
+              type: integer
+              minimum: 0
+            finished:
+              type: integer
+              minimum: 0
+        apps:
+          type: array
+          items:
+            type: object
+            required:
+            - appId
+            - owner
+            - name
+            - freshness
+            - deferredReason
+            - expectedAt
+            additionalProperties: false
+            properties:
+              appId:
+                type: string
+                description: Opaque ID
+                minLength: 1
+                maxLength: 64
+              owner:
+                type: string
+              name:
+                type: string
+              freshness:
+                $ref: '#/components/schemas/Freshness'
+              deferredReason:
+                type:
+                - string
+                - 'null'
+                enum:
+                - budget
+                - rate_limit
+                - null
+              expectedAt:
+                type:
+                - string
+                - 'null'
+                format: date-time
+    GithubConnection:
+      type: object
+      required:
+      - status
+      - repositorySelection
+      - grantedCount
+      - permissions
+      - installUrl
+      - manageUrl
+      - lastSyncError
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - not_installed
+          - checking
+          - connected
+          - suspended
+          - excess_permissions
+        repositorySelection:
+          type:
+          - string
+          - 'null'
+          enum:
+          - all
+          - selected
+          - null
+          description: What GitHub granted. DevBoard cannot change it.
+        grantedCount:
+          type: integer
+          minimum: 0
+        permissions:
+          type: array
+          items:
+            type: object
+            required:
+            - name
+            - level
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                enum:
+                - metadata
+                - contents
+                - issues
+                - pull_requests
+              level:
+                type: string
+                enum:
+                - read
+        installUrl:
+          type: string
+          format: uri
+        manageUrl:
+          type:
+          - string
+          - 'null'
+          format: uri
+        lastSyncError:
+          type:
+          - string
+          - 'null'
+          enum:
+          - connection_error
+          - null
+          description: The connection error of the last sync, until a sync succeeds.
+    ImportPreview:
+      type: object
+      required:
+      - willImport
+      - granted
+      - excludedForks
+      - excludedArchived
+      - purged
+      additionalProperties: false
+      properties:
+        willImport:
+          type: integer
+          minimum: 0
+        granted:
+          type: integer
+          minimum: 0
+        excludedForks:
+          type: integer
+          minimum: 0
+        excludedArchived:
+          type: integer
+          minimum: 0
+        purged:
+          type: integer
+          minimum: 0
+    ImportStart:
+      type: object
+      required:
+      - includeForks
+      - includeArchived
+      additionalProperties: false
+      properties:
+        includeForks:
+          type: boolean
+        includeArchived:
+          type: boolean
+    Settings:
+      type: object
+      required:
+      - syncIntervalMinutes
+      - webhooks
+      - includeForks
+      - includeArchived
+      additionalProperties: false
+      properties:
+        syncIntervalMinutes:
+          type: integer
+          enum:
+          - 5
+          - 10
+          - 15
+        webhooks:
+          type: object
+          required:
+          - isConfigured
+          - lastDeliveryAt
+          additionalProperties: false
+          properties:
+            isConfigured:
+              type: boolean
+            lastDeliveryAt:
+              type:
+              - string
+              - 'null'
+              description: ISO time. S5 shows it as relative and as absolute text.
+              format: date-time
+        includeForks:
+          type: boolean
+        includeArchived:
+          type: boolean
+    SettingsChange:
+      type: object
+      required:
+      - syncIntervalMinutes
+      additionalProperties: false
+      properties:
+        syncIntervalMinutes:
+          type: integer
+          enum:
+          - 5
+          - 10
+          - 15
+      minProperties: 1
+    RateLimit:
+      type: object
+      required:
+      - resource
+      - limit
+      - used
+      - share
+      - resetAt
+      additionalProperties: false
+      properties:
+        resource:
+          type: string
+          enum:
+          - rest
+          - graphql
+        limit:
+          type: integer
+          description: The real limit of GitHub, often above 5,000.
+          minimum: 0
+        used:
+          type: integer
+          minimum: 0
+        share:
+          type: number
+          minimum: 0
+        resetAt:
+          type: string
+          format: date-time
+    RateLimits:
+      type: object
+      required:
+      - state
+      - tighter
+      - limits
+      - resumesAt
+      additionalProperties: false
+      properties:
+        state:
+          type: string
+          enum:
+          - normal
+          - near_cap
+          - paused
+          - unavailable
+        tighter:
+          oneOf:
+          - $ref: '#/components/schemas/RateLimit'
+          - type: 'null'
+        limits:
+          type: array
+          items:
+            $ref: '#/components/schemas/RateLimit'
+          maxItems: 2
+        resumesAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+      description: '`tighter` is the limit with the higher share. It is null if no reading exists.'
+    UsageEvent:
+      oneOf:
+      - type: object
+        required:
+        - event
+        - fields
+        additionalProperties: false
+        properties:
+          event:
+            const: overview_viewed
+          fields:
+            type: object
+            required:
+            - appCount
+            - renderMs
+            additionalProperties: false
+            properties:
+              appCount:
+                type: integer
+                minimum: 0
+                maximum: 100000
+              renderMs:
+                type: integer
+                minimum: 0
+                maximum: 600000
+      - type: object
+        required:
+        - event
+        - fields
+        additionalProperties: false
+        properties:
+          event:
+            const: inbox_item_opened
+          fields:
+            type: object
+            required:
+            - appId
+            - kind
+            additionalProperties: false
+            properties:
+              appId:
+                type: string
+                description: Opaque ID
+                minLength: 1
+                maxLength: 64
+              kind:
+                type: string
+                enum:
+                - issue
+                - pull_request
+    DeletionStart:
+      type: object
+      required:
+      - confirmLogin
+      - deletionId
+      additionalProperties: false
+      properties:
+        confirmLogin:
+          type: string
+          description: The login of the owner, compared on the server.
+          minLength: 1
+          maxLength: 39
+        deletionId:
+          type: string
+          description: UUIDv7 made by the browser. Refused if older than 30 seconds or more than 5 seconds in the
+            future.
+          format: uuid
+    DeletionResult:
+      type: object
+      required:
+      - status
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - completed
+          - running
+          - not_completed
+          description: '`running` can also be read for up to 30 seconds after a deletion that already failed. `not_completed`
+            is final.'
+    Health:
+      type: object
+      required:
+      - status
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - unavailable

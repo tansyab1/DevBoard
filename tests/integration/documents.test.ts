@@ -1,0 +1,581 @@
+import { eq, ne } from "drizzle-orm";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { storeDocuments } from "@/features/repo-content/application/ports/store-documents";
+import { KNOWN_PATHS } from "@/platform/github/graphql/repository";
+import { readDocuments, readReleaseNotes } from "@/features/repo-content/infrastructure/documents";
+import { readSyncStart, storeSync, type SyncResult } from "@/features/sync/infrastructure/store";
+import { writeWithLock } from "@/platform/db/instance-lock";
+import { apps, releases, repoDocuments } from "@/platform/db/schema";
+import * as markdown from "@/platform/markdown";
+import * as race from "@/tests/support/deletion-race";
+import { forget, LOCK, LOGIN, OLD_VERSION, ROADMAP, setUp } from "./support/documents";
+import { insertApp, present } from "./support/schema";
+
+// The real pipeline, whose calls are counted. A test can give another answer for one of them.
+vi.mock("@/platform/markdown", async (importOriginal) => {
+  const original = await importOriginal<typeof markdown>();
+  return { ...original, renderMarkdown: vi.fn(original.renderMarkdown) };
+});
+const { MAX_SOURCE_BYTES, RENDERER_VERSION } = markdown;
+const render = vi.mocked(markdown.renderMarkdown);
+beforeEach(() => void render.mockClear());
+
+const byteLength = (text: string) => Buffer.byteLength(text);
+const OVER_LIMIT = "x".repeat(MAX_SOURCE_BYTES + 1);
+
+describe("the files of a repository", () => {
+  test("source and HTML are stored, and of package.json only the known fields", async () => {
+    const manifest = '{ "name": "demo" }';
+    const roadmap = "# Next\n\n[Notes](docs/notes.md) <script>alert(1)</script>";
+    const { sync, rows, readBranch, name, appId, app } = await setUp({
+      [ROADMAP]: roadmap,
+      "package.json": manifest,
+      "docs/other.md": "Not one of the known files",
+    });
+    const { lastCommit, files } = await readBranch();
+
+    expect(await sync()).toBe(2);
+
+    const commit = present(lastCommit).sha;
+    expect(await rows()).toEqual([
+      {
+        appId,
+        path: ROADMAP,
+        blobSha: files[ROADMAP]?.sha,
+        byteSize: byteLength(roadmap),
+        source: roadmap,
+        html: expect.stringContaining(
+          `https://github.com/${LOGIN}/${name}/blob/${commit}/docs/notes.md`,
+        ) as unknown,
+        parsed: null,
+        rendererVersion: RENDERER_VERSION,
+        warningCode: null,
+      },
+      {
+        appId,
+        path: "package.json",
+        blobSha: files["package.json"]?.sha,
+        byteSize: byteLength(manifest),
+        source: '{"name":"demo"}',
+        html: null,
+        parsed: null,
+        rendererVersion: 2,
+        warningCode: null,
+      },
+    ]);
+    const shown = await readDocuments(app, appId, [ROADMAP, "package.json"]);
+    expect(shown.map(({ path }) => path).toSorted()).toEqual([ROADMAP, "package.json"]);
+    const html = shown.find(({ path }) => path === ROADMAP)?.html;
+    expect(html).toContain("Notes");
+    expect(html).not.toContain("script");
+  });
+
+  test("an unchanged SHA is not fetched", async () => {
+    const { fake, sync, push, row, rows, requests, downloads } = await setUp({
+      [ROADMAP]: "First",
+      "docs/roadmap.md": "Stays",
+    });
+    await sync();
+    const before = await rows();
+    forget(fake);
+
+    expect(await sync()).toBe(0);
+    expect(requests()).toEqual(["/graphql"]);
+    expect(render).not.toHaveBeenCalled();
+    expect(await rows()).toEqual(before);
+
+    push({ [ROADMAP]: "Second", "docs/roadmap.md": "Stays" });
+    expect(await sync()).toBe(1);
+    expect(downloads()).toBe(1);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(await row()).toMatchObject({ source: "Second", byteSize: 6, html: "<p>Second</p>" });
+  });
+
+  test("a sync without a push reads nothing from GitHub and leaves the files", async () => {
+    const { fake, sync, rows, requests } = await setUp({ [ROADMAP]: "First" });
+    await sync();
+    const before = await rows();
+    forget(fake);
+    expect(await sync(null)).toBe(0);
+    expect(requests()).toEqual([]);
+    expect(render).not.toHaveBeenCalled();
+    expect(await rows()).toEqual(before);
+  });
+
+  test("a file that is gone is deleted, also with the last one", async () => {
+    const { sync, push, rows, fake, repositoryId } = await setUp({
+      [ROADMAP]: "First",
+      "package.json": "{}",
+    });
+    await sync();
+    push({ "package.json": "{}" });
+    expect(await sync()).toBe(1);
+    expect((await rows()).map(({ path }) => path)).toEqual(["package.json"]);
+    fake.control.putContent({ repository: repositoryId, commits: 0, files: {} });
+    expect(await sync()).toBe(1);
+    expect(await rows()).toEqual([]);
+  });
+
+  test("text that is parsed later does not stay with a new version of the file", async () => {
+    const { sync, push, owner, row } = await setUp({ "package.json": "{}" });
+    await sync();
+    await owner.update(repoDocuments).set({ parsed: { name: "old" } });
+    push({ "package.json": '{ "name": "new" }' });
+    await sync();
+    expect(await row("package.json")).toMatchObject({ parsed: null });
+  });
+});
+
+test("of .devboard.yml only what this task keeps is stored, and a whole text that was stored earlier is replaced", async () => {
+  const path = ".devboard.yml";
+  const text = "# never stored\nstatus: idea";
+  const { sync, push, row, owner, fake, requests } = await setUp({ [path]: text });
+  const kept = { source: '{"status":"idea","links":[]}', warningCode: null, rendererVersion: 1 };
+  await sync();
+  expect(await row(path)).toMatchObject({ ...kept, html: null, byteSize: byteLength(text) });
+
+  await owner.update(repoDocuments).set({ source: text, rendererVersion: null });
+  forget(fake);
+  expect(await sync(null)).toBe(1);
+  expect(requests()).toEqual([]);
+  expect(await row(path)).toMatchObject(kept);
+  expect(await sync()).toBe(0);
+
+  push({ [path]: "status: idea\nstauts: never stored" });
+  expect(await sync()).toBe(1);
+  expect(await row(path)).toMatchObject({
+    source: '{"line":2,"key":"stauts"}',
+    warningCode: "unknown_key",
+  });
+});
+
+describe("a file that cannot be shown", () => {
+  const blobAnswers = (status: number, body?: unknown) =>
+    ({ match: { kind: "blob" }, effect: { type: "answer", status, body } }) as const;
+
+  test("over 1 MB gives a warning code", async () => {
+    const { fake, sync, rows, downloads } = await setUp({
+      [ROADMAP]: OVER_LIMIT,
+      "docs/roadmap.md": "Small",
+      "workflow/state.json": OVER_LIMIT,
+    });
+
+    expect(await sync()).toBe(3);
+
+    const none = { source: null, html: null, rendererVersion: null, warningCode: "too_large" };
+    expect(await rows()).toMatchObject([
+      { path: ROADMAP, byteSize: OVER_LIMIT.length, ...none },
+      { path: "docs/roadmap.md", html: "<p>Small</p>", warningCode: null },
+      { path: "workflow/state.json", ...none },
+    ]);
+    expect(downloads()).toBe(1);
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(downloads()).toBe(0);
+  });
+
+  test("a file whose text is over 1 MB only as it would be stored is fetched once", async () => {
+    // PostgreSQL cannot store the character 0. What replaces it has 3 bytes.
+    const opened = await setUp({ [ROADMAP]: "\0".repeat(400_000) });
+    const { sync, row, downloads, readBranch } = opened;
+    const read = await readBranch();
+    // GitHub cannot always tell that a file is binary.
+    const file = { ...present(read.files[ROADMAP]), isText: true };
+    const branch = { ...read, files: { ...read.files, [ROADMAP]: file } };
+    expect(await sync(branch)).toBe(1);
+    expect(await row()).toMatchObject({
+      byteSize: 400_000,
+      source: null,
+      warningCode: "too_large",
+    });
+    expect(await sync(branch)).toBe(0);
+    expect(downloads()).toBe(1);
+  });
+
+  test("a symbolic link and a binary file give a warning code, and nothing is fetched", async () => {
+    const { fake, sync, rows, push, row, downloads } = await setUp(
+      {
+        "docs/product/prd.md": "\0PNG",
+        "docs/roadmap.md": "Good",
+        "docs/secret.md": "Not followed",
+        "workflow/state.json": "\0".repeat(MAX_SOURCE_BYTES + 1),
+      },
+      { [ROADMAP]: "docs/secret.md" },
+    );
+
+    expect(await sync()).toBe(4);
+
+    const none = { source: null, html: null, rendererVersion: null };
+    expect(await rows()).toMatchObject([
+      { path: ROADMAP, ...none, warningCode: "failed" },
+      { path: "docs/product/prd.md", ...none, warningCode: "failed" },
+      { path: "docs/roadmap.md", html: "<p>Good</p>", warningCode: null },
+      { path: "workflow/state.json", ...none, warningCode: "too_large" },
+    ]);
+    expect(downloads()).toBe(1);
+    forget(fake);
+    expect(await sync()).toBe(0);
+    expect(downloads()).toBe(0);
+
+    // The same text has the same SHA, as a file and as a link.
+    push({ [ROADMAP]: "docs/secret.md" });
+    await sync();
+    expect(await row()).toMatchObject({ source: "docs/secret.md", warningCode: null });
+    push({}, { [ROADMAP]: "docs/secret.md" });
+    await sync();
+    expect(await row()).toMatchObject({ ...none, warningCode: "failed" });
+  });
+
+  test("a file without HTML loses its warning once it can be read", async () => {
+    const path = "workflow/state.json";
+    const { fake, sync, row } = await setUp({ [path]: "{}" });
+    fake.control.addFault({ ...blobAnswers(422), times: 1 });
+    await sync();
+    expect(await row(path)).toMatchObject({ source: null, warningCode: "failed" });
+    expect(await sync()).toBe(1);
+    expect(await row(path)).toMatchObject({ source: "{}", warningCode: null });
+  });
+
+  test.each(["too_slow", "failed"] as const)(
+    "%s: the text stays, the others are stored, and only a new version tries again",
+    async (code) => {
+      const { fake, sync, row, makeOld, requests } = await setUp({
+        [ROADMAP]: "Hostile",
+        "docs/roadmap.md": "Harmless",
+      });
+      render.mockResolvedValueOnce({ ok: false, code });
+
+      expect(await sync()).toBe(2);
+
+      const failed = { source: "Hostile", html: null, warningCode: code };
+      expect(await row()).toMatchObject(failed);
+      expect(await row("docs/roadmap.md")).toMatchObject({ html: "<p>Harmless</p>" });
+      forget(fake);
+      expect(await sync()).toBe(0);
+      expect(await sync(null)).toBe(0);
+      expect(render).not.toHaveBeenCalled();
+
+      await makeOld();
+      forget(fake);
+      await sync(null);
+      expect(await row()).toMatchObject({ html: "<p>Hostile</p>", warningCode: null });
+      expect(requests()).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["an answer that is not the file", 200, { sha: "0", size: 1, encoding: "base64", content: "" }],
+    ["a refusal", 422, { message: "Refused" }],
+    ["an ID that GitHub does not have, although the repository is there", 404, undefined],
+  ])("%s gives a warning code, and the next read tries again", async (_, status, body) => {
+    const { fake, sync, rows, row } = await setUp({ [ROADMAP]: "Bad", "docs/roadmap.md": "Good" });
+    fake.control.addFault({ ...blobAnswers(status, body), times: 1 });
+
+    expect(await sync()).toBe(2);
+
+    expect(await rows()).toMatchObject([
+      { path: ROADMAP, source: null, html: null, rendererVersion: null, warningCode: "failed" },
+      { path: "docs/roadmap.md", source: "Good", warningCode: null },
+    ]);
+    // Without a push there is no ID to ask for.
+    expect(await sync(null)).toBe(0);
+    expect(await sync()).toBe(1);
+    expect(await row()).toMatchObject({ source: "Bad", html: "<p>Bad</p>", warningCode: null });
+  });
+
+  test("a failure that is not the file's own ends the read, and all old files stay", async () => {
+    const { fake, sync, push, rows, readBranch, prepare, repositoryId } = await setUp({
+      [ROADMAP]: "First",
+    });
+    await sync();
+    const before = await rows();
+    push({ [ROADMAP]: "Second" });
+    const branch = await readBranch();
+    fake.control.addFault({ ...blobAnswers(403, { message: "No" }), times: 1 });
+    await expect(prepare(branch)).rejects.toMatchObject({ code: "forbidden" });
+    fake.control.removeRepository({ id: repositoryId });
+    await expect(prepare(branch)).rejects.toMatchObject({ code: "not_found" });
+    expect(await rows()).toEqual(before);
+  });
+});
+
+describe("a new version of the pipeline", () => {
+  test("a new renderer_version renders again without a request", async () => {
+    const files = { [ROADMAP]: "[Notes](docs/notes.md)", "package.json": "{}" };
+    const { fake, sync, row, makeOld, requests, name } = await setUp(files);
+    await sync();
+    await makeOld();
+    forget(fake);
+
+    expect(await sync(null)).toBe(1);
+
+    expect(requests()).toEqual([]);
+    expect(render).toHaveBeenCalledTimes(1);
+    const link = `https://github.com/${LOGIN}/${name}/blob/HEAD/docs/notes.md`;
+    expect(await row()).toMatchObject({
+      html: expect.stringContaining(link) as unknown,
+      rendererVersion: RENDERER_VERSION,
+    });
+    expect(await row("package.json")).toMatchObject({ rendererVersion: OLD_VERSION });
+  });
+
+  test("after a push, the stored text is rendered again and not fetched", async () => {
+    const { fake, sync, row, makeOld, downloads, readBranch } = await setUp({
+      [ROADMAP]: "[Notes](docs/notes.md)",
+    });
+    await sync();
+    await makeOld();
+    forget(fake);
+    expect(await sync()).toBe(1);
+    expect(downloads()).toBe(0);
+    const { html } = present(await row());
+    expect(html).toContain(`/blob/${present((await readBranch()).lastCommit).sha}/docs/notes.md`);
+  });
+
+  /** The versions of the three rows differ: old, none after a failure, and current. */
+  async function withReleases() {
+    const opened = await setUp();
+    const { owner, appId } = opened;
+    const release = (id: number, more: Partial<typeof releases.$inferInsert>) => ({
+      ...{ appId, publishedAt: new Date(0), isPrerelease: false, url: "" },
+      ...{ githubReleaseId: id, tag: `v${id}`, ...more },
+    });
+    await owner
+      .insert(releases)
+      .values([
+        release(1, { notesSource: "[A](a.md)", rendererVersion: OLD_VERSION }),
+        release(2, { notesSource: "Slow", warningCode: "too_slow" }),
+        release(3, { notesSource: "New", rendererVersion: RENDERER_VERSION }),
+        release(4, { warningCode: "too_large" }),
+      ]);
+    const { githubReleaseId, notesHtml, rendererVersion, warningCode } = releases;
+    const stored = () =>
+      owner
+        .select({ notesHtml, rendererVersion, warningCode })
+        .from(releases)
+        .orderBy(githubReleaseId);
+    forget(opened.fake);
+    return { ...opened, stored };
+  }
+  const current = { rendererVersion: RENDERER_VERSION, warningCode: null };
+
+  test("a new renderer_version renders stored release notes again without a request", async () => {
+    const { sync, stored, requests, name } = await withReleases();
+
+    // Release notes are no files.
+    expect(await sync(null)).toBe(0);
+
+    expect(await stored()).toEqual([
+      {
+        ...current,
+        notesHtml: expect.stringContaining(`/${LOGIN}/${name}/blob/v1/a.md`) as unknown,
+      },
+      { ...current, notesHtml: "<p>Slow</p>" },
+      { ...current, notesHtml: null },
+      { rendererVersion: null, notesHtml: null, warningCode: "too_large" },
+    ]);
+    expect(requests()).toEqual([]);
+    expect(render).toHaveBeenCalledTimes(2);
+    await sync(null);
+    expect(render).toHaveBeenCalledTimes(2);
+  });
+
+  test("notes that fail again are tried once for each version", async () => {
+    const { sync, stored } = await withReleases();
+    render.mockResolvedValueOnce({ ok: false, code: "failed" });
+    render.mockResolvedValueOnce({ ok: false, code: "too_slow" });
+    await sync(null);
+    expect(await stored()).toMatchObject([
+      { notesHtml: null, warningCode: "failed" },
+      { notesHtml: null, warningCode: "too_slow" },
+      {},
+      {},
+    ]);
+    render.mockClear();
+    await sync(null);
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  test("notes that the same sync has replaced keep their new HTML", async () => {
+    const { owner, prepare, store, stored } = await withReleases();
+    const prepared = await prepare(null);
+    await owner
+      .update(releases)
+      .set({ notesSource: "Edited", notesHtml: "<p>Edited</p>", warningCode: null })
+      .where(eq(releases.githubReleaseId, 2));
+    await store(prepared);
+    expect((await stored())[1]).toMatchObject({ notesHtml: "<p>Edited</p>" });
+  });
+});
+
+describe("the transaction", () => {
+  test("documents are stored only inside the transaction of the store, and not after a deletion", async () => {
+    const { database, app, prepare, readBranch, store, rows } = await setUp({ [ROADMAP]: "First" });
+    const prepared = await prepare(await readBranch());
+    expect(await rows()).toEqual([]);
+
+    const error = new Error("A later part of the store failed");
+    const undone = writeWithLock(app, LOCK, async (transaction) => {
+      expect(await storeDocuments(transaction, prepared)).toBe(1);
+      // Not visible outside, so nothing was committed.
+      expect(await rows()).toEqual([]);
+      throw error;
+    });
+    await expect(undone).rejects.toBe(error);
+    expect(await rows()).toEqual([]);
+
+    expect(await race.deletionFirst(database, () => store(prepared))).toEqual({
+      writer: { status: "fulfilled", value: { outcome: "refused", reason: "unconfigured" } },
+      tablesWithRows: [],
+    });
+  });
+
+  test("a deletion waits for documents that are being written, and removes them", async () => {
+    const { database, prepare, readBranch, store } = await setUp({ [ROADMAP]: "First" });
+    const prepared = await prepare(await readBranch());
+    expect(await race.writerFirst(database, repoDocuments, () => store(prepared))).toEqual({
+      writer: { status: "fulfilled", value: { outcome: "written", value: 1 } },
+      tablesWithRows: [],
+    });
+  });
+
+  test("two syncs at once: the later store decides, also about a file that it found unchanged", async () => {
+    const { push, prepare, readBranch, store, sync, row, rows } = await setUp({
+      [ROADMAP]: "First",
+    });
+    await sync();
+    push({ [ROADMAP]: "Second", "docs/roadmap.md": "New" });
+    const other = await prepare(await readBranch());
+    // The push is taken back.
+    push({ [ROADMAP]: "First" });
+    const later = await prepare(await readBranch());
+
+    expect(await store(other)).toMatchObject({ value: 2 });
+    expect(await store(later)).toMatchObject({ value: 2 });
+
+    expect(await row()).toMatchObject({ source: "First", html: "<p>First</p>" });
+    expect(await rows()).toHaveLength(1);
+  });
+
+  test("a file that another sync has replaced or deleted is not rendered back", async () => {
+    const { push, prepare, sync, row, rows, makeOld, store } = await setUp({
+      [ROADMAP]: "First",
+      "docs/roadmap.md": "Deleted meanwhile",
+    });
+    await sync();
+    await makeOld();
+    const rendered = await prepare(null);
+    push({ [ROADMAP]: "Second" });
+    await sync();
+    expect(await store(rendered)).toMatchObject({ value: 0 });
+    expect(await row()).toMatchObject({ source: "Second", html: "<p>Second</p>" });
+    expect(await rows()).toHaveLength(1);
+  });
+
+  test("the same file of another app is not taken for this one, whose links differ", async () => {
+    const { database, owner, sync, name } = await setUp({ [ROADMAP]: "[Notes](a.md)" });
+    const other = await insertApp(database);
+    await sync();
+    // Only the app tells the two apart.
+    const html = `<p><a href="https://github.com/${LOGIN}/other/blob/HEAD/a.md">Notes</a></p>`;
+    await owner.update(repoDocuments).set({ appId: other, html });
+    expect(await sync()).toBe(1);
+    const { appId } = repoDocuments;
+    const [own] = await owner.select().from(repoDocuments).where(ne(appId, other));
+    expect(present(own).html).toContain(`/${LOGIN}/${name}/blob/`);
+  });
+
+  test("only the files and notes of this app change", async () => {
+    const opened = await setUp({ [ROADMAP]: "Same" });
+    const { fake, database, owner, sync, push, appId, row, makeOld } = opened;
+    const other = await insertApp(database);
+    await sync();
+    // The same file and the same release, so that only the app tells them apart.
+    await owner.insert(repoDocuments).values({ ...present(await row()), appId: other });
+    const release = { publishedAt: new Date(0), isPrerelease: false, url: "https://github.com/" };
+    await owner.insert(releases).values(
+      [appId, other].map((id) => ({
+        ...release,
+        appId: id,
+        githubReleaseId: 1,
+        tag: "v1",
+        notesSource: "Same",
+      })),
+    );
+    await makeOld();
+    const ofOther = () =>
+      Promise.all([
+        owner.select().from(repoDocuments).where(eq(repoDocuments.appId, other)),
+        owner.select().from(releases).where(eq(releases.appId, other)),
+      ]);
+    const before = await ofOther();
+    forget(fake);
+
+    expect(await sync(null)).toBe(1);
+    expect(render).toHaveBeenCalledTimes(2);
+    push({ [ROADMAP]: "Changed" });
+    expect(await sync()).toBe(1);
+    push({});
+    expect(await sync()).toBe(1);
+
+    expect(await ofOther()).toEqual(before);
+    expect(await owner.$count(repoDocuments)).toBe(1);
+    expect(await readDocuments(database.app, appId, [...KNOWN_PATHS])).toEqual([]);
+  });
+
+  test("the store of a sync writes the files, but none of an app that was hidden or purged", async () => {
+    const opened = await setUp({ [ROADMAP]: "First" });
+    const { app, owner, appId, prepare, readBranch, rows } = opened;
+    const unchanged = { isChanged: false } as const;
+    const result: SyncResult = {
+      repository: unchanged,
+      issues: { probe: unchanged, changedSince: null, items: [] },
+      releases: unchanged,
+    };
+    const start = present(await readSyncStart(app, appId));
+    const prepared = await prepare(await readBranch());
+    const store = () =>
+      storeSync(app, start, result, async (transaction) => {
+        await storeDocuments(transaction, prepared);
+      });
+
+    await owner.update(apps).set({ visibility: "hidden", hiddenAt: new Date(0) });
+    expect(await store()).toMatchObject({ outcome: "discarded", reason: "app_hidden" });
+    expect(await rows()).toEqual([]);
+
+    await owner.update(apps).set({ visibility: "visible", hiddenAt: null });
+    expect(await store()).toEqual({ outcome: "stored" });
+    expect(await rows()).toMatchObject([{ path: ROADMAP, html: "<p>First</p>" }]);
+
+    await owner.delete(apps);
+    expect(await store()).toMatchObject({ outcome: "discarded", reason: "app_gone" });
+    expect(await rows()).toEqual([]);
+  });
+});
+
+test("after a rename, the notes of a list that GitHub calls unchanged get new links or no HTML", async () => {
+  const { database, prepare, store, readBranch, appId, owner, name } = await setUp();
+  await owner.insert(releases).values(
+    ["v1", "v2"].map((tag, index) => ({
+      ...{ appId, githubReleaseId: index, tag, isPrerelease: false, publishedAt: new Date() },
+      ...{ url: `https://github.com/${LOGIN}/${name}/releases/tag/${tag}` },
+      ...{ notesSource: "[Guide](docs/guide.md)", notesHtml: "<p>old</p>" },
+      rendererVersion: RENDERER_VERSION,
+    })),
+  );
+  let texts = 0;
+  const budget: markdown.ParseBudget = {
+    isSpent: () => texts > 0,
+    measure: (parse) => {
+      texts += 1;
+      return parse();
+    },
+  };
+  const repository = { owner: LOGIN, name: "renamed" };
+
+  await store(await prepare(await readBranch(), { repository, isMoved: true, budget }));
+
+  const read = await readReleaseNotes(database.app, appId);
+  expect(read.filter(({ isPending }) => isPending)).toHaveLength(1);
+  expect(read.find(({ isPending }) => !isPending)?.html).toContain(`${LOGIN}/renamed/blob/`);
+});

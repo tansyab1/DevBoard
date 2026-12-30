@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="DevBoard">
+  <title>DevBoard</title>
+  <!-- One colour, black. -->
+  <g id="symbol" fill="#000000">
+    <path d="M32 16H112A112 112 0 0 1 213.2 80H32Z"/>
+    <path d="M32 96H144V160H32Z"/>
+    <path d="M32 176H213.2A112 112 0 0 1 112 240H32Z"/>
+    <circle cx="192" cy="128" r="32"/>
+  </g>
+</svg>

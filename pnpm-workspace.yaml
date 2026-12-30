@@ -1,0 +1,24 @@
+# Install scripts of dependencies do not run. pnpm fails the install when a package with a script
+# is on neither list, so a new one is always reviewed.
+strictDepBuilds: true
+
+# Packages that may run their install script. None needs it today.
+onlyBuiltDependencies: []
+
+# Reviewed on 2026-12-24 and kept off.
+ignoredBuiltDependencies:
+  - "@parcel/watcher" # next-intl: a prebuilt binary is an optional dependency
+  - "@swc/core" # next-intl: the same
+  - cpu-features # testcontainers > ssh2: optional native speed-up
+  - esbuild # tsx, worker bundle, drizzle-kit: the script only replaces a JavaScript shim
+  - protobufjs # testcontainers: prints a version hint only
+  - ssh2 # testcontainers: optional native speed-up, no SSH is used
+
+# These declare an older peer than ADR-0001 pins, and were checked with the pinned one:
+# eslint-config-next wraps its ESLint plugins for ESLint 10, and `pnpm api:types` works with TypeScript 6.
+peerDependencyRules:
+  allowedVersions:
+    "eslint-plugin-import>eslint": "10"
+    "eslint-plugin-jsx-a11y>eslint": "10"
+    "eslint-plugin-react>eslint": "10"
+    "openapi-typescript>typescript": "6"

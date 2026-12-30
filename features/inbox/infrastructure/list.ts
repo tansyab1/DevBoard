@@ -1,5 +1,6 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
 import type { Database } from "@/platform/db";
 import { activityItems, apps, githubUsers, inboxDismissals } from "@/platform/db/schema";
 import type { InboxFilters, InboxQuery, StoredInbox, StoredInboxItem } from "../application/list";
@@ -21,12 +22,16 @@ const isDismissed = sql`coalesce((
 /** Without an author there is no badge, also if one was stored before the account was gone. */
 const isFirstTimer = sql`(${activityItems.isFirstTime} is true and ${activityItems.authorId} is not null)`;
 
+/** The database refuses to compare another text with an ID. */
+const isOfApp = (id: string): SQL =>
+  z.guid().safeParse(id).success ? sql`${activityItems.appId} = ${id}::uuid` : sql`false`;
+
 /** `isInInbox()` for a query, with the filters. */
 function matches({ app, type, first, dismissed }: InboxFilters): SQL {
   const conditions = [
     isWaitingItem,
     sql`not ${isAppHidden}`,
-    app === undefined ? undefined : sql`${activityItems.appId}::text = ${app.toLowerCase()}`,
+    app === undefined ? undefined : isOfApp(app),
     type && sql`${activityItems.kind} = ${type}`,
     first ? isFirstTimer : undefined,
     dismissed ? undefined : sql`not ${isDismissed}`,

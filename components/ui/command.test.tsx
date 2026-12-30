@@ -1,5 +1,5 @@
 import { screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
@@ -166,6 +166,28 @@ describe("Command", () => {
     await user.clear(input());
     expect(names()).toEqual(all);
     await waitFor(() => expect(active()).toBe("my-board"));
+  });
+
+  it.each([
+    ["one letter", (user: UserEvent) => user.keyboard("z"), "Café Zürich", "2"],
+    ["pasted text", (user: UserEvent) => user.paste("alpha"), "Alpha", "1"],
+  ])("%s makes the best match active, and Enter chooses it", async (_, search, name, id) => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    renderInTheme("light", <Palette onSelect={onSelect} />);
+    await user.click(input());
+    // A second time too, after the field was empty again.
+    for (const times of [1, 2]) {
+      await search(user);
+      await waitFor(() => expect(active()).toBe(name));
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(name);
+      await user.keyboard("{Enter}");
+      expect(onSelect).toHaveBeenCalledTimes(times);
+      expect(onSelect).toHaveBeenLastCalledWith(id);
+
+      await user.clear(input());
+      await waitFor(() => expect(active()).toBe("Alpha"));
+    }
   });
 
   it("leaves Ctrl K to the application", async () => {

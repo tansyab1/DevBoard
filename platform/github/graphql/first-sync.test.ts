@@ -220,23 +220,26 @@ describe("a repository that is too heavy for one query is read in three parts", 
     expect(lines.join()).not.toContain(MARKER);
   });
 
-  test("504, but only after the retries, because it can be an outage too", async () => {
-    put({ title: "Bug" }, { kind: "pull", title: "Pull" });
-    const parts = await inParts();
-    [bodies, reserved, outcomes] = [[], [], []];
-    failAt("FirstSync", { type: "answer", status: 504 }, { times: 9 });
+  test.each([502, 504])(
+    "%i, but only after the retries, because it can be an outage too",
+    async (status) => {
+      put({ title: "Bug" }, { kind: "pull", title: "Pull" });
+      const parts = await inParts();
+      [bodies, reserved, outcomes] = [[], [], []];
+      failAt("FirstSync", { type: "answer", status }, { times: 9 });
 
-    expect(await read()).toEqual(parts);
-    expect(operations()).toEqual([...Array<string>(3).fill("FirstSync"), ...PARTS]);
-    expect(waits).toEqual([750, 1_500]);
-    // GitHub can have counted each of them.
-    expect(reserved.map(({ cost }) => cost)).toEqual([1, 1, 1, 1, 1, 1]);
-    expect(outcomes.every(({ isSent }) => isSent)).toBe(true);
-  });
+      expect(await read()).toEqual(parts);
+      expect(operations()).toEqual([...Array<string>(3).fill("FirstSync"), ...PARTS]);
+      expect(waits).toEqual([750, 1_500]);
+      // GitHub can have counted each of them.
+      expect(reserved.map(({ cost }) => cost)).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(outcomes.every(({ isSent }) => isSent)).toBe(true);
+    },
+  );
 
-  test("504 for an app that may not be retried, at once", async () => {
+  test.each([502, 504])("%i for an app that may not be retried, at once", async (status) => {
     target = { ...target, mayRetry: false };
-    failAt("FirstSync", { type: "answer", status: 504 }, { times: 9 });
+    failAt("FirstSync", { type: "answer", status }, { times: 9 });
     await read();
     expect(operations()).toEqual(["FirstSync", ...PARTS]);
     expect(waits).toEqual([]);
@@ -283,7 +286,6 @@ describe("a glitch is retried like that of any other read", () => {
   test.each<[code: string, effect: Effect, mayRetry: boolean, attempts: number]>([
     ["network", LOST, true, 3],
     ["network", LOST, false, 1],
-    ["server_error", { type: "answer", status: 502 }, true, 3],
     ["server_error", { type: "answer", status: 503 }, true, 3],
     ["server_error", { type: "answer", status: 500 }, true, 1],
   ])("%s that lasts fails the read: %o, retries: %s", async (code, effect, mayRetry, count) => {

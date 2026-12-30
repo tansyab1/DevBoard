@@ -56,6 +56,21 @@ test("the tab Community: text of 200% stays inside, and no word breaks that has 
     await open(page);
     await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
     await expectTextInside(page);
+    // Also not where the room beside an avatar is a little smaller than the word.
+    const broken = await panel(page)
+      .getByText(/ contributions$/)
+      .evaluateAll((all) =>
+        all
+          .filter((each) => {
+            const text = each.firstChild as Text;
+            const word = document.createRange();
+            word.setStart(text, text.data.indexOf(" ") + 1);
+            word.setEnd(text, text.length);
+            return new Set([...word.getClientRects()].map(({ top }) => top)).size > 1;
+          })
+          .map(({ textContent }) => textContent),
+      );
+    expect(broken).toEqual([]);
   }
 });
 

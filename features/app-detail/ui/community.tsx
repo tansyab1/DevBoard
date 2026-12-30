@@ -237,14 +237,18 @@ function Contributors({ people }: { people: readonly TopContributor[] }) {
       {people.length === 0 ? (
         <p className="text-muted-foreground">{t("noContributors")}</p>
       ) : (
-        <ol aria-labelledby={id} className="grid gap-x-8 md:grid-cols-2">
+        // Two columns, or one if large text leaves too little room for a word.
+        <ol
+          aria-labelledby={id}
+          className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,max(--spacing(72),40%)),1fr))] gap-x-8"
+        >
           {people.map((person, index) => (
             // The place is the key: a login that was given to somebody else can be stored twice.
             <li key={index} className="flex items-center gap-3 border-b py-2">
               <Picture person={person} size={CONTRIBUTOR_SIZE} />
               <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
                 <bdi className="min-w-0 font-medium wrap-anywhere">{person.login}</bdi>{" "}
-                <span className="min-w-0 text-sm wrap-anywhere text-muted-foreground tabular-nums">
+                <span className="min-w-0 text-xs wrap-anywhere text-muted-foreground tabular-nums md:text-sm">
                   {t("contributions", { count: person.contributions })}
                 </span>
               </span>

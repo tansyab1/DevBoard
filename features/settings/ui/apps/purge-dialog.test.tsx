@@ -45,9 +45,10 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  // A dialog that goes tells it a moment later.
+  // A dialog that goes tells it a moment later. No further: a request that nobody answers would then come to
+  // its limit, and its repeat would count for the next test.
   cleanup();
-  if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(1);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

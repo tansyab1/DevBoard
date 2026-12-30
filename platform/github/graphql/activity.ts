@@ -53,6 +53,19 @@ const PULL_REQUESTS_QUERY = `query PullRequests(
   }
 }`;
 const listOf = <T>(node: z.ZodType<T>) => z.looseObject({ items: connectionPage(node) });
+/** The first pages of the open items, in the order in which the queries above go on. */
+export const OPEN_ITEMS_FIELDS = `issues(
+      first: ${ITEMS}, filterBy: { states: [OPEN] }, orderBy: { field: CREATED_AT, direction: ASC }
+    ) { nodes { ${ISSUE_FIELDS} } ${PAGE_INFO} }
+    pullRequests(
+      first: ${ITEMS}, states: [OPEN], orderBy: { field: CREATED_AT, direction: ASC }
+    ) { nodes { ${PULL_REQUEST_FIELDS} } ${PAGE_INFO} }`;
+// Keeps nothing else, because the fields as they came would clash with those that others have checked.
+export const openItemsFields = z.object({
+  issues: connectionPage(issueSchema),
+  pullRequests: connectionPage(pullRequestSchema),
+});
+type OpenItems = Readonly<z.infer<typeof openItemsFields>>;
 const issueList = listOf(issueSchema);
 const pullRequestList = listOf(pullRequestSchema);
 
@@ -141,15 +154,22 @@ export async function readActivity(
   options: ActivityOptions & {
     /** `last_synced_at` minus 10 minutes. */
     readonly changedSince: Date | null;
+    /** The first pages, if they were read already. Only for the open items, because of their order. */
+    readonly first?: OpenItems;
   },
 ): Promise<readonly ActivityItem[]> {
   requireValid(ownerSchema, options.owner);
   const limit = options.changedSince && toSeconds(options.changedSince);
   // One number belongs to one item. The version that was read last stays.
   const byNumber = new Map<number, ItemNode>();
-  for (const pages of [issuePages, pullRequestPages]) {
+  for (const [pages, first] of [
+    [issuePages, options.first?.issues],
+    [pullRequestPages, options.first?.pullRequests],
+  ] as const) {
     const read = pages(gateway, options, limit);
-    for await (const nodes of pagesOf(read, null, MOST_ITEM_PAGES)) {
+    const next: ReadPage<ItemNode> = (after) =>
+      first && after === null ? Promise.resolve(first) : read(after);
+    for await (const nodes of pagesOf(next, null, MOST_ITEM_PAGES)) {
       for (const node of nodes) byNumber.set(node.facts.number, node);
     }
   }

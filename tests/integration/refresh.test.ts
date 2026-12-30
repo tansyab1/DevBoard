@@ -453,7 +453,11 @@ describe("at the same time", () => {
   });
 
   test("Refresh all and a tick that queue jobs for the same apps at the same time do not deadlock", async () => {
-    const ids = await addApps(3, { consecutiveFailures: 1, nextSyncAt: new Date(0) });
+    const ids = await addApps(3, {
+      ...{ consecutiveFailures: 1, nextSyncAt: new Date(0) },
+      // Otherwise the tick leaves them out, because their first sync has a job.
+      lastSyncedAt: new Date(0),
+    });
     const jobs = await webJobs(db);
     for (const appId of ids) await queue(jobs, db, appId, "import");
     const { run } = tick({

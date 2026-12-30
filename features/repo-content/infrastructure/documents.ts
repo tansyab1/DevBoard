@@ -136,33 +136,72 @@ async function prepareFiles(
   const stored = new Map(rows.map((row) => [row.path, row]));
   const ref = lastCommit?.sha ?? DEFAULT_BRANCH;
   const documents: StoredFile[] = [];
-  const gone: string[] = [];
-  // One after the other, as GitHub recommends.
+  const open: OpenFile[] = [];
   for (const path of KNOWN_PATHS) {
     const file = files[path];
-    if (file === null) gone.push(path);
-    else documents.push(await prepareFile(gateway, options, { path, ref, file }, stored.get(path)));
+    if (file === null) continue;
+    const row = stored.get(path);
+    const known = row?.blobSha === file.sha ? row : undefined;
+    const settled = settledFile(path, file, known);
+    if (settled) documents.push(settled);
+    else open.push({ path, file, known });
   }
-  return { documents, gone };
+  const texts = await readTexts(gateway, options, open);
+  // One after the other, because each Markdown file is rendered in a process of its own.
+  for (const { path, file, text } of texts) {
+    const processed = await processText(text, options, { path, ref });
+    documents.push({ path, blobSha: file.sha, byteSize: file.byteSize, ...processed });
+  }
+  return { documents, gone: KNOWN_PATHS.filter((path) => files[path] === null) };
 }
 
-async function prepareFile(
+/** A file whose text is not processed yet. */
+interface OpenFile {
+  readonly path: KnownPath;
+  readonly file: KnownFile;
+  /** What is stored of this version of the file. */
+  readonly known: Row | undefined;
+}
+
+/** What is stored of a file that needs no text, or `null` if it needs one. */
+function settledFile(path: KnownPath, file: KnownFile, known: Row | undefined): StoredFile | null {
+  if (file.isText) return known && isDone(known, versionOf(path)) ? known : null;
+  // A link is never followed. No approved text names it or a binary file, so it cannot be processed.
+  const warningCode = file.byteSize > MAX_SOURCE_BYTES ? "too_large" : "failed";
+  const nothing = { source: null, html: null, rendererVersion: null };
+  return { path, blobSha: file.sha, byteSize: file.byteSize, ...nothing, warningCode };
+}
+
+/**
+ * The texts, those that are not stored all at the same time, because an import has to read many apps in 2 minutes
+ * (R-005). The gateway decides how many requests run at once. The first failure ends the others, and this waits for
+ * their end, so no request outlives the job.
+ */
+async function readTexts(
   gateway: GithubGateway,
   options: PrepareOptions,
-  { path, ref, file }: { readonly path: KnownPath; readonly ref: string; readonly file: KnownFile },
-  stored: Row | undefined,
-): Promise<StoredFile> {
-  const identity = { path, blobSha: file.sha, byteSize: file.byteSize };
-  if (!file.isText) {
-    // A link is never followed. No approved text names it or a binary file, so it cannot be processed.
-    const warningCode = file.byteSize > MAX_SOURCE_BYTES ? "too_large" : "failed";
-    return { ...identity, source: null, html: null, rendererVersion: null, warningCode };
-  }
-  const known = stored?.blobSha === file.sha ? stored : undefined;
-  if (known && isDone(known, versionOf(path))) return known;
-
-  const read = known && isWhole(known) ? known : await download(gateway, options, file);
-  return { ...identity, ...(await processText(read, options, { path, ref })) };
+  open: readonly OpenFile[],
+): Promise<readonly (OpenFile & { readonly text: Text })[]> {
+  const failures: unknown[] = [];
+  const stop = new AbortController();
+  const signals = [stop.signal, ...(options.signal ? [options.signal] : [])];
+  const stoppable = { ...options, signal: AbortSignal.any(signals) };
+  const read = async (one: OpenFile) => {
+    try {
+      const { known, file } = one;
+      const text = known && isWhole(known) ? known : await download(gateway, stoppable, file);
+      return { ...one, text };
+    } catch (error) {
+      failures.push(error);
+      // Without the error, or each of the others would count as such a failure too.
+      stop.abort();
+      throw error;
+    }
+  };
+  const reads = open.map(read);
+  await Promise.allSettled(reads);
+  if (failures.length > 0) throw failures[0];
+  return Promise.all(reads);
 }
 
 /** A download that failed is tried again whenever the files are read. One over 1 MB has nothing to try. */

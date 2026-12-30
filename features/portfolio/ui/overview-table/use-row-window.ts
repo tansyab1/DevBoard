@@ -21,12 +21,14 @@ export interface RowWindowOptions {
   readonly focusedId?: string | undefined;
   /** The place of the list in the page in px, before the first measurement. */
   readonly top: number;
+  /** The space in px that the style leaves between two rows. */
+  readonly gap?: number | undefined;
 }
 
 export interface WindowedRow {
   readonly index: number;
   readonly id: string;
-  /** The height in px of the rows that are left out before this one. */
+  /** The height in px of the rows that are left out before this one, with their gaps. */
   readonly before: number;
 }
 
@@ -49,6 +51,7 @@ export function useRowWindow({
   listRef,
   focusedId,
   top: firstTop,
+  gap = 0,
 }: RowWindowOptions): RowWindow {
   const [top, setTop] = useState(firstTop);
   const focused = focusedId === undefined ? -1 : ids.indexOf(focusedId);
@@ -59,6 +62,7 @@ export function useRowWindow({
     getItemKey: useCallback((index: number) => String(ids[index]), [ids]),
     overscan: NEIGHBOURS,
     scrollMargin: top,
+    gap,
     // This part starts in a page that is open, and may be scrolled.
     initialRect: { width: window.innerWidth, height: window.innerHeight },
     initialOffset: () => window.scrollY,
@@ -121,7 +125,7 @@ export function useRowWindow({
   const rows = items.map(({ index, key, start }, position) => ({
     index,
     id: String(key),
-    before: start - (items[position - 1]?.end ?? top),
+    before: position === 0 ? start - top : start - (items[position - 1]?.end ?? top) - gap,
   }));
   const after = virtualizer.getTotalSize() + top - (items.at(-1)?.end ?? top);
   return { rows, after, measure: virtualizer.measureElement };

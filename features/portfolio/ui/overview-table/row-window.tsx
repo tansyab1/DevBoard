@@ -17,6 +17,7 @@ export interface RowWindowProps {
   listRef: RefObject<HTMLElement | null>;
   focusedId: string | undefined;
   start: Start;
+  gap?: number | undefined;
   onChange: (rows: Rows) => void;
 }
 
@@ -30,6 +31,7 @@ export const RowWindow = memo(function RowWindow({
   listRef,
   focusedId,
   start: { top, heights },
+  gap,
   onChange,
 }: RowWindowProps) {
   const likely = useCallback(
@@ -37,7 +39,7 @@ export const RowWindow = memo(function RowWindow({
     [ids, estimate, heights],
   );
   const [first] = useState(top);
-  const rows = useRowWindow({ ids, estimate: likely, listRef, focusedId, top: first });
+  const rows = useRowWindow({ ids, estimate: likely, listRef, focusedId, top: first, gap });
 
   // Before the paint, so the table never shows with old places.
   useLayoutEffect(() => onChange(rows));

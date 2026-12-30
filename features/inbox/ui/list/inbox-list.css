@@ -1,0 +1,6 @@
+@reference "../../../../app/globals.css";
+
+/* `useRows` keeps the rows in place. The browser must not do it too, with an element around the list. */
+main:has([data-slot="inbox-list"]) {
+  overflow-anchor: none;
+}

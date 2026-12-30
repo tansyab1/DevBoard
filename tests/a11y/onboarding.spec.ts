@@ -5,6 +5,7 @@ import { setTheme, THEMES } from "@/tests/e2e/support/theme";
 import { expect, test } from "@/tests/e2e/support/test";
 import { expectNoOverflow } from "@/tests/e2e/support/widths";
 import { expectNoAxeViolations } from "./support/axe";
+import { expectTextInside } from "./support/text-inside";
 
 test.use({ app: "signed-in" });
 test.beforeEach(({ page, github }) => startWithoutApp(page, github));
@@ -80,6 +81,8 @@ for (const name of Object.keys(STATES) as State[]) {
     // 200% text (WCAG 1.4.4), also on the smallest screen.
     await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
     await expectNoOverflow(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expectTextInside(page);
   });
 }
 

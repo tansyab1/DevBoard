@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CATALOGUE } from "@/i18n/catalogue";
 import { IntlProvider } from "@/i18n/intl-provider";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
-import { type Connection, ConnectStep } from "./connect-step";
+import { type Connection, ConnectStep, LEFT_CONNECTED } from "./connect-step";
 import { StepCard, Stepper } from "./stepper";
 
 const { push, reloadWhenRestored } = vi.hoisted(() => ({
@@ -27,6 +27,7 @@ vi.mock("@/lib/leave-owner-pages", () => ({ reloadWhenRestored }));
 const INSTALL = "https://github.com/apps/devboard-octo/installations/new";
 const REGISTRATION = "https://github.com/settings/apps/devboard-octo";
 const INSTALLATION = "https://github.com/settings/installations/42";
+const ROUTER_STATE = "the state of the router";
 const CHECKING = "Checking the installation…";
 const NOT_FINISHED =
   "The GitHub App installation didn't finish. Retry, or install it from GitHub and return here.";
@@ -101,10 +102,16 @@ async function open(
   initial: Connection | null,
   {
     isReturn = false,
+    isAgain = false,
     now = initial,
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   } = {},
 ) {
+  window.history.replaceState(
+    ROUTER_STATE,
+    "",
+    isReturn && !isAgain ? "/onboarding?step=connect" : "/onboarding",
+  );
   if (now) state = () => answer(now);
   const page = (
     <IntlProvider messages={CATALOGUE}>
@@ -363,8 +370,30 @@ describe("connected", () => {
     expect(push).toHaveBeenCalledOnce();
   });
 
-  it("shows that it is installed, and waits for Continue", async () => {
+  it("goes on after the way back from GitHub, also when the check had ended before", async () => {
     await open(connection("connected"), { isReturn: true });
+
+    expect(push).toHaveBeenCalledExactlyOnceWith("/onboarding?step=scope");
+    // So a reload, "Back" and a bookmark are no return.
+    expect(window.location.search).toBe("");
+    expect(window.history.state).toBe(ROUTER_STATE);
+  });
+
+  it("a page that the router shows again is no return, and waits for Continue", async () => {
+    await open(connection("connected"), { isReturn: true, isAgain: true });
+    await wait(20_000);
+
+    expect(status()).toHaveTextContent("GitHub App installed");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("a page that the router shows again tells nothing about an installation", async () => {
+    await open(connection("not_installed"), { isReturn: true, isAgain: true });
+    expect(status()).toBeEmptyDOMElement();
+  });
+
+  it("shows that it is installed, and waits for Continue", async () => {
+    await open(connection("connected"));
     await wait(20_000);
     expect(status()).toHaveTextContent("GitHub App installed");
     expect(push).not.toHaveBeenCalled();
@@ -387,7 +416,7 @@ describe("connected", () => {
   );
 
   it("an App that goes away while the page is open is not an installation that failed", async () => {
-    await open(connection("connected"), { isReturn: true });
+    await open(connection("connected"));
     is("not_installed");
     await wait(10_000);
 
@@ -397,13 +426,52 @@ describe("connected", () => {
   });
 });
 
+describe("after Scope found that the connection has ended", () => {
+  const fromScope = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(LEFT_CONNECTED, "connected");
+    return client;
+  };
+
+  it("says that the App is gone, and goes on when it is back", async () => {
+    await open(connection("not_installed"), { client: fromScope() });
+    expect(status()).toHaveTextContent(UNINSTALLED);
+
+    is("connected");
+    await wait(10_000);
+    expect(push).toHaveBeenCalledExactlyOnceWith("/onboarding?step=scope");
+  });
+
+  it("waits for Continue if it was a mistake", async () => {
+    await open(connection("connected"), { client: fromScope() });
+    await wait(20_000);
+    expect(push).not.toHaveBeenCalled();
+    expect(button("Continue")).toBeVisible();
+  });
+});
+
 describe("the connection error of the last sync, with the link to the App settings", () => {
   const failed = { lastSyncError: "connection_error" } as const;
 
-  it("while connected: the error, the link and the way on, but no step by itself", async () => {
+  it("does not stop the way to Scope when the installation is found", async () => {
     await open(connection("checking"));
     is("connected", { ...failed, manageUrl: REGISTRATION });
     await wait(2_000);
+
+    expect(push).toHaveBeenCalledExactlyOnceWith("/onboarding?step=scope");
+  });
+
+  it.each(["suspended", "excess_permissions", "not_installed"] as const)(
+    "%s with the error does not go on",
+    async (name) => {
+      await open(connection(name, failed), { isReturn: true });
+      await wait(20_000);
+      expect(push).not.toHaveBeenCalled();
+    },
+  );
+
+  it("while connected: the error, the link and the way on", async () => {
+    await open(connection("connected", { ...failed, manageUrl: REGISTRATION }));
 
     expect(status()).toHaveTextContent(SYNC_ERROR);
     expect(link(SETTINGS_LINK)).toHaveAttribute("href", REGISTRATION);
@@ -418,6 +486,12 @@ describe("the connection error of the last sync, with the link to the App settin
 
     expect(status()).not.toHaveTextContent(SYNC_ERROR);
     expect(status()).toHaveTextContent("GitHub App installed");
+  });
+
+  it("does not stop the way to Scope after the way back from GitHub", async () => {
+    await open(connection("connected", { ...failed, manageUrl: REGISTRATION }), { isReturn: true });
+
+    expect(push).toHaveBeenCalledExactlyOnceWith("/onboarding?step=scope");
   });
 
   it("without an installation: no dead link, the remedy is to install", async () => {
@@ -607,6 +681,13 @@ describe("the frame of the steps", () => {
 
     expect(stop).toHaveBeenCalledOnce();
   });
+});
+
+it("the sign for another site stays with the last letter", async () => {
+  await open(connection("not_installed"));
+  const last = link(INSTALL_LINK).querySelector(".whitespace-nowrap");
+  expect(last).toHaveTextContent(/^\)$/);
+  expect(last?.querySelector("svg")).not.toBeNull();
 });
 
 describe("axe", () => {

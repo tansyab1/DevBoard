@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { changeInstallation, installApp, startWithoutApp } from "./support/connection";
+import { changeInstallation, checkUntil, installApp, startWithoutApp } from "./support/connection";
 import { expect, test } from "./support/test";
 
 /* The states come the real way: GitHub changes, DevBoard checks, and the worker stores what it found. */
@@ -40,7 +40,14 @@ test("from the first visit to Scope by keyboard alone, and Back does not lead on
 
   // The owner comes back without an installation.
   await page.goto("/github/setup");
-  await expect(page).toHaveURL(/\/onboarding\?step=connect$/);
+  await expect(status(page)).toHaveText(NOT_FINISHED);
+  // The address of the return is used up, so an old one tells nothing about an installation.
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await page.reload();
+  await expect(link).toBeVisible();
+  await expect(status(page)).toBeEmpty();
+
+  await page.goto("/github/setup");
   await expect(status(page)).toHaveText(NOT_FINISHED);
 
   await installApp(github);
@@ -53,13 +60,31 @@ test("from the first visit to Scope by keyboard alone, and Back does not lead on
   await expect(status(page)).toHaveText("GitHub App installed");
   // Longer than the page needs to ask the server again.
   await page.waitForTimeout(3_000);
-  await expect(page).toHaveURL(/\/onboarding\?step=connect$/);
+  await expect(page).toHaveURL(/\/onboarding$/);
   await page.reload();
   await expect(status(page)).toHaveText("GitHub App installed");
 
   await button(page, "Continue").focus();
   await page.keyboard.press("Enter");
   await expectScope(page);
+});
+
+test("goes on to Scope when the check had ended before the page came, and Back waits", async ({
+  page,
+  github,
+}) => {
+  await installApp(github);
+  await checkUntil(page, "connected");
+  await page.goto("/github/setup");
+  await expectScope(page);
+
+  await page.goBack();
+  for (const again of [() => Promise.resolve(), () => page.reload()]) {
+    await again();
+    await expect(status(page)).toHaveText("GitHub App installed");
+    await page.waitForTimeout(3_000);
+    await expect(page).toHaveURL(/\/onboarding$/);
+  }
 });
 
 test("a tab that stayed open goes on when the installation ends in another one", async ({

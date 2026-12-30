@@ -175,6 +175,17 @@ async function deleteApps(stack: RunningStack, which: string): Promise<void> {
   );
 }
 
+/** Takes back an import that has ended: its apps, runs and events, and what it stored about the instance. */
+export async function undoImport(stack: RunningStack): Promise<void> {
+  await runSql(
+    stack,
+    `delete from sync_runs;
+     delete from usage_events;
+     delete from apps;
+     update instance_state set status = 'onboarding', include_forks = false, include_archived = true;`,
+  );
+}
+
 export interface StoredApp {
   readonly id: string;
   readonly name: string;

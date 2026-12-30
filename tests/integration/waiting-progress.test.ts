@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { startSyncRun } from "@/features/sync/application/ports/start-run";
+import { deferItems, readWaitingItems } from "@/features/sync/application/waiting-items";
 import { writeWithLock } from "@/platform/db/instance-lock";
 import { rateLimitState, syncRunItems } from "@/platform/db/schema";
 import { tick } from "@/worker/handlers/tick";
@@ -80,7 +81,48 @@ test("a scheduled sync that fails leaves the item waiting", async () => {
   ]);
 });
 
+test("Refresh all during a scheduled sync goes on waiting, because the sync may have read older data", async () => {
+  const appIds = [world.appIdOf()];
+  const gateway = world.interruptedAt("GET /repos/{owner}/{repo}", () =>
+    writeWithLock(world.app, LOCK, (transaction) =>
+      startSyncRun(transaction, { kind: "refresh_all", appIds }),
+    ),
+  );
+
+  await world.run(SCHEDULED, { gateway });
+
+  expect((await world.row()).lastSyncedAt).not.toBeNull();
+  expect(await world.runItems()).toMatchObject([
+    { trigger: "scheduled", status: "succeeded" },
+    { trigger: "manual", status: "waiting", run: "queued" },
+  ]);
+});
+
 describe("a tick without room", () => {
+  test("leaves an item alone whose sync has started since the tick looked", async () => {
+    await startImport(world.appIdOf());
+    const [begun, open] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const gateway = world.watched({
+      asked: () => {
+        begun.resolve();
+        return open.promise;
+      },
+    });
+    let sync: Promise<void> | undefined;
+    await writeWithLock(world.app, LOCK, async (transaction) => {
+      const items = await readWaitingItems(transaction);
+      expect(items).toHaveLength(1);
+      sync = world.run(SHARED, { priority: "webhook", gateway });
+      await begun.promise;
+      await deferItems(transaction, items, ago(-HOUR));
+    });
+    expect(await world.runItems()).toMatchObject([{ status: "running", expectedAt: null }]);
+
+    open.resolve();
+    await sync;
+    expect(await world.runItems()).toMatchObject([{ status: "succeeded", run: "completed" }]);
+  });
+
   test("gives every waiting item the reason and the time, also one that was never tried", async () => {
     await startImport(world.appIdOf(), world.appIdOf(1));
     await setLimits({ used: 2_500 });

@@ -76,15 +76,9 @@ const begin = (appId: string, automatic: "scheduled" | "webhook" = "webhook") =>
   runs.startItems(db, { appId, generation, automatic });
 /** One sync of an app, from its start to its end. A sync that succeeds has stored the app. */
 async function sync(appId: string, end: RunItemEnd, automatic?: "scheduled" | "webhook") {
-  const started = await clock();
   const running = present(await begin(appId, automatic));
-  await runs.endItems(db, running, end, end.kind === "succeeded" ? started : undefined);
+  await runs.endItems(db, running, end, end.kind === "succeeded");
 }
-/** The time of the database. */
-const clock = async () => {
-  const { rows } = await db.execute<{ now: string }>(sql`select clock_timestamp()::text as now`);
-  return new Date(present(rows[0]).now);
-};
 const read = async (runId: string) => present(await runs.read(db, runId)).run;
 const itemOf = async (runId: string, appId: string) =>
   present((await read(runId)).items.find((item) => item.appId === appId));
@@ -582,13 +576,38 @@ describe("an item that waits while a scheduled sync brings its app", () => {
 
   test("goes on waiting if the sync began before the run: that data is older than the click", async () => {
     const [app] = (await addApps(1)) as [string];
-    const started = await clock();
     const running = present(await begin(app, "scheduled"));
     const runId = await newRun("refresh_all", [app]);
+    // The clock was set back between the two, so the time of the run is the earlier one.
+    const startedAt = sql`${syncRuns.startedAt} - interval '1 hour'`;
+    await db.update(syncRuns).set({ startedAt }).where(eq(syncRuns.id, runId));
 
-    await runs.endItems(db, running, OK, started);
+    await runs.endItems(db, running, OK, true);
 
     expect(await read(runId)).toMatchObject({ status: "queued", succeeded: 0 });
+  });
+
+  test("starts a run that nobody has started, because the rest of it still waits", async () => {
+    const [app, other] = (await addApps(2)) as [string, string];
+    const runId = await newRun("import", [app, other]);
+
+    await sync(app, OK, "scheduled");
+
+    expect(await read(runId)).toMatchObject({ status: "running", succeeded: 1, total: 2 });
+  });
+
+  test.each([
+    ["webhook", "scheduled"],
+    ["scheduled", "webhook"],
+  ] as const)("in a run of the kind %s is left alone by a %s sync", async (trigger, automatic) => {
+    const [app] = (await addApps(1)) as [string];
+    const runId = present(await begin(app, trigger)).runs[0]?.id ?? "";
+    await db.update(syncRunItems).set({ status: "waiting" });
+
+    await sync(app, OK, automatic);
+
+    const items = db.select().from(syncRunItems).where(eq(syncRunItems.runId, runId));
+    expect(await items).toMatchObject([{ status: "waiting", durationMs: null }]);
   });
 
   test.each([
@@ -620,7 +639,7 @@ describe("an item that waits while a scheduled sync brings its app", () => {
 
     await sync(app, OK, "scheduled");
     expect(await itemOf(runId, app)).toMatchObject({ status: "running" });
-    await runs.endItems(db, own, { ...OK, durationMs: 5 }, await clock());
+    await runs.endItems(db, own, { ...OK, durationMs: 5 }, true);
 
     expect(await itemOf(runId, app)).toMatchObject({ status: "succeeded", durationMs: 5 });
     expect(await read(runId)).toMatchObject({ succeeded: 1, total: 1 });

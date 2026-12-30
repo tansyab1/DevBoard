@@ -30,6 +30,11 @@ export interface RunningItems {
   /** The most important one, for the events of the sync. */
   readonly trigger: Trigger;
   readonly runs: readonly RunKey[];
+  /**
+   * The owner's runs that the app was still to do in when the sync started. What the owner asks for later needs
+   * newer data. The runs themselves say it, because the clock can be set back.
+   */
+  readonly openRuns: readonly string[];
 }
 
 /** What an item gets when its sync has ended. */
@@ -44,8 +49,8 @@ export type ItemResult = { readonly durationMs: number | null } & (
 );
 /** A sync that has stored its app, for the items that it did not work for. */
 export interface StoredSync {
-  /** By the clock of the database. */
-  readonly startedAt: Date;
+  /** Runs in which the app may wait. */
+  readonly runIds: readonly string[];
   readonly durationMs: number;
 }
 export type EndedRun = Pick<RunRow, "trigger" | "total" | "failed"> & {
@@ -61,6 +66,7 @@ export interface RunStore {
     appId: string,
     triggers: readonly Trigger[],
   ) => Promise<readonly RunKey[]>;
+  readonly findOpenRuns: (tx: LockedTransaction, appId: string) => Promise<string[]>;
   readonly insertRun: (
     tx: LockedTransaction,
     run: Pick<RunRow, "trigger" | "scope" | "status">,
@@ -118,16 +124,18 @@ async function startItems(
     automatic === "scheduled" ? trigger === "scheduled" : trigger !== "scheduled",
   );
   const started = await writeWithLock(db, { lock: "key share", generation }, async (tx) => {
-    if (!(await store.holdApp(tx, appId))) return [];
+    if (!(await store.holdApp(tx, appId))) return { runs: [], openRuns: [] };
+    const openRuns = await store.findOpenRuns(tx, appId);
     const runs = await store.startItems(tx, appId, triggers);
-    if (runs.length > 0) return runs;
+    if (runs.length > 0) return { runs, openRuns };
     const run = { trigger: automatic, scope: "app", status: "running" } as const;
-    return [{ id: await store.insertRun(tx, run, [appId]), trigger: automatic }];
+    const id = await store.insertRun(tx, run, [appId]);
+    return { runs: [{ id, trigger: automatic }], openRuns };
   });
   if (started.outcome === "refused") return null;
-  const runs = started.value;
+  const { runs, openRuns } = started.value;
   const trigger = TRIGGERS.find((one) => runs.some((run) => run.trigger === one));
-  return trigger ? { appId, generation, trigger, runs } : null;
+  return trigger ? { appId, generation, trigger, runs, openRuns } : null;
 }
 
 /** How the sync of an app ended, for its items. */
@@ -177,9 +185,8 @@ function resultOf(end: RunItemEnd, trigger: Trigger): ItemResult {
  * Stores how the sync of an app ended, and ends every run that has nothing left to do. `false` if everything
  * was deleted since the start; then nothing is stored.
  *
- * With `storedSince`, the start of a sync that has stored the app, the items that wait for the app in the
- * owner's other runs are done too. Those of a run that is younger than the sync go on waiting: the owner asked
- * for newer data.
+ * If the sync has stored the app (`isStored`), the items that wait for it in the owner's other runs are done
+ * too. Those of a run that is younger than the sync go on waiting.
  *
  * It has a transaction of its own, after the one of the result: runs are locked before the people that a
  * sync stores (plan.md §4.2). If the worker stops between the two, the tick starts the item again.
@@ -187,14 +194,14 @@ function resultOf(end: RunItemEnd, trigger: Trigger): ItemResult {
 async function endItems(
   store: RunStore,
   db: Database,
-  { appId, generation, runs }: RunningItems,
+  { appId, generation, runs, openRuns }: RunningItems,
   end: RunItemEnd,
-  storedSince?: Date,
+  isStored = false,
 ): Promise<boolean> {
   const results = new Map(runs.map(({ id, trigger }) => [id, resultOf(end, trigger)]));
   const stored =
-    end.kind === "succeeded" && storedSince
-      ? { startedAt: storedSince, durationMs: end.durationMs }
+    end.kind === "succeeded" && isStored
+      ? { runIds: openRuns, durationMs: end.durationMs }
       : undefined;
   const written = await writeWithLock(db, { lock: "key share", generation }, async (tx) => {
     // A purge has the app and then takes its items in any order, so this would deadlock with it.

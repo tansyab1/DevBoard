@@ -41,6 +41,9 @@ const isOwners = inArray(syncRuns.trigger, ["manual", "import"]);
  * Tells the owner why these items still wait, and until when (ADR-0005, "No room"). The sync that found no
  * room stored a time too, but later requests of others can move it. An item that somebody else has locked
  * keeps its time until the next tick, so that the tick waits for nobody here.
+ *
+ * Since the tick read the items, a sync can have started one. It must stay `running`, or the end of that sync
+ * would not count it.
  */
 export async function deferItems(
   tx: LockedTransaction,
@@ -60,6 +63,7 @@ export async function deferItems(
         isOwners,
         inArray(status, UNFINISHED),
         inArray(appId, appIds),
+        not(hasSharedJob(appId)),
       ),
     )
     .for("update", { of: syncRunItems, skipLocked: true });

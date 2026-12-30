@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, exists, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
 import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { apps, syncRunItems, syncRuns } from "@/platform/db/schema";
@@ -129,24 +129,13 @@ const startItems: RunStore["startItems"] = async (transaction, appId, triggers) 
 /** Of an item that no sync works for. */
 const WAITS = ["waiting", "deferred"] as const;
 
-/** The owner's runs that are not younger than this sync, and in which the app waits without a sync. */
-const isServedBy = (db: Reader, appId: string, { startedAt }: StoredSync) =>
-  and(
-    inArray(syncRuns.trigger, ["manual", "import"]),
-    lte(syncRuns.startedAt, startedAt),
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(syncRunItems)
-        .where(
-          and(
-            eq(syncRunItems.runId, syncRuns.id),
-            eq(syncRunItems.appId, appId),
-            inArray(syncRunItems.status, WAITS),
-          ),
-        ),
-    ),
-  );
+const findOpenRuns: RunStore["findOpenRuns"] = async (transaction, appId) => {
+  const runs = await transaction
+    .select({ id: syncRuns.id })
+    .from(syncRuns)
+    .where(and(inArray(syncRuns.trigger, ["manual", "import"]), isActive(transaction, [appId])));
+  return runs.map(({ id }) => id);
+};
 
 /**
  * Stores the result of one app in the runs, each with its own, and counts it. An item that is not `running`
@@ -160,10 +149,7 @@ const storeResults: RunStore["storeResults"] = async (transaction, appId, result
     .where(
       and(
         inArray(syncRuns.status, ACTIVE),
-        or(
-          inArray(syncRuns.id, [...results.keys()]),
-          stored && isServedBy(transaction, appId, stored),
-        ),
+        inArray(syncRuns.id, [...results.keys(), ...(stored?.runIds ?? [])]),
       ),
     )
     .orderBy(asc(syncRuns.id))
@@ -343,6 +329,7 @@ const findOwnersRun: RunStore["findOwnersRun"] = async (db) => {
 export const runStore: RunStore = {
   holdApp,
   startItems,
+  findOpenRuns,
   insertRun,
   storeResults,
   endFinishedRuns,

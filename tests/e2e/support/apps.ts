@@ -155,6 +155,8 @@ export async function answerVisits(page: Page): Promise<void> {
 /** Removes what `storeApps()` has stored. The tests of a run share one database. */
 export async function removeApps(stack: RunningStack): Promise<void> {
   await deleteApps(stack, `github_repo_id > ${FIRST_ID}`);
+  // What a purge leaves.
+  await runSql(stack, `delete from excluded_repositories where github_repo_id > ${FIRST_ID}`);
 }
 
 /**

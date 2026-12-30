@@ -17,17 +17,18 @@ import {
   type VisibilityChange,
 } from "./visibility-changes";
 
-/**
- * Hides an app at once, with "Undo" for 10 seconds (R-007). The caller moves the focus before, because the
- * row is gone after it. It works on when the component that called it is gone.
- */
-export function useHideApp(): (app: OverviewApp) => void {
+/** What the message says of an app that is back: after "Undo", or after "Unhide" at any later time. */
+type Restored = "restored" | "restoredAndSyncing";
+
+/** Shows a change at once, sends it, and takes it back if it fails. The page may be gone by then. */
+function useChange() {
   const client = useQueryClient();
   const t = useTranslations("appActions");
   const common = useTranslations("common");
 
   return useCallback(
-    (app) => {
+    (first: VisibilityChange, restored: Restored = "restored") => {
+      const { app } = first;
       const name = `${app.owner}/${app.name}`;
 
       const showDone = (change: VisibilityChange) =>
@@ -40,14 +41,15 @@ export function useHideApp(): (app: OverviewApp) => void {
                   onClick: () => void run({ ...change, visibility: "visible" }),
                 },
               })
-            : toast.success(t("restored", { app: name })),
+            : toast.success(t(restored, { app: name })),
         );
 
       const run = async (change: VisibilityChange) => {
         const isHide = change.visibility === "hidden";
         client.setQueryData<AppList>(APP_LIST, (list) => list && changed(list, change));
         showDone(change);
-        if (!isHide) focusRestoredApp(app.id);
+        // Its row is not there yet after "Unhide", and the focus goes on in the other list.
+        if (!isHide && restored === "restored") focusRestoredApp(app.id);
 
         const reversed = newestChanges(client).get(app.id);
         const error = await send(client, change);
@@ -84,12 +86,37 @@ export function useHideApp(): (app: OverviewApp) => void {
         showDone(change);
       };
 
+      void run(first);
+    },
+    [client, t, common],
+  );
+}
+
+/**
+ * Hides an app at once, with "Undo" for 10 seconds (R-007). The caller moves the focus before, because the
+ * row is gone after it.
+ */
+export function useHideApp(): (app: OverviewApp) => void {
+  const client = useQueryClient();
+  const change = useChange();
+
+  return useCallback(
+    (app) => {
       const ids = client.getQueryData<AppList>(APP_LIST)?.apps.map(({ id }) => id) ?? [];
       const place = ids.indexOf(app.id);
       const before = place < 0 ? undefined : ids.slice(0, place);
-      void run({ app, visibility: "hidden", before });
+      change({ app, visibility: "hidden", before });
     },
-    [client, t, common],
+    [client, change],
+  );
+}
+
+/** Unhides an app that was hidden at any time (R-007). Its place in the overview comes from the server. */
+export function useUnhideApp(): (app: OverviewApp) => void {
+  const change = useChange();
+  return useCallback(
+    (app) => change({ app, visibility: "visible", before: undefined }, "restoredAndSyncing"),
+    [change],
   );
 }
 

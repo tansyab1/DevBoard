@@ -1,0 +1,165 @@
+import type { Page } from "@playwright/test";
+import { answerVisits, changeApp, makeLong, removeApps, storeApps } from "./support/apps";
+import { expect, test } from "./support/test";
+
+test.use({ app: "signed-in" });
+test.beforeEach(({ page }) => answerVisits(page));
+test.afterEach(({ stack }) => removeApps(stack));
+
+type Stack = Parameters<typeof storeApps>[0];
+const HIDDEN = "visibility = 'hidden', hidden_at = '2026-12-03 06:00Z'";
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const toastText = (page: Page, text: string) =>
+  page.getByRole("region", { name: "Notifications" }).getByText(text, { exact: true });
+const answerTo = (page: Page, method: string) =>
+  page.waitForResponse((answer) => answer.request().method() === method && answer.ok());
+
+/** `count` apps, of which the first `hidden` are hidden. */
+async function open(page: Page, stack: Stack, count: number, hidden: number, width = 1440) {
+  await storeApps(stack, count);
+  for (let number = 1; number <= hidden; number += 1) await changeApp(stack, number, HIDDEN);
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto("/settings/apps");
+  await expect(page.getByRole("heading", { name: `Hidden apps (${hidden})` })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: `Visible apps (${count - hidden})` }),
+  ).toBeVisible();
+}
+
+for (const width of [320, 1440])
+  test(`hide and unhide by keyboard at ${width} px, and both last`, async ({ page, stack }) => {
+    await open(page, stack, 4, 1, width);
+    await expect(page.getByText("Hidden 3 Dec 2026")).toBeVisible();
+    const hides = page.getByRole("button", { name: /^Hide / });
+    const [first = "", second = ""] = await hides.evaluateAll((all) =>
+      all.map((each) => each.getAttribute("aria-label") ?? ""),
+    );
+    const name = first.replace("Hide ", "");
+
+    const isHidden = answerTo(page, "PATCH");
+    await button(page, first).focus();
+    await page.keyboard.press("Enter");
+    await expect(button(page, second)).toBeFocused();
+    await expect(
+      toastText(page, `${name} hidden. It won't sync until you unhide it.`),
+    ).toBeVisible();
+    await isHidden;
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Hidden apps (2)" })).toBeVisible();
+
+    const isBack = answerTo(page, "PATCH");
+    await button(page, `Unhide ${name}`).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: /^Unhide / })).toBeFocused();
+    await expect(toastText(page, `${name} restored. Syncing now.`)).toBeVisible();
+    await isBack;
+    await page.reload();
+    await expect(button(page, first)).toBeVisible();
+  });
+
+test("purge by keyboard: Cancel first, then the ID is all that stays, and it can come back", async ({
+  page,
+  stack,
+}) => {
+  await open(page, stack, 3, 2);
+  const purge = button(page, "Purge data for octo-labs/app-1…");
+  await purge.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(purge).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Purge data" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(toastText(page, "Data purged for octo-labs/app-1.")).toBeVisible();
+  const readmit = button(page, "Unhide and re-import repository 900001");
+  await expect(readmit).toBeFocused();
+
+  await page.reload();
+  await expect(page.getByText("Purged repository · ID 900001")).toBeVisible();
+  await expect(page.getByText("octo-labs/app-1", { exact: true })).toHaveCount(0);
+  await expect(button(page, "Unhide octo-labs/app-2")).toBeVisible();
+
+  const isAllowed = answerTo(page, "DELETE");
+  await readmit.click();
+  await isAllowed;
+  await expect(toastText(page, "Repository 900001 is importing again.")).toBeVisible();
+  await expect(page.getByText("Purged repository · ID 900001")).toHaveCount(0);
+});
+
+test("another tab: a purge of an app that is visible again deletes nothing", async ({
+  page,
+  stack,
+}) => {
+  await open(page, stack, 2, 1);
+  await button(page, "Purge data for octo-labs/app-1…").click();
+  await changeApp(stack, 1, "visibility = 'visible', hidden_at = null");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Purge data" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("made visible in another tab");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
+  await expect(button(page, "Hide octo-labs/app-1")).toBeVisible();
+});
+
+test("200 apps: search, 20 on a page", async ({ page, stack }) => {
+  test.slow();
+  await open(page, stack, 200, 0);
+  await expect(page.getByRole("rowheader")).toHaveCount(20);
+  await expect(page.getByText("Page 1 of 10")).toBeVisible();
+  await button(page, "Next page").click();
+  await expect(page.getByText("Page 2 of 10")).toBeVisible();
+  await page.getByLabel("Find an app").fill("app-19");
+  await expect(page.getByRole("rowheader").first()).toContainText("app-19");
+  await expect(page.getByText(/^Page /)).toHaveCount(0);
+});
+
+for (const [width, text] of [
+  [320, "100%"],
+  [320, "200%"],
+  [768, "200%"],
+  [1440, "200%"],
+] as const)
+  test(`the longest names fit at ${width} px with text at ${text}`, async ({ page, stack }) => {
+    await storeApps(stack, 4);
+    await makeLong(stack, 1);
+    await page.setViewportSize({ width, height: 900 });
+    const show = async (action: RegExp) => {
+      await page.goto("/settings/apps");
+      await page.evaluate((size) => (document.documentElement.style.fontSize = size), text);
+      const button = page.getByRole("button", { name: action });
+      await expect(button).toBeVisible();
+      return button;
+    };
+    await show(/^Hide octo-labs\/W/);
+    const fits = () =>
+      page.evaluate(() => {
+        const { scrollWidth, clientWidth } = document.documentElement;
+        const cut = [
+          ...document.querySelectorAll("main button, main th, main li, [role=alertdialog] *"),
+        ]
+          .filter((each) => each.checkVisibility() && each.getBoundingClientRect().width > 1)
+          .filter((each) => {
+            const { left, right } = each.getBoundingClientRect();
+            return left < -1 || right > clientWidth + 1;
+          });
+        return { isWider: scrollWidth > clientWidth, cut: cut.map((each) => each.textContent) };
+      });
+    const whole = { isWider: false, cut: [] };
+    expect(await fits()).toEqual(whole);
+    await changeApp(stack, 1, HIDDEN);
+    const purge = await show(/^Purge data for/);
+    expect(await fits()).toEqual(whole);
+    await purge.click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    expect(await fits()).toEqual(whole);
+    // Each button can be reached.
+    for (const name of ["Cancel", "Purge data"]) {
+      const one = page.getByRole("alertdialog").getByRole("button", { name });
+      await one.scrollIntoViewIfNeeded();
+      await expect(one).toBeInViewport({ ratio: 1 });
+    }
+  });

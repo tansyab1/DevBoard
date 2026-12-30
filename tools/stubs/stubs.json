@@ -308,10 +308,5 @@
     "file": "worker/handlers/maintenance.ts",
     "createdBy": "T-040",
     "replacedBy": "T-114"
-  },
-  {
-    "file": "app/(owner)/settings/apps/page.tsx",
-    "createdBy": "T-104",
-    "replacedBy": "T-105"
   }
 ]

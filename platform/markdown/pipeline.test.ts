@@ -487,8 +487,8 @@ describe("limits", () => {
       const start = performance.now();
       const result = await renderMarkdown(markdown, FILE, undefined);
       expect(performance.now() - start).toBeLessThan(IN_TIME);
-      if (result.ok) expect(findings(result.html)).toEqual([]);
-      else expect(result.code).toMatch(/^(too_large|too_slow|failed)$/);
+      if (result?.ok) expect(findings(result.html)).toEqual([]);
+      else expect(result?.code).toMatch(/^(too_large|too_slow|failed)$/);
     },
     2 * IN_TIME,
   );

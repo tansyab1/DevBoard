@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
@@ -22,6 +22,7 @@ import {
   renderMarkdown,
   RENDERER_VERSION,
   type MarkdownWarning,
+  type ParseBudget,
   type RepositoryFile,
 } from "@/platform/markdown";
 import { CONFIG_VERSION, keepConfig } from "../domain/devboard-config";
@@ -53,6 +54,10 @@ export interface PrepareOptions extends RepositoryOptions {
   readonly appId: string;
   /** What `readDefaultBranch()` gave in this sync, or `null` if it was not read, because nobody pushed. */
   readonly branch: Pick<DefaultBranch, "lastCommit" | "files"> | null;
+  /** What this sync may spend on parses. A text that is left has no HTML yet, and the next sync goes on with it. */
+  readonly budget?: ParseBudget;
+  /** The store gets the releases anew, and makes the HTML of their notes. */
+  readonly hasNewReleases?: boolean;
 }
 
 const isMarkdown = (path: string): boolean => path.endsWith(".md");
@@ -131,7 +136,9 @@ export async function prepareDocuments(
   const files = branch
     ? await prepareFiles(db, gateway, options, branch)
     : { documents: [], remade: await remakeStoredFiles(db, options) };
-  return { appId, ...files, notes: await renderStoredNotes(db, options) };
+  // The files come first, because more of the app page depends on them.
+  const notes = options.hasNewReleases ? [] : await renderStoredNotes(db, options);
+  return { appId, ...files, notes };
 }
 
 async function prepareFiles(
@@ -156,9 +163,10 @@ async function prepareFiles(
   }
   const texts = await readTexts(gateway, options, open);
   // One after the other, because each Markdown file is rendered in a process of its own.
-  for (const { path, file, text } of texts) {
+  for (const { path, file, known, text } of texts) {
     const processed = await processText(text, options, { path, ref });
-    documents.push({ path, blobSha: file.sha, byteSize: file.byteSize, ...processed });
+    const made = processed ?? leftOver(text, known);
+    documents.push({ ...made, path, blobSha: file.sha, byteSize: file.byteSize });
   }
   return { documents, gone: KNOWN_PATHS.filter((path) => files[path] === null) };
 }
@@ -170,6 +178,12 @@ interface OpenFile {
   /** What is stored of this version of the file. */
   readonly known: Row | undefined;
 }
+
+/** A text that nobody has parsed yet. What an older pipeline has made of the same text stays until then. */
+const leftOver = ({ source }: Text, known: Row | undefined): Processed =>
+  known && isWhole(known)
+    ? known
+    : { source, html: null, rendererVersion: null, warningCode: null };
 
 /** What is stored of a file that needs no text, or `null` if it needs one. */
 function settledFile(path: KnownPath, file: KnownFile, known: Row | undefined): StoredFile | null {
@@ -224,13 +238,15 @@ const isWhole = ({ path, source, rendererVersion }: Row): boolean =>
 
 type Text = Pick<Row, "source" | "warningCode">;
 
+/** `null` if the budget is spent. */
 async function processText(
   { source, warningCode }: Text,
   options: PrepareOptions,
   place: { readonly path: KnownPath; readonly ref: string },
-): Promise<Processed> {
+): Promise<Processed | null> {
   if (source !== null && isMarkdown(place.path)) {
-    return { source, ...(await render(source, options, place)) };
+    const rendered = await render(source, options, place);
+    return rendered && { source, ...rendered };
   }
   const reduced = REDUCED[place.path];
   if (source === null || !reduced)
@@ -297,13 +313,14 @@ async function download(
   }
 }
 
-/** The version is kept for a failure too, so that only another version tries again. */
+/** `null` if the budget is spent. The version is kept for a failure too, so that only another version tries again. */
 async function render(
   source: string,
-  { repository: { owner, name }, signal }: PrepareOptions,
+  { repository: { owner, name }, signal, budget }: PrepareOptions,
   place: Pick<RepositoryFile, "ref" | "path">,
-): Promise<Rendered> {
-  const result = await renderMarkdown(source, { owner, repo: name, ...place }, signal);
+): Promise<Rendered | null> {
+  const result = await renderMarkdown(source, { owner, repo: name, ...place }, signal, budget);
+  if (!result) return null;
   return {
     html: result.ok ? result.html : null,
     rendererVersion: RENDERER_VERSION,
@@ -334,7 +351,8 @@ async function remakeStoredFiles(
   for (const row of rows) {
     const text = { source: row.source, warningCode: null };
     const place = { ref: DEFAULT_BRANCH, path: row.path };
-    remade.push({ ...row, ...(await processText(text, options, place)) });
+    const processed = await processText(text, options, place);
+    if (processed) remade.push({ ...row, ...processed });
   }
   return remade;
 }
@@ -343,14 +361,16 @@ async function renderStoredNotes(
   db: Database,
   options: PrepareOptions,
 ): Promise<PreparedDocuments["notes"]> {
-  const { appId, githubReleaseId, tag, notesSource, rendererVersion } = releases;
+  const { appId, githubReleaseId, tag, publishedAt, notesSource, rendererVersion } = releases;
   const rows = await db
     .select({ releaseId: githubReleaseId, ref: tag, source: sql<string>`${notesSource}` })
     .from(releases)
-    .where(and(eq(appId, options.appId), isNotNull(notesSource), isOutdated(rendererVersion)));
+    .where(and(eq(appId, options.appId), isNotNull(notesSource), isOutdated(rendererVersion)))
+    .orderBy(desc(publishedAt));
   const notes = [];
   for (const { ref, ...row } of rows) {
-    notes.push({ ...row, ...(await render(row.source, options, { ref, path: "" })) });
+    const rendered = await render(row.source, options, { ref, path: "" });
+    if (rendered) notes.push({ ...row, ...rendered });
   }
   return notes;
 }

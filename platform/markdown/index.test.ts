@@ -1,5 +1,6 @@
+import { getEventListeners } from "node:events";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { MAX_SOURCE_BYTES, RENDERER_VERSION, renderMarkdown } from "./index";
+import { createParseBudget, MAX_SOURCE_BYTES, RENDERER_VERSION, renderMarkdown } from "./index";
 import type { MarkdownResult } from "./result";
 import type * as Thread from "./thread";
 import { LIMITS, renderInProcess } from "./thread";
@@ -114,4 +115,56 @@ describe("the end of the job", () => {
     expect(added).toHaveBeenCalledOnce();
     expect(removed).toHaveBeenCalledOnce();
   });
+});
+
+describe("the budget of a sync", () => {
+  let now = 0;
+  const parseFor = (ms: number) => () => {
+    now += ms;
+    return Promise.resolve(SLOW);
+  };
+  const newBudget = () => createParseBudget({ now: () => now });
+
+  test("is 60 seconds of its own parses. Then a document is not tried, and has no result", async () => {
+    const budget = newBudget();
+    vi.mocked(renderInProcess).mockImplementation(parseFor(59_999));
+    expect(await renderMarkdown("a", FILE, SIGNAL, budget)).toEqual(SLOW);
+    vi.mocked(renderInProcess).mockImplementation(parseFor(1));
+    expect(await renderMarkdown("b", FILE, SIGNAL, budget)).toEqual(SLOW);
+    expect(await renderMarkdown("c", FILE, SIGNAL, budget)).toBeNull();
+    expect(renderInProcess).toHaveBeenCalledTimes(2);
+    // Another sync has its own.
+    expect(await renderMarkdown("d", FILE, SIGNAL, newBudget())).toEqual(SLOW);
+  });
+
+  test("the time in the queue is not counted", async () => {
+    const budget = newBudget();
+    const processes = heldProcesses();
+    const other = renderMarkdown("a", FILE, SIGNAL);
+    const waiting = renderMarkdown("b", FILE, SIGNAL, budget);
+    await settled();
+    now += 300_000;
+    processes[0]?.resolve(SLOW);
+    await settled();
+    processes[1]?.resolve(SLOW);
+    await Promise.all([other, waiting]);
+    expect(budget.isSpent()).toBe(false);
+  });
+
+  test("a parse that ends with an error counts too", async () => {
+    const budget = newBudget();
+    vi.mocked(renderInProcess).mockImplementation(() => {
+      now += 60_000;
+      return Promise.reject(new Error("no process"));
+    });
+    await expect(renderMarkdown("a", FILE, SIGNAL, budget)).rejects.toThrow("no process");
+    expect(budget.isSpent()).toBe(true);
+  });
+});
+
+test("nothing stays on the signal of the job", async () => {
+  vi.mocked(renderInProcess).mockResolvedValue(SLOW);
+  const { signal } = new AbortController();
+  await renderMarkdown("a", FILE, signal);
+  expect(getEventListeners(signal, "abort")).toEqual([]);
 });

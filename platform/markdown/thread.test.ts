@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import type * as Processes from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -71,6 +72,12 @@ describe("the parse process", () => {
     expect(await renderInProcess("*hi*", FILE, PATIENT)).toEqual(HI);
     expect(children).toHaveLength(1);
     expect(end()).toEqual({ exitCode: 0, signalCode: null });
+  });
+
+  test("leaves nothing on the signal of the job, which can have many documents", async () => {
+    const { signal } = new AbortController();
+    await renderInProcess("", FILE, { ...PATIENT, signal }, running(`${ANSWER} answer("[]");`));
+    expect(getEventListeners(signal, "abort")).toEqual([]);
   });
 
   test("the signal of the job kills it, and it has ended when the caller hears of it", async () => {

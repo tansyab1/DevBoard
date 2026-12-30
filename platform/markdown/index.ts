@@ -1,8 +1,10 @@
 import "server-only";
+import type { ParseBudget } from "./budget";
 import type { RepositoryFile } from "./links";
 import type { MarkdownResult } from "./result";
 import { LIMITS, renderInProcess } from "./thread";
 
+export { createParseBudget, type ParseBudget } from "./budget";
 export type { RepositoryFile } from "./links";
 export type { MarkdownResult, MarkdownWarning } from "./result";
 
@@ -28,20 +30,26 @@ let last: Promise<unknown> = Promise.resolve();
  *
  * The signal of the job ends the wait and the process. Then this rejects with its reason, and at once for a
  * document that waits: those of other jobs before it can take longer than the job has left.
+ *
+ * `null` if the budget is spent: nobody has tried the document, so this is no failure, and it has to come again.
+ * A caller with a budget asks for one document after the other. Then all jobs that wait take turns, too.
  */
 export async function renderMarkdown(
   markdown: string,
   file: RepositoryFile,
   signal: AbortSignal | undefined,
-): Promise<MarkdownResult> {
+  budget?: ParseBudget,
+): Promise<MarkdownResult | null> {
   if (Buffer.byteLength(markdown) > MAX_SOURCE_BYTES) return { ok: false, code: "too_large" };
   signal?.throwIfAborted();
+  if (budget?.isSpent()) return null;
   const { promise: ended, reject } = Promise.withResolvers<never>();
   const leave = () => reject(signal?.reason);
   signal?.addEventListener("abort", leave, { once: true });
   const result = last.then(() => {
     signal?.throwIfAborted();
-    return renderInProcess(markdown, file, { ...LIMITS, signal });
+    const parse = () => renderInProcess(markdown, file, { ...LIMITS, signal });
+    return budget ? budget.measure(parse) : parse();
   });
   last = result.catch(() => {});
   try {

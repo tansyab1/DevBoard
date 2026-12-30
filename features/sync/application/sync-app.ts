@@ -50,6 +50,7 @@ import {
 import { TokenError } from "@/platform/github/tokens";
 import type { Validator } from "@/platform/github/validators";
 import { JobFailure, JOBS, type Jobs, type SharedPurpose } from "@/platform/jobs";
+import { createParseBudget, type ParseBudget } from "@/platform/markdown";
 import type { Logger } from "@/platform/logging";
 import { metrics } from "@/platform/metrics";
 import type { SyncErrorCode } from "../domain/error-state";
@@ -107,7 +108,7 @@ interface SyncStore<S extends Start> {
     start: S,
     result: Result,
     alongside: (transaction: Transaction) => Promise<void>,
-    job: Pick<SyncJob, "signal" | "write">,
+    job: Pick<SyncJob, "signal" | "write"> & { readonly budget: ParseBudget },
   ) => Promise<{ readonly outcome: "stored" } | { readonly outcome: "discarded"; reason: string }>;
 }
 
@@ -468,7 +469,7 @@ async function assertAllowed(transaction: Transaction): Promise<void> {
 
 /** Reads and stores. If a request fails, this fails too, and nothing is stored. */
 async function readAndStore<S extends Start>(
-  { database, gateway, jobs, store, results }: SyncDependencies<S>,
+  { database, gateway, jobs, clock, store, results }: SyncDependencies<S>,
   start: S,
   plan: ReadPlan,
   job: Pick<SyncJob, "signal" | "write">,
@@ -478,7 +479,12 @@ async function readAndStore<S extends Start>(
   const read = start.lastSyncedAt ? readChanges : readEverything;
   const { result, documents } = await read({ database, gateway, store }, start, plan);
   // Also after a sync without a change, because the pipeline can have a new version (NR-010).
-  const prepared = await prepareDocuments(database, gateway, documents);
+  const budget = createParseBudget(clock);
+  const prepared = await prepareDocuments(database, gateway, {
+    ...documents,
+    budget,
+    hasNewReleases: result.releases.isChanged,
+  });
   const alongside = async (transaction: Transaction) => {
     await assertAllowed(transaction);
     await storeDocuments(transaction, prepared);
@@ -491,7 +497,10 @@ async function readAndStore<S extends Start>(
     if (hasChanges(result)) await jobs.send(transaction, JOBS.appEnrich, { appId });
     if (isFullPass) await queueStarBackfill(transaction, { appId, jobs });
   };
-  const stored = await store.storeSync(database, start, result, alongside, job);
+  const stored = await store.storeSync(database, start, result, alongside, {
+    ...job,
+    budget,
+  });
   return stored.outcome === "stored"
     ? { item: { kind: "succeeded" }, isStored: true }
     : endOfDiscarded(stored.reason);

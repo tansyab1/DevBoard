@@ -48,6 +48,8 @@ export async function renderMarkdown(
   signal?.addEventListener("abort", leave, { once: true });
   const result = last.then(() => {
     signal?.throwIfAborted();
+    // The wait can have been long.
+    if (budget?.isSpent()) return null;
     const parse = () => renderInProcess(markdown, file, { ...LIMITS, signal });
     return budget ? budget.measure(parse) : parse();
   });

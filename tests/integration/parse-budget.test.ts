@@ -1,10 +1,12 @@
 import { asc } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { releases, repoDocuments } from "@/platform/db/schema";
-import { RENDERER_VERSION, type MarkdownResult } from "@/platform/markdown";
+import { JOBS } from "@/platform/jobs";
+import { renderMarkdown, RENDERER_VERSION, type MarkdownResult } from "@/platform/markdown";
 import type * as Thread from "@/platform/markdown/thread";
 import { ago, DAY, HOUR, SCHEDULED, startSyncWorld, type SyncWorld } from "./support/app-sync";
 import { setupPostgres } from "./support/postgres";
+import { present } from "./support/schema";
 
 /*
  * What a sync does with texts that need long: it parses for 60 seconds, stores what it has, and leaves the rest
@@ -166,6 +168,33 @@ describe("more slow texts than one sync has time for", () => {
     );
     expect(await sync()).toEqual([]);
   });
+});
+
+test("a sync that mostly waits for the texts of others stops in time to store what it has", async () => {
+  push(
+    (path) => `slow ${path}`,
+    (index) => `slow ${index}`,
+  );
+  const place = { owner: "octo", repo: "other", ref: "main", path: "" };
+  const parseSlowly = present(parse.getMockImplementation());
+  // Behind each of its texts, those of the three other workers come first. Together they take 20 seconds.
+  parse.mockImplementation((source) => {
+    if (source === "other") {
+      now += 20_000;
+      return Promise.resolve({ ok: false, code: "too_slow" });
+    }
+    void renderMarkdown("other", place, undefined);
+    return parseSlowly(source);
+  });
+
+  const tried = (await sync()).filter((source) => source !== "other");
+
+  expect(now).toBeLessThan(JOBS.appSync.deadlineSeconds * 1_000 - 2 * 20_000);
+  // Every 25 seconds one, until 200 seconds are over.
+  expect(tried).toHaveLength(8);
+  const left = (await notesNow()).filter(({ rendererVersion }) => rendererVersion === null);
+  expect(left).toHaveLength(FILES.length + NOTES - 8);
+  for (const note of left) expect(note).toMatchObject(NOT_PARSED);
 });
 
 test("no text is skipped twice in a row, although every text changes before every sync", async () => {

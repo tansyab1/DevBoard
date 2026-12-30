@@ -123,7 +123,7 @@ describe("the budget of a sync", () => {
     now += ms;
     return Promise.resolve(SLOW);
   };
-  const newBudget = () => createParseBudget({ now: () => now });
+  const newBudget = () => createParseBudget({ now: () => now }, Infinity);
 
   test("is 60 seconds of its own parses. Then a document is not tried, and has no result", async () => {
     const budget = newBudget();
@@ -149,6 +149,20 @@ describe("the budget of a sync", () => {
     processes[1]?.resolve(SLOW);
     await Promise.all([other, waiting]);
     expect(budget.isSpent()).toBe(false);
+  });
+
+  test("ends at the latest at the given time, also while a document waits for its turn", async () => {
+    const processes = heldProcesses();
+    const budget = createParseBudget({ now: () => now }, now + 1_000);
+    const other = renderMarkdown("a", FILE, SIGNAL);
+    now += 999;
+    const waiting = renderMarkdown("b", FILE, SIGNAL, budget);
+    await settled();
+    now += 1;
+    processes[0]?.resolve(SLOW);
+    expect(await other).toEqual(SLOW);
+    expect(await waiting).toBeNull();
+    expect(processes).toHaveLength(1);
   });
 
   test("a parse that ends with an error counts too", async () => {

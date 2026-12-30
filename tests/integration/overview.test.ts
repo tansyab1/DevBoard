@@ -446,6 +446,7 @@ describe("one app", () => {
     });
     const site = { type: "site", label: "Shop", url: "https://shop.example/" } as const;
     // The stored value alone changes nothing: only the port says what counts.
+    vi.mocked(repoContent.readAppSettings).mockResolvedValueOnce(new Map());
     expect(await openOne()).toMatchObject({ status: "idea", statusSource: "derived" });
     vi.mocked(repoContent.readAppSettings).mockResolvedValueOnce(
       new Map([[app.id, { status: "archived", links: [site] }]]),

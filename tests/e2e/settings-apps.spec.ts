@@ -14,10 +14,14 @@ const toastText = (page: Page, text: string) =>
 const answerTo = (page: Page, method: string) =>
   page.waitForResponse((answer) => answer.request().method() === method && answer.ok());
 
-/** Hiding refreshes the page for the date. In Firefox, that would end a reload that begins before its end. */
+/**
+ * Hiding refreshes the page for the date. In Firefox, that ends a reload that begins before its end, so this one
+ * begins again. Not `networkidle`: with a request that was ended, it can wait for ever there.
+ */
 async function reload(page: Page) {
-  await page.waitForLoadState("networkidle");
-  await page.reload();
+  await expect(async () => {
+    await page.reload();
+  }).toPass();
 }
 
 /** `count` apps, of which the first `hidden` are hidden. */

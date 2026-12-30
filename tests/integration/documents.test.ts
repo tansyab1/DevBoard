@@ -125,6 +125,29 @@ describe("the files of a repository", () => {
   });
 });
 
+test("of .devboard.yml only what this task keeps is stored, and a whole text that was stored earlier is replaced", async () => {
+  const path = ".devboard.yml";
+  const text = "# never stored\nstatus: idea";
+  const { sync, push, row, owner, fake, requests } = await setUp({ [path]: text });
+  const kept = { source: '{"status":"idea","links":[]}', warningCode: null, rendererVersion: 1 };
+  await sync();
+  expect(await row(path)).toMatchObject({ ...kept, html: null, byteSize: byteLength(text) });
+
+  await owner.update(repoDocuments).set({ source: text, rendererVersion: null });
+  forget(fake);
+  expect(await sync(null)).toBe(1);
+  expect(requests()).toEqual([]);
+  expect(await row(path)).toMatchObject(kept);
+  expect(await sync()).toBe(0);
+
+  push({ [path]: "status: idea\nstauts: never stored" });
+  expect(await sync()).toBe(1);
+  expect(await row(path)).toMatchObject({
+    source: '{"line":2,"key":"stauts"}',
+    warningCode: "unknown_key",
+  });
+});
+
 describe("a file that cannot be shown", () => {
   const blobAnswers = (status: number, body?: unknown) =>
     ({ match: { kind: "blob" }, effect: { type: "answer", status, body } }) as const;
@@ -203,13 +226,13 @@ describe("a file that cannot be shown", () => {
   });
 
   test("a file without HTML loses its warning once it can be read", async () => {
-    const path = ".devboard.yml";
-    const { fake, sync, row } = await setUp({ [path]: "a: 1" });
+    const path = "workflow/state.json";
+    const { fake, sync, row } = await setUp({ [path]: "{}" });
     fake.control.addFault({ ...blobAnswers(422), times: 1 });
     await sync();
     expect(await row(path)).toMatchObject({ source: null, warningCode: "failed" });
     expect(await sync()).toBe(1);
-    expect(await row(path)).toMatchObject({ source: "a: 1", warningCode: null });
+    expect(await row(path)).toMatchObject({ source: "{}", warningCode: null });
   });
 
   test.each(["too_slow", "failed"] as const)(

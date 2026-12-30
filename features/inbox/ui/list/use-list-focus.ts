@@ -32,6 +32,12 @@ export function useListFocus(options: ListFocusOptions) {
   /** The row to focus. In a long list, it comes with the next window. */
   const goal = useRef<string>(undefined);
 
+  // A row can have had the focus before this page could notice it.
+  useLayoutEffect(() => {
+    const { activeElement: active } = document;
+    if (active && listRef.current?.contains(active)) focused.current = idAround(active);
+  }, [listRef]);
+
   useLayoutEffect(() => {
     const before = lastIds.current;
     lastIds.current = ids;
@@ -68,7 +74,7 @@ export function useListFocus(options: ListFocusOptions) {
 
   return {
     onFocus: ({ target }: FocusEvent) => {
-      focused.current = target.closest<HTMLElement>("[data-item]")?.dataset.item;
+      focused.current = idAround(target);
     },
     onBlur: (event: FocusEvent) => {
       if (hasLeft(event)) focused.current = undefined;
@@ -86,6 +92,8 @@ export function useListFocus(options: ListFocusOptions) {
     },
   };
 }
+
+const idAround = (element: Element) => element.closest<HTMLElement>("[data-item]")?.dataset.item;
 
 function neighbourOf(id: string, before: readonly string[], left: ReadonlySet<string>) {
   const place = before.indexOf(id);

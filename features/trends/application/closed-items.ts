@@ -46,7 +46,6 @@ export async function refreshClosedItems(
       .filter(({ number }) => stored.has(number))
       .map(({ kind, number, readyAt, firstOwnerResponseAt }) => ({
         ...{ kind, number, readyAt, firstOwnerResponseAt },
-        earlierItemsOfAuthor: null,
       }));
     await storeWaitingState(transaction, { appId, observations });
   });

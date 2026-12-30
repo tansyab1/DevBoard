@@ -21,8 +21,8 @@ import { apps, SYNC_ERROR_CODES } from "./core";
 
 /*
  * Repository content, activity, trends and usage (architecture §6). `db/migrations/0003_content/up.sql`
- * creates these tables, `0005_release_notes` adds two columns to `releases`, and `0006_totals_done` one metric
- * name. `schema-core.test.ts` compares the migrations with this file for the whole schema.
+ * creates these tables, `0005_release_notes` adds two columns to `releases`, `0006_totals_done` one metric name,
+ * and `0007_first_time_unknown` lets `is_first_time` be empty. `schema-core.test.ts` compares the migrations with this file for the whole schema.
  *
  * Every child of an app goes with it, except usage events. What Drizzle cannot express stands only in the
  * migration: `SET STATISTICS 0` and the rights.
@@ -188,7 +188,8 @@ export const activityItems = pgTable(
     mergedAt: time("merged_at"),
     firstOwnerResponseAt: time("first_owner_response_at"),
     lastActivityAt: time("last_activity_at").notNull(),
-    isFirstTime: boolean("is_first_time").notNull().default(false),
+    /** Empty until `app-enrich` has looked, and then for good unless a sync brings an earlier item. */
+    isFirstTime: boolean("is_first_time"),
     url: text().notNull(),
   },
   (table) => [

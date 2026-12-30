@@ -591,7 +591,7 @@ describe("other features", () => {
     await world.run();
     expect(prepareDocuments).toHaveBeenCalledTimes(1);
     expect(storeDocuments).toHaveBeenCalledTimes(1);
-    const none = { firstOwnerResponseAt: null, earlierItemsOfAuthor: null };
+    const none = { firstOwnerResponseAt: null };
     expect(storeWaitingState).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
       appId: world.appIdOf(),
       observations: [{ kind: "pull_request", number: 1, readyAt: new Date(readyAt), ...none }],

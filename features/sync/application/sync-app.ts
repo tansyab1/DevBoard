@@ -451,10 +451,8 @@ async function readAndStore<S extends Start>(
     : endOfDiscarded(stored.reason);
 }
 
-/** The earlier items of an author are read by `app-enrich`. */
 const observationOf = ({ kind, number, readyAt, firstOwnerResponseAt }: ActivityItem) => {
-  const earlierItemsOfAuthor = null;
-  return { kind, number, readyAt, firstOwnerResponseAt, earlierItemsOfAuthor };
+  return { kind, number, readyAt, firstOwnerResponseAt };
 };
 
 /** After everything else, because an event has a transaction of its own. A pause gives none. */

@@ -185,7 +185,7 @@ describe("what a sync stores", () => {
       ...before,
       ...{ ...SHOWN, ...BRANCH, lastSyncedAt: start.startedAt },
     });
-    const others = { isFirstTime: false, readyAt: null, firstOwnerResponseAt: null };
+    const others = { isFirstTime: null, readyAt: null, firstOwnerResponseAt: null };
     const stored = ({ author, updatedAt, ...rest }: SyncedItem) => ({
       ...{ ...rest, ...others, id: expect.any(String) as string, appId },
       ...{ authorId: author?.id ?? null, lastActivityAt: updatedAt },

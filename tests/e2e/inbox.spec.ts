@@ -1,7 +1,9 @@
 import type { Page } from "@playwright/test";
 import {
+  addItem,
   answerItems,
   forgetSync,
+  hideFirstApp,
   LONGEST_LOGIN,
   ODD_TITLES,
   removeInbox,
@@ -286,6 +288,107 @@ for (const all of [90, 160]) {
   });
 }
 
+/** The page asks again after a minute. */
+const nextMinute = (page: Page) => page.clock.fastForward(61_000);
+
+test("a page that stays open follows the syncs, and the focus stays or goes to the next item", async ({
+  page,
+  stack,
+}) => {
+  await storeInbox(stack, 0);
+  await page.clock.install();
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "All caught up" })).toBeVisible();
+  for (const [number, hours] of [
+    [1, 9],
+    [2, 8],
+    [3, 7],
+  ] as const)
+    await addItem(stack, number, hours);
+  await nextMinute(page);
+  await expect(count(page, "3 items")).toBeVisible();
+  await expect(page.getByText("All caught up")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "3 items waiting" })).toBeVisible();
+
+  const second = page.getByRole("link", { name: "Item 2 that" });
+  await second.focus();
+  await addItem(stack, 4, 1);
+  await nextMinute(page);
+  await expect(rows(page)).toHaveCount(4);
+  await expect(second).toBeFocused();
+
+  await answerItems(stack, [2]);
+  await nextMinute(page);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByRole("link", { name: "Item 3 that" })).toBeFocused();
+  await expect(page.locator("main p[aria-live=polite]")).toBeEmpty();
+
+  await hideFirstApp(stack);
+  await nextMinute(page);
+  await expect(page.getByRole("heading", { name: "All caught up" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
+for (const all of [90, 160]) {
+  test(`${all} items: what is read stays in place when items come above it and an app is hidden`, async ({
+    page,
+    stack,
+  }) => {
+    await storeInbox(stack, all);
+    await page.clock.install();
+    await page.goto("/inbox");
+    await loadAll(page, all);
+    await page.evaluate(() => window.scrollBy(0, -900));
+    await page.waitForTimeout(300);
+    let before = await firstInView(page);
+    // The app that goes must not have the row that is read.
+    if (before.number % 6 === 0) {
+      await page.evaluate(() => window.scrollBy(0, -100));
+      await page.waitForTimeout(300);
+      before = await firstInView(page);
+    }
+    expect(before.number % 6).not.toBe(0);
+
+    for (const number of [901, 902]) await addItem(stack, number, 900);
+    await nextMinute(page);
+    await expect(count(page, `${all + 2} items`)).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await firstInView(page)).toEqual(before);
+
+    await hideFirstApp(stack);
+    await nextMinute(page);
+    await expect(count(page, `${all - Math.floor(all / 6)} items`)).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await firstInView(page)).toEqual(before);
+  });
+}
+
+test("an old list stays below the message while it cannot load, and Retry brings the new one", async ({
+  page,
+  stack,
+}) => {
+  await storeInbox(stack, 3);
+  await page.clock.install();
+  await page.goto("/inbox");
+  await expect(rows(page)).toHaveCount(3);
+  await page.route(/api\/v1\/inbox-items/, (route) => route.abort());
+  await nextMinute(page);
+  const alert = main(page).getByRole("alert");
+  // Between its tries, the page waits for seconds.
+  await expect(async () => {
+    await page.clock.fastForward(10_000);
+    await expect(alert).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect(alert).toContainText("Couldn't load the inbox.");
+  await expect(rows(page)).toHaveCount(3);
+
+  await page.unroute(/api\/v1\/inbox-items/);
+  await addItem(stack, 4, 1);
+  await alert.getByRole("button", { name: "Retry" }).click();
+  await expect(rows(page)).toHaveCount(4);
+  await expect(alert).toHaveCount(0);
+});
+
 test("All caught up, but not while an app was never synced", async ({ page, stack }) => {
   await storeInbox(stack, 0);
   await page.goto("/inbox");
@@ -295,7 +398,11 @@ test("All caught up, but not while an app was never synced", async ({ page, stac
   ).toBeVisible();
 
   await forgetSync(stack);
-  await page.reload();
-  await expect(main(page).getByText("Not synced yet")).toBeVisible();
+  for (const search of ["", "?dismissed=true", "?type=issue"]) {
+    await page.goto(`/inbox${search}`);
+    await expect(main(page).getByText("Not synced yet")).toBeVisible();
+    await expect(page.getByText("0 items", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("No items match these filters.")).toHaveCount(0);
+  }
   await expect(page.getByText("All caught up")).toHaveCount(0);
 });

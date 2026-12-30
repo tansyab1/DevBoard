@@ -34,6 +34,14 @@ test("the inbox: no axe finding with items, filters and nothing, in both themes"
       await page.goto("/inbox?app=00000000-0000-4000-8000-000000000000");
       await expect(page.getByRole("button", { name: "Clear filters" })).toBeVisible();
       await expectNoAxeViolations(page);
+
+      // Only the browser asks for this list.
+      await page.route(/api\/v1\/inbox-items/, (route) => route.fulfill({ status: 503 }));
+      await page.getByRole("button", { name: "Clear filters" }).click();
+      const alert = page.getByRole("main").getByRole("alert");
+      await expect(alert).toBeVisible({ timeout: 20_000 });
+      await expectNoAxeViolations(page);
+      await page.unroute(/api\/v1\/inbox-items/);
     }
   }
 });

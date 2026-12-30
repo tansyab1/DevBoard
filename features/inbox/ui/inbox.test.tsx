@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { callApi } from "@/platform/http/client";
 import { inboxItem } from "@/tests/fixtures/inbox-items";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
-import { NO_FILTERS } from "./filters/filters";
+import { NO_FILTERS, writeFilters } from "./filters/filters";
 import {
   answer,
   askedFor,
@@ -163,7 +163,19 @@ describe("nothing to show", () => {
     const text = "No community issues or pull requests are waiting on you. Last synced 3 min ago.";
     expect(screen.getByText(text)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.queryByText("0 items")).toBeNull();
   });
+
+  it.each([{ type: "issue" }, { first: true }, { app: CLI.id }] as const)(
+    "each filter can leave nothing: %o",
+    async (filter) => {
+      const filters = { ...NO_FILTERS, ...filter };
+      openAddress(writeFilters("", filters));
+      await show(startOf(pageOf([]), filters));
+      expect(screen.getByText("No items match these filters.")).toBeVisible();
+      expect(screen.queryByText("All caught up")).toBeNull();
+    },
+  );
 
   it.each([
     ["never", { state: "never", syncedAt: null }, "Not synced yet"],
@@ -209,7 +221,73 @@ describe("nothing to show", () => {
   });
 });
 
+describe("while an app was never synced", () => {
+  const never = { freshness: { state: "never", syncedAt: null } } as const;
+
+  it("the switch for dismissed items is no filter: the page is the plain one", async () => {
+    openAddress("?dismissed=true");
+    answer(() => pageOf([]));
+    const start = () => startOf(pageOf([]), { ...NO_FILTERS, dismissed: true });
+    const { unmount } = await show(start(), never);
+    expect(within(region()).getByText("Not synced yet")).toBeVisible();
+    expect(screen.queryByText("0 items")).toBeNull();
+    expect(screen.queryByText("No items match these filters.")).toBeNull();
+    unmount();
+
+    await show(start());
+    expect(screen.getByText("All caught up")).toBeVisible();
+    expect(screen.queryByText("0 items")).toBeNull();
+  });
+
+  it.each([{ type: "issue" }, { first: true }, { app: CLI.id }] as const)(
+    "a filter does not claim that nothing matches: %o",
+    async (filter) => {
+      const filters = { ...NO_FILTERS, ...filter };
+      openAddress(writeFilters("", filters));
+      await show(startOf(pageOf([]), filters), never);
+      expect(within(region()).getByText("Not synced yet")).toBeVisible();
+      expect(screen.queryByText("0 items")).toBeNull();
+      expect(screen.queryByText("No items match these filters.")).toBeNull();
+    },
+  );
+
+  it("dismissed items show without a claim that nothing else waits", async () => {
+    openAddress("?dismissed=true");
+    answer(() => pageOf([]));
+    const items = [inboxItem({ isDismissed: true })];
+    await show(startOf(pageOf(items), { ...NO_FILTERS, dismissed: true }), never);
+    // The page hears of the count a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(askedFor()).toHaveLength(1);
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByText("0 items")).toBeNull();
+  });
+
+  it("a filter waits for the sync status before it says anything", async () => {
+    openAddress("?type=issue");
+    const start = startOf(pageOf([]), { ...NO_FILTERS, type: "issue" });
+    await show(start, { freshness: null });
+    expect(region()).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("No items match these filters.")).toBeNull();
+  });
+});
+
 describe("the count", () => {
+  it("is that of the newest page", async () => {
+    await show(startOf(pageOf(itemsOf(2), { total: 4, nextCursor: "next" })));
+    answer(() => pageOf(itemsOf(2, 3), { total: 5 }));
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("5 items")).toBeVisible();
+  });
+
+  it("'All caught up' is read when a filter that changes leaves nothing", async () => {
+    openAddress("?type=issue");
+    answer(() => pageOf([]));
+    await show(startOf(pageOf(itemsOf(2)), { ...NO_FILTERS, type: "issue" }));
+    await userEvent.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() => expect(live()).toHaveTextContent("All caught up"));
+  });
+
   it("the count is read after a filter changes, and not before", async () => {
     answer(() => pageOf(itemsOf(3)));
     await show();

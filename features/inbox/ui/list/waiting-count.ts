@@ -6,7 +6,15 @@ type CountedFilters = Omit<InboxFilters, "dismissed">;
 
 /** Every query of the inbox begins with it. */
 export const INBOX_ITEMS = "inbox-items";
-const MINUTE_MS = 60_000;
+
+/**
+ * A sync can change the list at any time, also while the owner stays on a page. A hidden tab does not ask, and an
+ * answer that is older than this comes anew when the tab shows again. `always`: see `useFreshness`.
+ */
+export const EACH_MINUTE = {
+  ...{ staleTime: 60_000, refetchInterval: 60_000 },
+  networkMode: "always",
+} as const;
 
 /** How many items wait for the owner. Dismissed ones never count (R-029). */
 export const waitingCount = ({ app, type, first }: CountedFilters = { first: false }) =>
@@ -16,5 +24,5 @@ export const waitingCount = ({ app, type, first }: CountedFilters = { first: fal
       const query = { app, type, first, dismissed: false, limit: 1 };
       return (await callApi("get", "/api/v1/inbox-items", { query, signal })).meta.total;
     },
-    staleTime: MINUTE_MS,
+    ...EACH_MINUTE,
   });

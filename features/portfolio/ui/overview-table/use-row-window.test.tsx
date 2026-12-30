@@ -236,6 +236,8 @@ describe("useRowWindow", () => {
     // 89 rows are left out behind the first 6, each with the gap after it.
     expect(firstInWindow()).toHaveAttribute("data-before", String(89 * 65));
     expect(row(96)).toHaveAttribute("data-before", "0");
+    // Nothing is above the first row.
+    expect(row(0)).toHaveAttribute("data-before", "0");
     expect(list()).toHaveAttribute("data-after", "0");
 
     rerender(<List />);

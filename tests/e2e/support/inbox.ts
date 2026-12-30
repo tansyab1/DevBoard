@@ -51,6 +51,24 @@ export const answerItems = (stack: RunningStack, numbers: readonly number[]) =>
      where number in (${numbers.join(", ")})`,
   );
 
+/** Adds an issue, as a sync does. One that waits long goes above the others. */
+export const addItem = (stack: RunningStack, number: number, waitsHours: number) =>
+  runSql(
+    stack,
+    `insert into activity_items (app_id, kind, number, title, state, opened_at, last_activity_at, url)
+     select id, 'issue', ${number}, 'Item ${number} that has come', 'open',
+       date_trunc('second', now()) - ${waitsHours} * interval '1 hour', now(),
+       'https://github.com/' || owner_login || '/' || name || '/issues/${number}'
+     from apps where github_repo_id = 900001`,
+  );
+
+/** Hides `app-1`, as the owner does in another tab. It has the items 6, 12, 18 and so on. */
+export const hideFirstApp = (stack: RunningStack) =>
+  runSql(
+    stack,
+    "update apps set visibility = 'hidden', hidden_at = now() where github_repo_id = 900001",
+  );
+
 export async function forgetSync(stack: RunningStack): Promise<void> {
   await runSql(stack, "update apps set last_synced_at = null where github_repo_id = 900001");
 }

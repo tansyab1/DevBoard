@@ -4,6 +4,10 @@ import { focusHeading, focusRow, rowOf } from "./rows-in-page";
 export interface ListFocusOptions {
   readonly listRef: RefObject<HTMLElement | null>;
   readonly ids: readonly string[];
+  /** Whether "Load more" shows. */
+  readonly hasMore: boolean;
+  readonly isLoadingMore: boolean;
+  readonly hasMoreFailed: boolean;
   /** Keeps the row of this item in the page. */
   readonly keep: (id: string) => void;
 }
@@ -14,27 +18,36 @@ const hasLeft = ({ currentTarget, target }: FocusEvent) =>
 
 /**
  * No key press ends in an empty place: if the row with the focus leaves, the next one takes the focus, or the one
- * before it. After "Load more" it is the first new row, because the button is far below then, or gone.
+ * before it. After "Load more" it is the first new row, because the button is far below then, or gone. If the
+ * button goes without a new row, it is the last one.
  */
-export function useListFocus({ listRef, ids, keep }: ListFocusOptions) {
+export function useListFocus(options: ListFocusOptions) {
+  const { listRef, ids, hasMore, isLoadingMore, hasMoreFailed, keep } = options;
   const lastIds = useRef(ids);
   const focused = useRef<string>(undefined);
-  /** The IDs from before "Load more", while the button has the focus. */
+  const isOnMore = useRef(false);
+  /** The IDs from before "Load more", until its page is there. */
   const known = useRef<ReadonlySet<string>>(undefined);
+  const wasLoading = useRef(isLoadingMore);
   /** The row to focus. In a long list, it comes with the next window. */
   const goal = useRef<string>(undefined);
 
   useLayoutEffect(() => {
-    if (lastIds.current !== ids) {
-      const before = lastIds.current;
-      lastIds.current = ids;
-      if (known.current && ids.length > known.current.size) {
-        goal.current = ids.find((id) => !known.current?.has(id));
-        known.current = undefined;
-      } else if (focused.current !== undefined && !ids.includes(focused.current)) {
-        goal.current = neighbourOf(focused.current, before, new Set(ids));
-      }
-      if (goal.current !== undefined) keep(goal.current);
+    const before = lastIds.current;
+    lastIds.current = ids;
+    const newcomer = known.current && ids.find((id) => !known.current?.has(id));
+    const { current: last } = focused;
+    const hasLost = last !== undefined && before !== ids && !ids.includes(last);
+    const instead = hasLost ? neighbourOf(last, before, new Set(ids)) : undefined;
+    const next = newcomer ?? (isOnMore.current && !hasMore ? ids.at(-1) : instead);
+    // The page has come, or it has failed. What a sync brings later is not the answer to "Load more".
+    if (!isLoadingMore && (wasLoading.current || hasMoreFailed)) known.current = undefined;
+    wasLoading.current = isLoadingMore;
+    if (next !== undefined) {
+      goal.current = next;
+      known.current = undefined;
+      isOnMore.current = false;
+      keep(next);
     }
     const row = rowOf(listRef.current, goal.current);
     if (!row) return;
@@ -42,11 +55,11 @@ export function useListFocus({ listRef, ids, keep }: ListFocusOptions) {
     focusRow(row);
   });
 
-  // The last row leaves together with the list.
+  // The last row leaves together with the list, and so does the button.
   useLayoutEffect(() => {
     const list = listRef.current;
     return () => {
-      if (!list?.contains(document.activeElement)) return;
+      if (!isOnMore.current && !list?.contains(document.activeElement)) return;
       queueMicrotask(() => {
         if (document.activeElement === document.body) focusHeading();
       });
@@ -62,8 +75,11 @@ export function useListFocus({ listRef, ids, keep }: ListFocusOptions) {
     },
     /** For the button "Load more". */
     beforeMore: () => void (known.current = new Set(ids)),
+    onMoreFocus: () => void (isOnMore.current = true),
     onMoreBlur: (event: FocusEvent) => {
-      if (hasLeft(event)) known.current = undefined;
+      if (!hasLeft(event)) return;
+      isOnMore.current = false;
+      known.current = undefined;
     },
   };
 }

@@ -197,6 +197,22 @@ describe("an item leaves", () => {
   });
 });
 
+it("the page is the reader's again after rows have left", async () => {
+  const client = newClient();
+  await show(startOf(pageOf(itemsOf(20))), { client });
+  scrollPage(LIST_TOP + 9 * ROW);
+  answer(() => pageOf(itemsOf(18, 3)));
+  await act(() => client.invalidateQueries());
+  expect(await screen.findByText("18 items")).toBeVisible();
+  expect(window.scrollY).toBe(LIST_TOP + 7 * ROW);
+  await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+
+  scrollPage(LIST_TOP + 3 * ROW);
+  // The list shows again, with the same rows.
+  act(() => title(15).focus());
+  expect(window.scrollY).toBe(LIST_TOP + 3 * ROW);
+});
+
 describe("a long list", () => {
   /** Holds the first and the last two rows, and what must stay. */
   const report = vi.fn<(props: RowWindowProps) => void>();
@@ -244,6 +260,55 @@ describe("a long list", () => {
     expect(props?.start.top).toBe(LIST_TOP);
     expect(props?.gap).toBe(0);
   });
+
+  /** Holds the rows of the window, as the real part does. */
+  function ScrolledWindow({ ids, onChange }: RowWindowProps) {
+    useLayoutEffect(() => {
+      const hold = () => {
+        const first = Math.max(0, Math.floor((window.scrollY - LIST_TOP) / ROW) - 3);
+        const rows = ids.slice(first, first + 12).map((id, position) => ({
+          ...{ index: first + position, id },
+          before: position === 0 ? first * ROW : 0,
+        }));
+        onChange({ rows, after: 0, measure: () => undefined });
+      };
+      hold();
+      window.addEventListener("scroll", hold);
+      return () => window.removeEventListener("scroll", hold);
+    }, [ids, onChange]);
+    return null;
+  }
+
+  it.each([
+    ["leave", 100, itemsOf(200).filter(({ number }) => number > 60)],
+    [
+      "leave with the first one in sight",
+      101,
+      itemsOf(200).filter(({ number }) => number > 60 && number !== 100),
+    ],
+    ["come", 100, [...itemsOf(60, 901), ...itemsOf(200)]],
+  ])(
+    "what is read stays in place when more rows than the window holds %s above it",
+    async (_, read, next) => {
+      const client = newClient();
+      // As in a browser, whose event comes after the next paint.
+      vi.stubGlobal("scrollBy", ({ top = 0 }: ScrollToOptions) =>
+        vi.stubGlobal("scrollY", window.scrollY + top),
+      );
+      await show(startOf(pageOf(itemsOf(200))), {
+        client,
+        loadRowWindow: () => Promise.resolve({ RowWindow: ScrolledWindow }),
+      });
+      scrollPage(LIST_TOP + 99 * ROW + 10);
+      await waitFor(() => expect(rows()).toHaveLength(12));
+      const before = placeOf(`item-${read}`);
+
+      answer(() => pageOf(next));
+      await act(() => client.invalidateQueries());
+      expect(await screen.findByText(`${next.length} items`)).toBeVisible();
+      expect(placeOf(`item-${read}`)).toBe(before);
+    },
+  );
 
   it("shows every row if the part does not load", async () => {
     await show(startOf(pageOf(itemsOf(120))), {

@@ -1,16 +1,19 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { use, useEffect, useMemo } from "react";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { use, useEffect, useMemo, useState } from "react";
 import type { InboxItemData } from "@/components/devboard/inbox-item";
 import { useServerClock } from "@/lib/datetime/server-clock-provider";
 import { callApi } from "@/platform/http/client";
 import type { InboxApp } from "../filters/app-filter";
 import { type InboxFilters, NO_FILTERS, writeFilters } from "../filters/filters";
-import { INBOX_ITEMS, waitingCount } from "./waiting-count";
+import { EACH_MINUTE, INBOX_ITEMS, waitingCount } from "./waiting-count";
 
 /** The page size of the contract if nobody asks for another. */
 export const PAGE_SIZE = 50;
-/** The list loads again when the owner comes back to the page after this time. */
-const FRESH_MS = 60_000;
 
 /** One page of the API. */
 export interface InboxPage {
@@ -34,11 +37,15 @@ export type Initial = Promise<InboxStart | null>;
 
 const areSame = (a: InboxFilters, b: InboxFilters) => writeFilters("", a) === writeFilters("", b);
 
-/** The items with these filters: first those that the server has read, then what "Load more" adds. */
+/**
+ * The items with these filters: first those that the server has read, then what "Load more" adds. Each minute
+ * every page that is there loads again, one after the other, because each one begins where the one before ends.
+ */
 export function useInboxList(filters: InboxFilters, initial: Initial) {
   const client = useQueryClient();
   const clock = useServerClock();
   const first = use(initial);
+  const [openedAt] = useState(Date.now);
   const start = first && areSame(first.filters, filters) ? first.page : undefined;
   const queryKey = useMemo(() => [INBOX_ITEMS, "list", writeFilters("", filters)], [filters]);
 
@@ -53,12 +60,16 @@ export function useInboxList(filters: InboxFilters, initial: Initial) {
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: ({ meta }) => meta.nextCursor ?? undefined,
-    ...(start && { initialData: { pages: [start], pageParams: [undefined] } }),
-    staleTime: FRESH_MS,
+    ...(start && {
+      initialData: { pages: [start], pageParams: [undefined] },
+      // It can be needed again much later, when the browser has forgotten the list.
+      initialDataUpdatedAt: openedAt,
+    }),
+    select: summaryOf,
+    ...EACH_MINUTE,
   });
 
-  const newest = query.data?.pages.at(-1)?.meta;
-  const serverTime = newest?.serverTime;
+  const serverTime = query.data?.serverTime;
   useEffect(() => {
     if (serverTime) clock.observe(new Date(serverTime));
   }, [clock, serverTime]);
@@ -72,9 +83,15 @@ export function useInboxList(filters: InboxFilters, initial: Initial) {
     else client.setQueryData(queryKey, { pages: [start], pageParams: [undefined] });
   }, [client, queryKey, start]);
 
-  const items = useMemo(() => query.data && withoutRepeats(query.data.pages), [query.data]);
-  return { ...query, items, total: newest?.total };
+  return { ...query, items: query.data?.items, total: query.data?.total };
 }
+
+/** The query keeps `items` the same array as long as nothing in it changes. */
+const summaryOf = ({ pages }: InfiniteData<InboxPage, unknown>) => ({
+  items: withoutRepeats(pages),
+  total: pages.at(-1)?.meta.total,
+  serverTime: pages.at(-1)?.meta.serverTime,
+});
 
 /** An item that begins to wait anew moves to the end, so it can come twice. The first place counts. */
 function withoutRepeats(pages: readonly InboxPage[]): readonly InboxItemData[] {

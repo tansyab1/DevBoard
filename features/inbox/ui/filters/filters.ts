@@ -44,5 +44,10 @@ export function writeFilters(search: string, filters: InboxFilters): string {
   return text && `?${text}`;
 }
 
+/** Whether they leave items out. "Show dismissed" only adds some. */
+export const isNarrowed = ({ app, type, first }: InboxFilters): boolean =>
+  app !== undefined || type !== undefined || first;
+
+/** For the button of the sheet, which holds the switch for dismissed items too. */
 export const countFilters = (filters: InboxFilters): number =>
   NAMES.filter((name) => filters[name]).length;

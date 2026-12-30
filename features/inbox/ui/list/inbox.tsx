@@ -3,9 +3,9 @@
 import { useTranslations } from "next-intl";
 import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
 import { InboxItemSkeleton } from "@/components/devboard/inbox-item-skeleton";
-import type { InboxApp } from "../filters/app-filter";
 import { FilterBar } from "../filters/filter-bar";
-import { countFilters, type InboxFilters, NO_FILTERS, writeFilters } from "../filters/filters";
+import { type InboxFilters, isNarrowed, NO_FILTERS, writeFilters } from "../filters/filters";
+import { useFilterApps } from "../filters/use-filter-apps";
 import { useFilters } from "../filters/use-filters";
 import { ResponseTime } from "../slots/response-time";
 import { States } from "../slots/states";
@@ -30,7 +30,7 @@ export interface InboxProps extends ListParts {
 export function Inbox({ initial, freshness, ...parts }: InboxProps) {
   const t = useTranslations("inbox");
   const { filters, choose } = useFilters();
-  const apps = useApps(initial);
+  const apps = useFilterApps(initial);
   const barRef = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState<number>();
 
@@ -82,23 +82,37 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
   const { items, isError, isFetchNextPageError, hasNextPage, isFetchingNextPage } = list;
   const waiting = useShownCount(filters, list.total);
 
-  const isFiltered = countFilters(filters) > 0;
+  const [isRetrying, setIsRetrying] = useState(false);
+
   const isEmpty = items?.length === 0;
-  const isUnknown = isEmpty && !isFiltered;
-  const count = isUnknown ? undefined : waiting;
+  const isPlain = !isNarrowed(filters);
+  // An app that was never synced can have items that nobody knows of.
+  const isSynced = Boolean(freshness?.syncedAt);
+  const claimsNothing = waiting === 0 && (!isSynced || (isEmpty && isPlain));
+  const count = claimsNothing ? undefined : waiting;
   useEffect(() => onCount(count), [onCount, count]);
 
-  const retry = () => void (isFetchNextPageError ? list.fetchNextPage() : list.refetch());
-  const isCaughtUp = isUnknown && Boolean(freshness?.syncedAt);
+  const retry = async () => {
+    setIsRetrying(true);
+    await (isFetchNextPageError ? list.fetchNextPage() : list.refetch());
+    setIsRetrying(false);
+  };
+  // Without a list, the query forgets its failure as soon as it tries again.
+  const hasFailed = isError || isRetrying;
+  const isCaughtUp = isEmpty && isPlain && isSynced && !hasFailed;
   const text = isCaughtUp ? t("empty.heading") : count !== undefined && t("itemCount", { count });
 
   return (
     <>
       <States
-        failure={isError ? { hasItems: Boolean(items?.length), onRetry: retry } : undefined}
+        failure={
+          hasFailed
+            ? { hasItems: Boolean(items?.length), isRetrying, onRetry: () => void retry() }
+            : undefined
+        }
       />
       <LiveCount filters={filters} text={text || undefined} />
-      <Region isBusy={items ? isUnknown && !freshness : !isError}>
+      <Region isBusy={items ? isEmpty && !freshness : !isError}>
         {items && items.length > 0 && (
           <Items
             // Each list has its own place and its own rows.
@@ -111,8 +125,10 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
             {...parts}
           />
         )}
-        {isUnknown && freshness && <NothingWaits freshness={freshness} />}
-        {isEmpty && isFiltered && <NoMatch onClear={onClear} />}
+        {isEmpty && freshness && (isPlain || !isSynced) && !hasFailed && (
+          <NothingWaits freshness={freshness} />
+        )}
+        {isEmpty && isSynced && !isPlain && <NoMatch onClear={onClear} />}
       </Region>
     </>
   );
@@ -139,19 +155,6 @@ function Region({ isBusy, children }: { isBusy: boolean; children?: ReactNode })
       )}
     </section>
   );
-}
-
-/** The filter shows before its apps are known, and stays the same element when they come. */
-function useApps(initial: Initial): readonly InboxApp[] | undefined {
-  const [apps, setApps] = useState<readonly InboxApp[]>();
-  useEffect(() => {
-    let isWanted = true;
-    void initial.then((start) => {
-      if (isWanted && start) setApps(start.apps);
-    });
-    return () => void (isWanted = false);
-  }, [initial]);
-  return apps;
 }
 
 /** "Clear filters" goes away when it is pressed. Only one form of the filters shows and can take the focus. */

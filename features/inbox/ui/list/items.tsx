@@ -47,7 +47,10 @@ export function Items({
   const view = useRows({ ids, listRef, loadRowWindow, isWaiting: isSearching });
   const { RowWindow, windowProps } = view;
   useSteadyRows(listRef, ids);
-  const focus = useListFocus({ listRef, ids, keep: view.setFocusedId });
+  const focus = useListFocus({
+    ...{ listRef, ids, hasMore, isLoadingMore, hasMoreFailed },
+    keep: view.setFocusedId,
+  });
   const { onDismiss, onRestore, leaving } = useDismissals();
 
   const reportOpened = useCallback(
@@ -111,6 +114,7 @@ export function Items({
             focus.beforeMore();
             onMore();
           }}
+          onFocus={focus.onMoreFocus}
           onBlur={focus.onMoreBlur}
           className="mt-4 max-md:h-(--density-control-lg) max-md:w-full"
         >

@@ -32,6 +32,20 @@ export function putRowAt(row: Element, top: number): void {
   if (Math.abs(move) >= SMALLEST_MOVE) window.scrollBy({ top: move, behavior: "instant" });
 }
 
+/** Scrolls so that the row with this number, which is not in the page, is about at this place of the window. */
+export function scrollTowards(list: Element, index: number, top: number): void {
+  const placed = rowsOf(list).map((row) => ({
+    index: Number(row.dataset.index),
+    place: row.getBoundingClientRect(),
+  }));
+  const distanceOf = (row: { index: number }) => Math.abs(row.index - index);
+  const [nearest] = placed.toSorted((one, other) => distanceOf(one) - distanceOf(other));
+  if (!nearest) return;
+  const height = placed.reduce((sum, { place }) => sum + place.height, 0) / placed.length;
+  const guess = nearest.place.top + (index - nearest.index) * height;
+  window.scrollBy({ top: guess - top, behavior: "instant" });
+}
+
 /** Its title is the first link, unless the item has no address on GitHub. */
 export const focusRow = (row: Element | undefined) =>
   row?.querySelector<HTMLElement>("a, button")?.focus();

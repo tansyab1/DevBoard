@@ -27,36 +27,37 @@ const FIRST_SYNC_QUERY = `query FirstSync($owner: String!, $name: String!, $owne
 }`;
 const fields = defaultBranchFields.and(openItemsFields);
 
+const GATEWAY_TIMEOUT = 504;
+
 /**
- * What can come from the size of the query: too many resources, an answer that lacks a part, or GitHub's time
- * limit, which gives a `502` or a `504`. Smaller queries can still work then.
+ * What can come from the size of the query: too many resources, an answer that lacks a part, or no answer in
+ * time. Smaller queries can still work then.
  */
 const TOO_HEAVY: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
   "graphql_errors",
   "invalid_response",
-  "server_error",
   "timeout",
 ]);
 
-/** `null` if the query was too heavy. It has one attempt, because the smaller queries are the next one. */
+/**
+ * `null` if the query was too heavy. The gateway has retried it before, and has asked whether GitHub has an
+ * outage, where ADR-0005 wants that: a `504` can mean both.
+ */
 async function readTogether(
   gateway: GithubGateway,
   options: ActivityOptions,
 ): Promise<z.infer<typeof fields> | null> {
   try {
-    return await queryRepository(
-      gateway,
-      { ...options, mayRetry: false },
-      {
-        operation: "FirstSync",
-        query: FIRST_SYNC_QUERY,
-        variables: { ownerLogin: options.owner.login },
-        cost: 1,
-        fields,
-      },
-    );
+    return await queryRepository(gateway, options, {
+      operation: "FirstSync",
+      query: FIRST_SYNC_QUERY,
+      variables: { ownerLogin: options.owner.login },
+      cost: 1,
+      fields,
+    });
   } catch (error) {
-    if (error instanceof GatewayError && TOO_HEAVY.has(error.code)) return null;
+    if (!(error instanceof GatewayError)) throw error;
+    if (TOO_HEAVY.has(error.code) || error.status === GATEWAY_TIMEOUT) return null;
     throw error;
   }
 }

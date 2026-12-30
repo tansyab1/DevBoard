@@ -31,9 +31,12 @@ const IDS = Array.from({ length: 200 }, (_, index) => `id-${index}`);
 
 const estimate = () => 53;
 
-function List() {
+function List({ gap }: { gap?: number }) {
   const listRef = useRef<HTMLUListElement>(null);
-  const { rows, after, measure } = useRowWindow({ ids: IDS, estimate, listRef, top: 300 });
+  const { rows, after, measure } = useRowWindow({
+    ...{ ids: IDS, estimate, listRef, top: 300 },
+    ...(gap !== undefined && { gap }),
+  });
   return (
     <main>
       <ul ref={listRef} data-after={after}>
@@ -222,5 +225,22 @@ describe("useRowWindow", () => {
 
     expect(Number(find("ol").dataset.rows)).toBeGreaterThan(5);
     expect(resized.size).toBe(0);
+  });
+
+  it("counts the gaps between the rows, and leaves the one beside each row to the style", () => {
+    const { rerender } = render(<List gap={12} />);
+    scroll(300 + 100 * 65);
+
+    // With 53 px and no gap this place would belong to row 122.
+    expect(firstIndex()).toBe(95);
+    // 89 rows are left out behind the first 6, each with the gap after it.
+    expect(firstInWindow()).toHaveAttribute("data-before", String(89 * 65));
+    expect(row(96)).toHaveAttribute("data-before", "0");
+    expect(list()).toHaveAttribute("data-after", "0");
+
+    rerender(<List />);
+    scroll(300 + 100 * 53);
+    expect(firstIndex()).toBe(95);
+    expect(firstInWindow()).toHaveAttribute("data-before", String(89 * 53));
   });
 });

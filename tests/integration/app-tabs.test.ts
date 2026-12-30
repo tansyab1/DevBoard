@@ -29,13 +29,33 @@ import { insertRows, signInOwner, writeRows } from "@/tests/factories/write";
 import { setupPostgres } from "./support/postgres";
 import { APP_URL, captureLog, newClient, OWNER, OWNER_ID, stubWebSettings } from "./support/web";
 
-const { getWebDatabase, pageHeaders } = vi.hoisted(() => ({
+const { getWebDatabase, pageHeaders, answers } = vi.hoisted(() => ({
+  /** What `cache()` keeps for one page. */
+  answers: [] as { readonly call: readonly unknown[]; readonly answer: unknown }[],
   getWebDatabase: vi.fn<() => Database>(),
   pageHeaders: vi.fn<() => Promise<Headers>>(),
 }));
 vi.mock("@/platform/db", async (importOriginal) => ({
   ...(await importOriginal<typeof DatabaseModule>()),
   getWebDatabase,
+}));
+// Outside a server render of Next.js, `cache()` keeps nothing. This one compares as React does.
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  cache:
+    (read: (...values: unknown[]) => unknown) =>
+    (...values: unknown[]) => {
+      const call = [read, ...values];
+      const known = answers.find(
+        (kept) =>
+          kept.call.length === call.length &&
+          kept.call.every((value, index) => Object.is(value, call[index])),
+      );
+      if (known) return known.answer;
+      const answer = read(...values);
+      answers.push({ call, answer });
+      return answer;
+    },
 }));
 vi.mock("next/headers", () => ({ headers: pageHeaders }));
 vi.mock("next/navigation", async (importOriginal) => ({
@@ -82,6 +102,7 @@ let make: ReturnType<typeof createFactories>;
 let lines: Record<string, unknown>[];
 
 beforeEach(async () => {
+  answers.length = 0;
   stubWebSettings();
   lines = captureLog();
   const log = logger.child({});
@@ -111,6 +132,7 @@ const propsOf = (address: string) => {
 
 /** What the browser gets of a tab, and what was thrown for it. */
 async function open(tab: Tab, address = "octo-labs/trail.notes") {
+  answers.length = 0;
   const thrown: unknown[] = [];
   const page = await PAGES[tab].default(propsOf(address));
   const { appDetail, common } = CATALOGUE;
@@ -145,6 +167,19 @@ describe.each(TABS)("the tab %s", (tab, slots) => {
         app: { id, owner: "Octo-Labs", name: "Trail.Notes" },
       });
     });
+  });
+
+  test("one query reads the app for the title and all parts of a page", async () => {
+    await storeApp();
+    for (const slot of slots) vi.mocked(slot).mockResolvedValue("there");
+    const query = vi.spyOn(Client.prototype, "query");
+    await open(tab);
+    await PAGES[tab].generateMetadata(propsOf("octo-labs/trail.notes"));
+    const asked = query.mock.calls.filter(([call]) =>
+      JSON.stringify(call).includes('from \\"apps'),
+    );
+    query.mockRestore();
+    expect(asked).toHaveLength(1);
   });
 
   test("a hidden app and one that never was say the same, and no slot is asked", async () => {

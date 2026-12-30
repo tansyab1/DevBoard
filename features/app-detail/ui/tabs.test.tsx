@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { lazy, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -141,6 +141,60 @@ describe("the tabs of an app (R-017)", () => {
 
     act(() => address.go(APP));
     expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("each tab is a link to its own address", () => {
+    show(`${APP}/releases`);
+    expect(screen.getAllByRole("tab").map((each) => each.getAttribute("href"))).toEqual([
+      APP,
+      `${APP}/releases`,
+      `${APP}/community`,
+      `${APP}/trends`,
+    ]);
+    for (const each of screen.getAllByRole("tab")) expect(each.tagName).toBe("A");
+  });
+
+  it.each([
+    ["Ctrl", { ctrlKey: true }],
+    ["Cmd", { metaKey: true }],
+    ["Shift", { shiftKey: true }],
+    ["Alt", { altKey: true }],
+    ["the middle button", { button: 1 }],
+  ])("a click with %s is left to the browser, and this page stays", (_name, values) => {
+    show();
+    const trends = tab("Trends");
+    const event = { bubbles: true, cancelable: true, ...values };
+    fireEvent(trends, new MouseEvent("mousedown", event));
+    const isLeft: boolean[] = [];
+    // The last one to hear of it. Here it also keeps jsdom from trying to open a page.
+    const last = (click: Event) => {
+      isLeft.push(!click.defaultPrevented);
+      click.preventDefault();
+    };
+    const type = "button" in values ? "auxclick" : "click";
+    window.addEventListener(type, last, { once: true });
+    fireEvent(trends, new MouseEvent(type, event));
+
+    expect(isLeft).toEqual([true]);
+    expect(address.pushed).toEqual([]);
+    expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+    expect(trends).not.toHaveFocus();
+  });
+
+  it("a click of a screen reader, without a press before it, opens the tab once", () => {
+    show();
+    const isDefault = fireEvent.click(tab("Trends"));
+    expect(isDefault).toBe(false);
+    expect(address.pushed).toEqual([[`${APP}/trends`, { scroll: false }]]);
+    expect(tab("Trends")).toHaveFocus();
+  });
+
+  it("Enter and Space on the open tab do nothing, and Space does not scroll", async () => {
+    show();
+    act(() => tab("Overview").focus());
+    expect(fireEvent.keyDown(tab("Overview"), { key: " " })).toBe(false);
+    await userEvent.keyboard("{Enter}");
+    expect(address.pushed).toEqual([]);
   });
 
   it("shows the new tab and its placeholder at once, and not the old panel", async () => {

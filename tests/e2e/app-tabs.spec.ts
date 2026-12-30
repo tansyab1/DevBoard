@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { answerVisits, changeApp, makeLong, removeApps, storeApps } from "./support/apps";
 import { expect, test } from "./support/test";
 import { expectNoOverflow } from "./support/widths";
@@ -83,6 +83,53 @@ test("Back goes one tab back for each click, and then to the overview", async ({
   await expectTab(page, "Overview", APP);
   await page.goBack();
   await expect(heading(page, "Overview")).toBeVisible();
+});
+
+for (const [name, options] of [
+  // Cmd on a Mac.
+  ["Ctrl or Cmd click", { modifiers: ["ControlOrMeta"] }],
+  ["a middle click", { button: "middle" }],
+] as const)
+  test(`${name} opens a tab of S3 in a new tab of the browser, and this page stays`, async ({
+    page,
+    context,
+    stack,
+  }) => {
+    await storeApps(stack, 2);
+    await page.goto(APP);
+    await expect(heading(page, "app-2")).toBeVisible();
+    const before = await page.evaluate(() => history.length);
+
+    const [opened] = await Promise.all([
+      context.waitForEvent("page"),
+      tab(page, "Trends").click(options as Parameters<Locator["click"]>[0]),
+    ]);
+
+    await expect(opened).toHaveURL(new RegExp(`${APP}/trends$`));
+    await expect(opened.getByRole("tab", { selected: true })).toHaveText("Trends");
+    await expectTab(page, "Overview", APP);
+    expect(await page.evaluate(() => history.length)).toBe(before);
+    await opened.close();
+    // The guard and the tabs still work here.
+    await tab(page, "Releases").click();
+    await expectTab(page, "Releases", `${APP}/releases`);
+    await expect(tab(page, "Releases")).toBeFocused();
+    await page.goBack();
+    await expectTab(page, "Overview", APP);
+  });
+
+test("no tab of an app is fetched before somebody opens it", async ({ page, stack }) => {
+  await storeApps(stack, 2);
+  const fetched: string[] = [];
+  page.on("request", (request) => {
+    if (/\/(releases|community|trends)/.test(new URL(request.url()).pathname))
+      fetched.push(request.url());
+  });
+  await page.goto(APP, { waitUntil: "networkidle" });
+  await tab(page, "Trends").hover();
+  await tab(page, "Overview").focus();
+  await page.waitForLoadState("networkidle");
+  expect(fetched).toEqual([]);
 });
 
 test("an unknown tab is no page, and says the same for every app", async ({ page, stack }) => {

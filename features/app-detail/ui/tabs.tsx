@@ -41,16 +41,18 @@ export function AppTabs({ children }: { children: ReactNode }) {
     if (!isMoving) target.current = open;
   }, [isMoving, open]);
 
+  const app = parts.slice(0, 4).join("/");
+  const addressOf = (tab: AppTab) => (tab === "overview" ? app : `${app}/${tab}`);
+
   const go = (tab: AppTab) => {
     if (tab === target.current) return;
     target.current = tab;
     const top = root.current?.getBoundingClientRect().top ?? 0;
     // The list sticks to the top bar. The new panel would start somewhere in its middle.
     if (top < (list.current?.getBoundingClientRect().top ?? 0)) root.current?.scrollIntoView();
-    const app = parts.slice(0, 4).join("/");
     move(() => {
       choose(tab);
-      router.push(tab === "overview" ? app : `${app}/${tab}`, { scroll: false });
+      router.push(addressOf(tab), { scroll: false });
     });
   };
 
@@ -62,7 +64,8 @@ export function AppTabs({ children }: { children: ReactNode }) {
         className="sticky top-(--shell-top-bar-height) z-(--z-sticky) bg-background"
       >
         {TABS.map((tab) => (
-          <TabsTrigger key={tab} value={tab}>
+          // Not a `Link`, which would fetch pages that nobody has asked for.
+          <TabsTrigger key={tab} value={tab} href={addressOf(tab)}>
             {t(tab)}
           </TabsTrigger>
         ))}

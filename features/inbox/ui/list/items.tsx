@@ -1,9 +1,10 @@
-import { type ComponentType, type RefObject, useCallback, useMemo, useRef } from "react";
+import { type ComponentType, type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { InboxItem, type InboxItemData } from "@/components/devboard/inbox-item";
 import { Button } from "@/components/ui/button";
 import { callApi } from "@/platform/http/client";
 import { useDismissals } from "../slots/dismiss";
+import { LoadFailure } from "../states/load-failure";
 import { useListFocus } from "./use-list-focus";
 import { type LoadRowWindow, useRows } from "./use-rows";
 import { useSavedPlace } from "./use-saved-place";
@@ -22,7 +23,8 @@ export interface ItemsProps extends ListParts {
   isLoadingMore: boolean;
   /** The further page that was asked for last did not come. */
   hasMoreFailed: boolean;
-  onMore: () => void;
+  /** Whether it has come. */
+  onMore: () => Promise<boolean>;
 }
 
 /** What waits, longest first. The rows are the same elements in a short list and in a long one. */
@@ -40,9 +42,19 @@ export function Items({
   const ids = useMemo(() => items.map(({ id }) => id), [items]);
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
 
+  /** Stays until the next try. The list itself can load again meanwhile. */
+  const [showsFailure, setShowsFailure] = useState(false);
+  const loadMore = async () => setShowsFailure(!(await onMore()));
+
   const isSearching = useSavedPlace({
-    ...{ listRef, ids, hasMore, isLoading: isLoadingMore, hasFailed: hasMoreFailed },
-    loadMore: onMore,
+    ...{
+      listRef,
+      ids,
+      hasMore,
+      isLoading: isLoadingMore,
+      hasFailed: hasMoreFailed || showsFailure,
+    },
+    loadMore: () => void loadMore(),
   });
   const view = useRows({ ids, listRef, loadRowWindow, isWaiting: isSearching });
   const { RowWindow, windowProps } = view;
@@ -107,19 +119,29 @@ export function Items({
       {RowWindow && windowProps && <RowWindow key={view.windowKey} {...windowProps} />}
       <ScrollAnchor listRef={listRef} isOn={!RowWindow} />
       {hasMore && (
-        <Button
-          variant="outline"
-          loading={isLoadingMore}
-          onClick={() => {
-            focus.beforeMore();
-            onMore();
-          }}
-          onFocus={focus.onMoreFocus}
-          onBlur={focus.onMoreBlur}
-          className="mt-4 max-md:h-(--density-control-lg) max-md:w-full"
-        >
-          {t("loadMore")}
-        </Button>
+        <div className="mt-4 flex flex-col items-start gap-4" {...focus.more}>
+          {showsFailure && (
+            <LoadFailure
+              isRetrying={isLoadingMore}
+              onRetry={() => {
+                focus.beforeMore();
+                void loadMore();
+              }}
+            />
+          )}
+          <Button
+            variant="outline"
+            loading={isLoadingMore}
+            onClick={() => {
+              focus.beforeMore();
+              setShowsFailure(false);
+              void loadMore();
+            }}
+            className="max-md:h-(--density-control-lg) max-md:w-full"
+          >
+            {t("loadMore")}
+          </Button>
+        </div>
       )}
     </>
   );

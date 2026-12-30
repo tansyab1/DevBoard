@@ -12,6 +12,7 @@ import {
 import { answerVisits } from "./support/apps";
 import { expect, test } from "./support/test";
 import { expectNoOverflow } from "./support/widths";
+import { expectNoAxeViolations } from "@/tests/a11y/support/axe";
 
 test.use({ app: "signed-in" });
 
@@ -387,6 +388,36 @@ test("an old list stays below the message while it cannot load, and Retry brings
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(rows(page)).toHaveCount(4);
   await expect(alert).toHaveCount(0);
+});
+
+test("the message of a failed 'Load more' shows beside the button, and stays while the list reloads", async ({
+  page,
+  stack,
+}) => {
+  await storeInbox(stack, 60);
+  await page.clock.install();
+  await page.goto("/inbox");
+  await page.route(/inbox-items\?.*cursor=/, (route) => route.abort());
+  await loadMore(page).click();
+  const alert = main(page).getByRole("alert");
+  await expect(async () => {
+    await page.clock.fastForward(10_000);
+    await expect(alert).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect(alert).toBeInViewport();
+  await expect(loadMore(page)).toBeInViewport();
+  await expectNoAxeViolations(page);
+
+  const reload = page.waitForResponse(/api\/v1\/inbox-items/);
+  await nextMinute(page);
+  await reload;
+  await expect(alert).toBeInViewport();
+
+  await page.unroute(/inbox-items\?.*cursor=/);
+  await alert.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("link", { name: "Item 51 that" })).toBeFocused();
+  await expect(alert).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(60);
 });
 
 test("All caught up, but not while an app was never synced", async ({ page, stack }) => {

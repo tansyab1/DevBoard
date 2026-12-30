@@ -2,6 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLayoutEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { callApi } from "@/platform/http/client";
 import type { InboxPage } from "./list/inbox-query";
 import type { RowWindowProps } from "./list/use-rows";
 import {
@@ -199,17 +200,23 @@ describe("an item leaves", () => {
 
 it("the page is the reader's again after rows have left", async () => {
   const client = newClient();
-  await show(startOf(pageOf(itemsOf(20))), { client });
+  // With another count, the list would show a second time at once.
+  const meta = { total: 62, nextCursor: "next" };
+  await show(startOf(pageOf(itemsOf(20), meta)), { client });
   scrollPage(LIST_TOP + 9 * ROW);
-  answer(() => pageOf(itemsOf(18, 3)));
+  answer(() => pageOf(itemsOf(20, 3), meta));
   await act(() => client.invalidateQueries());
-  expect(await screen.findByText("18 items")).toBeVisible();
+  await waitFor(() => expect(document.querySelector("[data-item=item-22]")).not.toBeNull());
   expect(window.scrollY).toBe(LIST_TOP + 7 * ROW);
   await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
 
   scrollPage(LIST_TOP + 3 * ROW);
   // The list shows again, with the same rows.
-  act(() => title(15).focus());
+  vi.mocked(callApi).mockReturnValue(new Promise(() => undefined));
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Load more" })).toHaveAttribute("aria-busy", "true"),
+  );
   expect(window.scrollY).toBe(LIST_TOP + 3 * ROW);
 });
 

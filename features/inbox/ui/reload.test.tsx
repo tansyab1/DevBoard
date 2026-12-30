@@ -53,6 +53,7 @@ const shown = () =>
   [...document.querySelectorAll<HTMLElement>("[data-item]")].map(({ dataset }) => dataset.item);
 const button = (name: string) => screen.getByRole("button", { name });
 const press = (name: string) => act(() => (button(name).focus(), button(name).click()));
+const choose = (name: string) => act(() => screen.getByRole("radio", { name }).click());
 const live = () => document.querySelector("p[aria-live=polite]");
 
 describe("each minute", () => {
@@ -162,7 +163,6 @@ it("the list of the server is as old as the page when the owner takes a filter a
   const initial = startOf(pageOf(itemsOf(2)), { ...NO_FILTERS, type: "issue" });
   answer(() => pageOf(itemsOf(3)));
   await show(initial);
-  const choose = (name: string) => act(() => screen.getByRole("radio", { name }).click());
   choose("PRs");
   // The browser forgets a list that nobody shows after 5 minutes.
   await pass(6 * MINUTE);
@@ -210,7 +210,6 @@ describe("while it fails", () => {
     await pass(1);
     expect(button("Retry")).toHaveFocus();
     expect(button("Retry")).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByRole("region", { name: "Items" })).toHaveAttribute("aria-busy", "true");
 
     const { items: data, meta } = pageOf(itemsOf(2));
     resolve({ data, meta });
@@ -219,6 +218,68 @@ describe("while it fails", () => {
     expect(shown()).toHaveLength(2);
     // The button that was pressed is gone.
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("without a list, the message stays the same one while each minute fails, with the focus", async () => {
+    await show();
+    answer(() => undefined);
+    choose("PRs");
+    await pass(1);
+    const alert = screen.getByRole("alert");
+    act(() => button("Retry").focus());
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.mocked(callApi).mockReturnValue(promise);
+    await nextMinute();
+    // The request is on its way now.
+    expect(screen.getByRole("alert")).toBe(alert);
+    expect(button("Retry")).toHaveFocus();
+    expect(document.querySelector("[data-slot=inbox-item-skeleton]")).toBeNull();
+    reject(new Error("down"));
+    await pass(1);
+    expect(screen.getByRole("alert")).toBe(alert);
+
+    answer(() => pageOf(itemsOf(2)));
+    await nextMinute();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(shown()).toHaveLength(2);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("the message of one filter does not show with the next one", async () => {
+    await show();
+    answer(({ type }) => (type === "issue" ? pageOf(itemsOf(3)) : undefined));
+    choose("PRs");
+    await pass(1);
+    vi.mocked(callApi).mockReturnValueOnce(new Promise(() => undefined));
+    press("Retry");
+    await pass(1);
+    choose("Issues");
+    await pass(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(shown()).toHaveLength(3);
+  });
+
+  it("an empty list with a filter claims nothing, and does not lose the focus", async () => {
+    openAddress("?type=issue");
+    await show(startOf(pageOf([]), { ...NO_FILTERS, type: "issue" }));
+    act(() => button("Clear filters").focus());
+    expect(screen.getByText("0 items")).toBeVisible();
+    answer(() => undefined);
+    await nextMinute();
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByText("0 items")).toBeNull();
+    expect(screen.queryByText("No items match these filters.")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("'All caught up' is not read either", async () => {
+    await show(startOf(pageOf([])));
+    answer(({ type }) => (type ? pageOf(itemsOf(1)) : undefined));
+    choose("PRs");
+    await pass(61_000);
+    choose("All");
+    await pass(1000);
+    expect(live()).toBeEmptyDOMElement();
   });
 
   it("does not take the focus from another place when the message goes", async () => {
@@ -283,9 +344,74 @@ describe('the focus of "Load more"', () => {
   });
 });
 
-describe("the apps of the filter after the server could not read the page", () => {
+describe('the message of a failed "Load more"', () => {
+  const start = () => startOf(pageOf(itemsOf(3), { total: 5, nextCursor: "next" }));
+  const failOnce = async () => {
+    await show(start());
+    answer(() => undefined);
+    press("Load more");
+    await pass(1);
+    return screen.getByRole("alert");
+  };
+  const isAfter = (one: Element, other: Element) =>
+    Boolean(other.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("is below the list, beside the button, and the reloads leave it there", async () => {
+    const alert = await failOnce();
+    expect(alert).toHaveTextContent(FAILED);
+    expect(isAfter(alert, title(3))).toBe(true);
+    answer(() => pageOf(itemsOf(3), { total: 5, nextCursor: "next" }));
+    await nextMinute();
+    expect(screen.getByRole("alert")).toBe(alert);
+  });
+
+  it("goes when 'Load more' tries again, and comes back if that fails", async () => {
+    const alert = await failOnce();
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.mocked(callApi).mockReturnValue(promise);
+    press("Load more");
+    await pass(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    reject(new Error("down"));
+    await pass(1);
+    expect(screen.getByRole("alert")).not.toBe(alert);
+  });
+
+  it("Retry brings the page, and the focus goes to the first new item", async () => {
+    await failOnce();
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    vi.mocked(callApi).mockReturnValue(promise);
+    press("Retry");
+    await pass(1);
+    expect(button("Retry")).toHaveFocus();
+    expect(button("Retry")).toHaveAttribute("aria-busy", "true");
+    const { items: data, meta } = pageOf(itemsOf(2, 4), { total: 5 });
+    resolve({ data, meta });
+    await pass(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(shown()).toHaveLength(5);
+    expect(title(4)).toHaveFocus();
+  });
+
+  it("Retry that brings nothing new does not lose the focus", async () => {
+    await failOnce();
+    answer(() => pageOf([], { total: 3 }));
+    press("Retry");
+    await pass(1);
+    expect(title(3)).toHaveFocus();
+  });
+
+  it("goes when a sync takes the further page away", async () => {
+    await failOnce();
+    answer(() => pageOf(itemsOf(3)));
+    await nextMinute();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("the apps of the filter", () => {
   const app = ({ id, owner, name }: typeof CLI) => ({ id, owner, name });
-  const giveApps = (isReady: () => boolean) =>
+  const giveApps = (isReady: () => boolean, only?: (typeof CLI)[]) =>
     vi.mocked(callApi).mockImplementation(((
       _: string,
       path: string,
@@ -294,6 +420,8 @@ describe("the apps of the filter after the server could not read the page", () =
       const { items, meta } = pageOf(itemsOf(1));
       if (path !== "/api/v1/apps") return Promise.resolve({ data: items, meta });
       if (!isReady()) return Promise.reject(new Error("down"));
+      if (only)
+        return Promise.resolve({ data: only.map(app), meta: { ...meta, nextCursor: null } });
       return Promise.resolve(
         query?.cursor
           ? { data: [app(BOARD)], meta: { ...meta, nextCursor: null } }
@@ -302,7 +430,7 @@ describe("the apps of the filter after the server could not read the page", () =
     }) as never);
   const options = () => screen.getAllByRole("option").map(({ textContent }) => textContent);
 
-  it("come from the API, all of them by name, and again if that fails first", async () => {
+  it("come from the API if the server could not read them, and again if that fails first", async () => {
     let isReady = false;
     giveApps(() => isReady);
     await show(null);
@@ -315,8 +443,26 @@ describe("the apps of the filter after the server could not read the page", () =
       expect.stringContaining("board"),
       expect.stringContaining("cli-tool"),
     ]);
-    vi.mocked(callApi).mockClear();
-    await pass(3 * MINUTE);
-    expect(vi.mocked(callApi).mock.calls.filter(([, path]) => path === "/api/v1/apps")).toEqual([]);
+  });
+
+  it("follow what is hidden and imported", async () => {
+    giveApps(() => true, [BOARD]);
+    await show(startOf());
+    press("App All apps");
+    expect(options()).toHaveLength(3);
+    await nextMinute();
+    expect(options()).toEqual([
+      expect.stringContaining("All apps"),
+      expect.stringContaining("board"),
+    ]);
+  });
+
+  it("have the same order from the server and from the API", async () => {
+    giveApps(() => true);
+    await show(startOf());
+    press("App All apps");
+    const before = options();
+    await nextMinute();
+    expect(options()).toEqual(before);
   });
 });

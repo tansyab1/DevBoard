@@ -90,6 +90,19 @@ describe("the controls", () => {
     expect(window.location.search).toBe("");
   });
 
+  it.each(["c", "cli-tool"])(
+    "a text that arrives in one go finds the app too: %s",
+    async (text) => {
+      await show();
+      await userEvent.click(toolbar().getByRole("button", { name: "App All apps" }));
+      await userEvent.click(await screen.findByRole("combobox", { name: "Find an app" }));
+      await userEvent.paste(text);
+      expect(await screen.findByRole("option", { name: /cli-tool/, selected: true })).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+      expect(window.location.search).toBe(`?app=${CLI.id}`);
+    },
+  );
+
   it("marks the chosen app, and takes it back with 'All apps'", async () => {
     openAddress(`?app=${CLI.id}`);
     answer(() => pageOf());

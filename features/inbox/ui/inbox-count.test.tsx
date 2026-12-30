@@ -73,7 +73,7 @@ it.each(["?type=issue", "?dismissed=true"])(
   async (search) => {
     address.path = "/inbox";
     openAddress(search);
-    vi.mocked(callApi).mockReturnValue(new Promise(() => undefined) as never);
+    vi.mocked(callApi).mockReturnValue(new Promise(() => undefined));
     const client = newClient();
     const start = startOf(pageOf(itemsOf(2), { total: 15 }), parseFilters(search));
     const { container } = render(

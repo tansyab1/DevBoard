@@ -16,7 +16,7 @@ export const LONGEST_LOGIN = "Wilhelmina-Montgomery-Hammersmith-Woods";
 
 /**
  * Stores six apps and `count` items that wait: number 1 the longest, each for one hour less than the one before.
- * Every third is a pull request, every fourth of a first-time contributor, and the author of every ninth is gone.
+ * As on GitHub, their times have whole seconds. Every third is a pull request, every fourth of a first-time contributor, and the author of every ninth is gone.
  */
 export async function storeInbox(stack: RunningStack, count: number): Promise<void> {
   await storeApps(stack, APPS);
@@ -35,7 +35,7 @@ export async function storeInbox(stack: RunningStack, count: number): Promise<vo
        case n ${Object.entries(ODD_TITLES)
          .map(([n, title]) => `when ${n} then '${title.replaceAll("'", "''")}'`)
          .join(" ")} else 'Item ' || n || ' that waits for an answer' end,
-       'open', now() - (${count} + 1 - n) * interval '1 hour', now(),
+       'open', date_trunc('second', now()) - (${count} + 1 - n) * interval '1 hour', now(),
        'https://github.com/' || owner_login || '/' || name || '/issues/' || n,
        case when n % 9 <> 0 then ${FIRST_PERSON} + 1 + n % 8 end, n % 4 = 0
      from generate_series(1, ${count}) n

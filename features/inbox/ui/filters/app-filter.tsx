@@ -8,6 +8,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  matchScore,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -63,34 +64,46 @@ export function AppFilter({ apps, app, onChoose }: AppFilterProps) {
           </Button>
         </PopoverTrigger>
         <PopoverContent align="start" aria-label={t("app")} className="p-0">
-          <Command label={t("searchApps")}>
-            <CommandInput />
-            <CommandList label={t("app")}>
-              {apps && <CommandEmpty>{t("noApps")}</CommandEmpty>}
-              <Choice
-                value={ALL}
-                keywords={[t("allApps")]}
-                isChosen={app === undefined}
-                onSelect={() => choose(undefined)}
-              >
-                {t("allApps")}
-              </Choice>
-              {apps?.map(({ id: value, owner, name }) => (
-                <Choice
-                  key={value}
-                  value={value}
-                  keywords={[name, owner]}
-                  isChosen={value === app}
-                  onSelect={() => choose(value)}
-                >
-                  <bdi>{name}</bdi> <bdi className="text-xs text-muted-foreground">{owner}</bdi>
-                </Choice>
-              ))}
-            </CommandList>
-          </Command>
+          <Apps apps={apps} app={app} onChoose={choose} />
         </PopoverContent>
       </Popover>
     </div>
+  );
+}
+
+/**
+ * Filters by itself: `Command` alone leaves no option active when the text arrives in one go, as with the first
+ * letter, and then Enter does nothing.
+ */
+function Apps({ apps, app, onChoose }: AppFilterProps) {
+  const t = useTranslations("inbox.filters");
+  const [text, setText] = useState("");
+  const query = text.trim();
+  const all = { value: ALL, id: undefined, name: t("allApps"), owner: "" };
+  const found = [all, ...(apps ?? []).map((each) => ({ ...each, value: each.id }))]
+    .map((each) => ({ ...each, score: matchScore(`${each.name} ${each.owner}`, query) }))
+    .filter(({ score }) => query === "" || score > 0);
+  if (query !== "") found.sort((one, other) => other.score - one.score);
+
+  return (
+    <Command label={t("searchApps")} shouldFilter={false}>
+      <CommandInput value={text} onValueChange={setText} />
+      <CommandList label={t("app")}>
+        {apps && <CommandEmpty>{t("noApps")}</CommandEmpty>}
+        {found.map(({ value, id, name, owner }) => (
+          <Choice
+            key={value}
+            value={value}
+            keywords={[]}
+            isChosen={id === app}
+            onSelect={() => onChoose(id)}
+          >
+            <bdi>{name}</bdi>
+            {owner && <bdi className="text-xs text-muted-foreground"> {owner}</bdi>}
+          </Choice>
+        ))}
+      </CommandList>
+    </Command>
   );
 }
 

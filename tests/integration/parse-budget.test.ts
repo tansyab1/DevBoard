@@ -1,6 +1,7 @@
 import { asc } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { releases, repoDocuments } from "@/platform/db/schema";
+import { rateLimitState, releases, repoDocuments } from "@/platform/db/schema";
+import type { SanitisedHtml } from "@/lib/sanitised-html";
 import { JOBS } from "@/platform/jobs";
 import { renderMarkdown, RENDERER_VERSION, type MarkdownResult } from "@/platform/markdown";
 import type * as Thread from "@/platform/markdown/thread";
@@ -29,6 +30,8 @@ const FILES = [
   "docs/design/ux-spec.md",
 ] as const;
 const NOTES = 10;
+/** The next sync is a full pass. */
+const FULL = { lastFullSyncAt: ago(2 * DAY) };
 /** The limit of a parse, and the end of its process. */
 const SLOW_MS = 5_050;
 /** So many slow texts begin within 60 seconds. */
@@ -45,7 +48,7 @@ beforeEach(async () => {
   parse.mockReset().mockImplementation((source) => {
     if (!source.startsWith("slow")) {
       now += 10;
-      return Promise.resolve({ ok: true, html: `<p>${source}</p>` } as MarkdownResult);
+      return Promise.resolve({ ok: true, html: `<p>${source}</p>` as SanitisedHtml });
     }
     now += slowMs;
     return Promise.resolve({ ok: false, code: "too_slow" });
@@ -205,11 +208,7 @@ test("no text is skipped twice in a row, although every text changes before ever
       (index) => `slow note-${index} ${round}`,
     );
     // A full pass, because GitHub shows no second push within one second.
-    tried.push(
-      (await sync(0, { lastFullSyncAt: ago(2 * DAY) })).map((source) =>
-        source.replace(/ \d+$/, ""),
-      ),
-    );
+    tried.push((await sync(0, FULL)).map((source) => source.replace(/ \d+$/, "")));
   }
   const all = [...FILES.map((path) => `slow ${path}`)].concat(
     Array.from({ length: NOTES }, (_, index) => `slow note-${index}`),
@@ -265,7 +264,8 @@ test("a skipped text keeps the HTML of an older pipeline until its turn", async 
 
   // Also with a new list, of which only the first note is another one.
   push(null, (index) => (index === 0 ? "new" : `slow ${index}`));
-  // The new one takes no time worth counting.
+  // The new one takes no time worth counting. Without the lot, it comes first.
+  vi.spyOn(Math, "random").mockReturnValue(0);
   expect(await sync()).toHaveLength(IN_BUDGET + 1);
 
   const kept = (await notesNow()).filter(({ html }) => html === "<p>old</p>");
@@ -297,7 +297,7 @@ describe("files that are left, on a machine that needs 20 seconds to end a parse
 
   test.each([
     ["nobody pushed", {}],
-    ["all files are read again", { lastFullSyncAt: ago(2 * DAY) }],
+    ["all files are read again", FULL],
   ])("known ones keep the HTML of an older pipeline when %s", async (_name, due) => {
     await sync();
     await world.owner.update(repoDocuments).set(OLD);
@@ -306,6 +306,161 @@ describe("files that are left, on a machine that needs 20 seconds to end a parse
     const files = await left();
     expect(files).toHaveLength(FILES.length - 3);
     for (const { path, ...file } of files) expect(file).toEqual({ source: `slow ${path}`, ...OLD });
+  });
+});
+
+describe("texts that all change before every sync, on a loaded machine", () => {
+  const everything = (round: number) => {
+    push(
+      (path) => `slow ${path} ${round}`,
+      (index) => `slow note-${index} ${round}`,
+    );
+    return sync(0, FULL);
+  };
+  const names = (sources: readonly string[]) => sources.map((text) => text.split(" ")[1]);
+
+  test("files that were left come first, although they are other texts now", async () => {
+    slowMs = 20_000;
+    const first = names(await everything(0));
+    const second = names(await everything(1));
+    expect(first).toHaveLength(3);
+    expect([...first, ...second].toSorted()).toEqual(FILES.toSorted());
+  });
+
+  test("each file and each note has its turn, although there is time for five of them", async () => {
+    slowMs = 12_000;
+    // The order of the lot is the same in every run of this test.
+    let seed = 1;
+    vi.spyOn(Math, "random").mockImplementation(
+      () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647,
+    );
+    const tried = new Set<string | undefined>();
+    for (let round = 0; round < 16; round += 1) {
+      // So many full passes in one minute are more than GitHub allows.
+      await world.owner.update(rateLimitState).set({ used: 0, refilledAt: ago(HOUR) });
+      const sources = await everything(round);
+      expect(sources).toHaveLength(5);
+      for (const name of names(sources)) tried.add(name);
+    }
+    const all = [...FILES, ...Array.from({ length: NOTES }, (_, index) => `note-${index}`)];
+    expect(all.filter((name) => !tried.has(name))).toEqual([]);
+  });
+});
+
+test("a changed file never keeps the HTML of its old text, also when there is no time for it", async () => {
+  push((path) => `fine ${path}`, null);
+  await sync();
+  slowMs = 20_000;
+  push((path) => `slow ${path}`, null);
+  await sync(0, FULL);
+
+  const left = (await documentsNow()).filter(({ warningCode }) => warningCode === null);
+  expect(left).toHaveLength(FILES.length - 3);
+  for (const { path, ...file } of left)
+    expect(file).toEqual({ source: `slow ${path}`, ...NOT_PARSED });
+});
+
+describe("a text whose parse failed", () => {
+  const failing = (result: MarkdownResult) => parse.mockResolvedValue(result);
+  const both = async () => [...(await documentsNow()), ...(await notesNow())];
+  const TEXTS = ["file", "note"];
+  beforeEach(() => {
+    world.content({
+      files: { "ROADMAP.md": "file" },
+      commits: 1,
+      releases: [{ tag: "v1", body: "note" }],
+    });
+  });
+
+  test("because no process could start is tried again by the next sync", async () => {
+    failing({ ok: false, code: "failed", isUntried: true });
+    expect(await sync()).toEqual(TEXTS);
+    for (const text of await both()) {
+      expect(text).toMatchObject({ html: null, rendererVersion: null, warningCode: "failed" });
+    }
+
+    failing({ ok: true, html: "<p>now</p>" as SanitisedHtml });
+    expect(await sync()).toEqual(TEXTS);
+    for (const text of await both()) {
+      expect(text).toMatchObject({ html: "<p>now</p>", warningCode: null });
+    }
+    expect(await sync()).toEqual([]);
+  });
+
+  test.each(["too_slow", "failed"] as const)(
+    "with the code %s rests until the full pass of the day, which tries it once",
+    async (code) => {
+      failing({ ok: false, code });
+      expect(await sync()).toEqual(TEXTS);
+      expect(await sync()).toEqual([]);
+      expect(await sync(0, FULL)).toEqual(TEXTS);
+      expect(await sync()).toEqual([]);
+
+      failing({ ok: true, html: "<p>now</p>" as SanitisedHtml });
+      expect(await sync(0, FULL)).toEqual(TEXTS);
+      for (const text of await both()) {
+        expect(text).toMatchObject({ html: "<p>now</p>", warningCode: null });
+      }
+      // What is well is not parsed again, also in a full pass.
+      expect(await sync(0, FULL)).toEqual([]);
+    },
+  );
+});
+
+test("the new try of a full pass comes after the texts without a result, and keeps the old one without time", async () => {
+  push((path) => `slow ${path}`, null);
+  await sync();
+  const newest = FILES.at(-1) ?? "";
+  push(
+    (path) => (path === newest ? "slow new" : `slow ${path}`),
+    (index) => `slow note ${index}`,
+  );
+  slowMs = 12_000;
+  expect((await sync(0, FULL))[0]).toBe("slow new");
+  for (const file of await documentsNow()) expect(file).toMatchObject(TOO_SLOW);
+
+  // The next one goes on with the notes, although it is a full pass too.
+  for (const source of await sync(0, FULL)) expect(source).toMatch(/^slow note/);
+});
+
+describe("after a rename", () => {
+  const rename = (name: string) =>
+    world.control.updateRepository({ id: world.repositoryOf(), name });
+  /** The name in the links of each text that was parsed since the last call. */
+  const linkedTo = () =>
+    parse.mock.calls.map((call) => (call as unknown as [string, { repo: string }])[1].repo);
+  beforeEach(async () => {
+    push(
+      (path) => path,
+      (index) => `note ${index}`,
+    );
+    await sync();
+  });
+
+  test.each([
+    ["the list of releases is the same", () => {}],
+    ["it is a new one", () => push(null, (index) => (index === 0 ? "new" : `note ${index}`))],
+  ])("the links of all texts lead to the new name when %s", async (_name, change) => {
+    rename("renamed");
+    change();
+    await world.makeDue();
+    await world.run(SCHEDULED);
+
+    expect(linkedTo()).toEqual(Array.from({ length: FILES.length + NOTES }, () => "renamed"));
+    parsed();
+    expect(await sync()).toEqual([]);
+  });
+
+  test("a text without time for it does not keep the old links", async () => {
+    rename("renamed");
+    parse.mockImplementation(() => {
+      now += 12_000;
+      return Promise.resolve({ ok: true, html: "<p>renamed</p>" as SanitisedHtml });
+    });
+    expect(await sync()).toHaveLength(5);
+    const html = [...(await documentsNow()), ...(await notesNow())].map((text) => text.html);
+    expect(html.filter((one) => one === null)).toHaveLength(FILES.length + NOTES - 5);
+    expect(html.filter((one) => one !== null && one !== "<p>renamed</p>")).toEqual([]);
   });
 });
 

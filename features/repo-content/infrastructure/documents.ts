@@ -18,10 +18,13 @@ import {
 } from "@/platform/github/graphql/repository";
 import { readBlob } from "@/platform/github/reads";
 import {
+  inTurn,
+  isSettled,
   MAX_SOURCE_BYTES,
   renderMarkdown,
   RENDERER_VERSION,
   SAFE_SINCE_VERSION,
+  wasLeft,
   type MarkdownWarning,
   type ParseBudget,
   type RepositoryFile,
@@ -49,6 +52,8 @@ export interface PreparedDocuments {
   readonly remade?: readonly (Processed & Pick<Row, "path" | "blobSha">)[];
   /** New HTML for the notes of stored releases. It is written only if the notes are still these. */
   readonly notes?: readonly (Rendered & { readonly releaseId: number; readonly source: string })[];
+  /** The HTML of every file was made anew, although its SHA and its version are the same. */
+  readonly isMoved?: boolean;
 }
 
 export interface PrepareOptions extends RepositoryOptions {
@@ -59,6 +64,13 @@ export interface PrepareOptions extends RepositoryOptions {
   readonly budget?: ParseBudget;
   /** The store gets the releases anew, and makes the HTML of their notes. */
   readonly hasNewReleases?: boolean;
+  /** Tries texts again whose parse failed. */
+  readonly isFullPass?: boolean;
+  /**
+   * The repository has another owner or name than at the last sync, so the links in all stored HTML are old. Then
+   * `branch` is there, because the repository has changed.
+   */
+  readonly isMoved?: boolean;
 }
 
 const isMarkdown = (path: string): boolean => path.endsWith(".md");
@@ -139,7 +151,7 @@ export async function prepareDocuments(
     : { documents: [], remade: await remakeStoredFiles(db, options) };
   // The files come first, because more of the app page depends on them.
   const notes = options.hasNewReleases ? [] : await renderStoredNotes(db, options);
-  return { appId, ...files, notes };
+  return { appId, ...files, notes, isMoved: options.isMoved ?? false };
 }
 
 async function prepareFiles(
@@ -158,15 +170,21 @@ async function prepareFiles(
     if (file === null) continue;
     const row = stored.get(path);
     const known = row?.blobSha === file.sha ? row : undefined;
-    const settled = settledFile(path, file, known);
+    const settled = settledFile(path, file, known, options);
     if (settled) documents.push(settled);
     else open.push({ path, file, known });
   }
+  // Those of an app whose files all change before every sync could take all the time, and its notes never have a turn.
+  const notesWait = await hasLeftNotes(db, options.appId);
   const texts = await readTexts(gateway, options, open);
   // One after the other, because each Markdown file is rendered in a process of its own.
-  for (const { path, file, known, text } of texts) {
-    const processed = await processText(text, options, { path, ref });
-    const made = processed ?? leftOver(text, known);
+  const storedOf = ({ path }: OpenFile) => (isMarkdown(path) ? stored.get(path) : undefined);
+  const inOrder = inTurn(texts, storedOf, ({ known }) => !!known?.warningCode);
+  for (const one of inOrder) {
+    const { path, file, known, text } = one;
+    const mustWait = notesWait && isMarkdown(path) && !wasLeft(storedOf(one));
+    const processed = mustWait ? null : await processText(text, options, { path, ref });
+    const made = processed ?? leftOver(text, options.isMoved ? undefined : known);
     documents.push({ ...made, path, blobSha: file.sha, byteSize: file.byteSize });
   }
   return { documents, gone: KNOWN_PATHS.filter((path) => files[path] === null) };
@@ -180,15 +198,35 @@ interface OpenFile {
   readonly known: Row | undefined;
 }
 
+async function hasLeftNotes(db: Database, appId: string): Promise<boolean> {
+  const { notesSource, rendererVersion } = releases;
+  const isLeft = and(
+    eq(releases.appId, appId),
+    isNotNull(notesSource),
+    isOutdated(rendererVersion),
+  );
+  return (await db.$count(releases, isLeft)) > 0;
+}
+
+const NOT_PARSED = { html: null, rendererVersion: null, warningCode: null };
 /** A text that nobody has parsed yet. What an older pipeline has made of the same text stays until then. */
 const leftOver = ({ source }: Text, known: Row | undefined): Processed =>
-  known && isWhole(known)
-    ? known
-    : { source, html: null, rendererVersion: null, warningCode: null };
+  known && isWhole(known) ? known : { source, ...NOT_PARSED };
 
 /** What is stored of a file that needs no text, or `null` if it needs one. */
-function settledFile(path: KnownPath, file: KnownFile, known: Row | undefined): StoredFile | null {
-  if (file.isText) return known && isDone(known, versionOf(path)) ? known : null;
+function settledFile(
+  path: KnownPath,
+  file: KnownFile,
+  known: Row | undefined,
+  { isFullPass = false, isMoved = false }: PrepareOptions,
+): StoredFile | null {
+  if (file.isText) {
+    const isOpen =
+      isMarkdown(path) &&
+      typeof known?.source === "string" &&
+      (isMoved || !isSettled(known, isFullPass));
+    return known && !isOpen && isDone(known, versionOf(path)) ? known : null;
+  }
   // A link is never followed. No approved text names it or a binary file, so it cannot be processed.
   const warningCode = file.byteSize > MAX_SOURCE_BYTES ? "too_large" : "failed";
   const nothing = { source: null, html: null, rendererVersion: null };
@@ -314,7 +352,7 @@ async function download(
   }
 }
 
-/** `null` if the budget is spent. The version is kept for a failure too, so that only another version tries again. */
+/** `null` if the budget is spent. The version is kept for a failure too, see `isSettled()`. */
 async function render(
   source: string,
   { repository: { owner, name }, signal, budget }: PrepareOptions,
@@ -324,7 +362,7 @@ async function render(
   if (!result) return null;
   return {
     html: result.ok ? result.html : null,
-    rendererVersion: RENDERER_VERSION,
+    rendererVersion: !result.ok && result.isUntried ? null : RENDERER_VERSION,
     warningCode: result.ok ? null : result.code,
   };
 }
@@ -366,12 +404,19 @@ async function renderStoredNotes(
   const rows = await db
     .select({ releaseId: githubReleaseId, ref: tag, source: sql<string>`${notesSource}` })
     .from(releases)
-    .where(and(eq(appId, options.appId), isNotNull(notesSource), isOutdated(rendererVersion)))
+    .where(
+      and(
+        eq(appId, options.appId),
+        isNotNull(notesSource),
+        options.isMoved ? undefined : isOutdated(rendererVersion),
+      ),
+    )
     .orderBy(desc(publishedAt));
   const notes = [];
   for (const { ref, ...row } of rows) {
     const rendered = await render(row.source, options, { ref, path: "" });
     if (rendered) notes.push({ ...row, ...rendered });
+    else if (options.isMoved) notes.push({ ...row, ...NOT_PARSED });
   }
   return notes;
 }
@@ -382,7 +427,7 @@ async function renderStoredNotes(
  */
 export async function storeDocuments(
   transaction: LockedTransaction,
-  { appId, documents, gone = [], remade = [], notes = [] }: PreparedDocuments,
+  { appId, documents, gone = [], remade = [], notes = [], isMoved = false }: PreparedDocuments,
 ): Promise<number> {
   const isOfApp = eq(repoDocuments.appId, appId);
   const { path, blobSha, rendererVersion, warningCode } = repoDocuments;
@@ -395,7 +440,9 @@ export async function storeDocuments(
   const deleted = gone.filter((name) => stored.has(name));
   await transaction.delete(repoDocuments).where(and(isOfApp, inArray(path, deleted)));
 
-  const changed = documents.filter((file) => !isSame(file, stored.get(file.path)));
+  const changed = documents.filter(
+    (file) => (isMoved && isMarkdown(file.path)) || !isSame(file, stored.get(file.path)),
+  );
   await upsertFiles(transaction, appId, changed);
 
   const outdated = remade.filter((file) => stored.get(file.path)?.blobSha === file.blobSha);

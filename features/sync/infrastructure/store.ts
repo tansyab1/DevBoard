@@ -22,7 +22,14 @@ import type {
 } from "@/platform/github/reads";
 import type { Validator } from "@/platform/github/validators";
 import type { JobContext } from "@/platform/jobs";
-import { type ParseBudget, renderMarkdown, RENDERER_VERSION } from "@/platform/markdown";
+import {
+  inTurn,
+  isSettled,
+  type ParseBudget,
+  renderMarkdown,
+  RENDERER_VERSION,
+} from "@/platform/markdown";
+import { hasMoved } from "../domain/moved";
 
 /*
  * Stores what a sync has read about one app, all of it or nothing (ADR-0005, ADR-0007, NR-016). The guard of
@@ -368,7 +375,11 @@ const KEPT_RELEASES = 10;
 type ReleaseRow = Omit<typeof releases.$inferInsert, "appId">;
 
 type Notes = Pick<ReleaseRow, "notesSource" | "notesHtml" | "rendererVersion" | "warningCode">;
-type StoreJob = Pick<JobContext, "signal" | "write"> & { readonly budget?: ParseBudget };
+type StoreJob = Pick<JobContext, "signal" | "write"> & {
+  readonly budget?: ParseBudget;
+  /** Tries notes again whose parse failed. */
+  readonly isFullPass?: boolean;
+};
 
 /** The newest releases with their HTML, or `null` if they did not change. */
 async function renderReleases(
@@ -382,14 +393,18 @@ async function renderReleases(
   const newest = [...new Map(read.data.map((release) => [release.id, release])).values()]
     .toSorted((first, second) => second.publishedAt.getTime() - first.publishedAt.getTime())
     .slice(0, KEPT_RELEASES);
+  // The links lead to the repository. After a rename or a transfer, all stored HTML has the old ones.
   const stored = await readNotes(db, start.appId);
-  const wasLeft = ({ tag }: Release) => {
+  const isMoved = hasMoved(start.repository, place);
+  const textOf = ({ tag }: Release) => {
     const notes = stored.get(tag);
-    return typeof notes?.notesSource === "string" && notes.rendererVersion !== RENDERER_VERSION;
+    return notes && { source: notes.notesSource, rendererVersion: notes.rendererVersion };
   };
-  // Those that an earlier sync has left come first. Its budget is enough for more than half of all texts, so none
-  // is left twice in a row, even if all of them change each time.
-  const inOrder = [...newest.filter(wasLeft), ...newest.filter((release) => !wasLeft(release))];
+  const inOrder = inTurn(
+    newest,
+    textOf,
+    ({ tag, notes }) => stored.get(tag)?.notesSource === notes,
+  );
   const rows: ReleaseRow[] = [];
   // One after the other, so that the syncs of other apps take turns with this one.
   for (const release of inOrder) {
@@ -399,7 +414,7 @@ async function renderReleases(
       publishedAt: release.publishedAt,
       isPrerelease: release.isPrerelease,
       url: release.url,
-      ...(await renderNotes(release, stored.get(release.tag), place, job)),
+      ...(await renderNotes(release, isMoved ? undefined : stored.get(release.tag), place, job)),
     });
   }
   return rows;
@@ -416,26 +431,26 @@ async function readNotes(db: Database, appId: string): Promise<ReadonlyMap<strin
 }
 
 /**
- * The version is kept for a failure too, so that only another version or other notes try again. Without time for
- * them, they stay as they are, and new ones have only their source. The next sync goes on with both.
+ * The version is kept for a failure too, see `isSettled()`. Without time for the notes, they stay as they are, and
+ * new ones have only their source. The next sync goes on with both.
  */
 async function renderNotes(
   { tag, notes, areNotesTooLarge }: Release,
   stored: Notes | undefined,
   { owner, name }: { readonly owner: string; readonly name: string },
-  { signal, budget }: StoreJob,
+  { signal, budget, isFullPass = false }: StoreJob,
 ): Promise<Notes> {
   const none = { notesSource: notes, notesHtml: null, rendererVersion: null, warningCode: null };
   if (notes === null) return areNotesTooLarge ? { ...none, warningCode: "too_large" } : none;
   const known = stored?.notesSource === notes ? stored : undefined;
-  if (known?.rendererVersion === RENDERER_VERSION) return known;
+  if (known && isSettled(known, isFullPass)) return known;
   const place = { owner, repo: name, ref: tag, path: "" };
   const rendered = await renderMarkdown(notes, place, signal, budget);
   if (!rendered) return known ?? none;
   return {
     notesSource: notes,
     notesHtml: rendered.ok ? rendered.html : null,
-    rendererVersion: RENDERER_VERSION,
+    rendererVersion: !rendered.ok && rendered.isUntried ? null : RENDERER_VERSION,
     warningCode: rendered.ok ? null : rendered.code,
   };
 }

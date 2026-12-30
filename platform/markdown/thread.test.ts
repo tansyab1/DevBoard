@@ -304,14 +304,17 @@ describe("a child that fails", () => {
   test("a process that cannot start gives a code", async () => {
     shell.missing = true;
     onTestFinished(() => void (shell.missing = false));
-    expect(await renderInProcess("", FILE, PATIENT)).toEqual(FAILED);
+    expect(await renderInProcess("", FILE, PATIENT)).toEqual({ ...FAILED, isUntried: true });
     expect(children.at(-1)?.pid).toBeUndefined();
   });
 
   test("so does one for which Node throws at once", async () => {
     // Too little memory for a new process is such a case.
     const script = { url: new URL("./missing.js", import.meta.url), execArgv: ["\0"] };
-    expect(await renderInProcess("", FILE, PATIENT, script)).toEqual(FAILED);
+    expect(await renderInProcess("", FILE, PATIENT, script)).toEqual({
+      ...FAILED,
+      isUntried: true,
+    });
     expect(children).toHaveLength(0);
   });
 });

@@ -76,7 +76,7 @@ const CODES: readonly unknown[] = [
   "too_slow",
   "failed",
 ] satisfies readonly MarkdownWarning[];
-const FAILED: MarkdownResult = { ok: false, code: "failed" };
+const FAILED = { ok: false, code: "failed" } as const satisfies MarkdownResult;
 
 /**
  * The child is not trusted more than the file that it read, so its answer has one of the two known
@@ -164,7 +164,7 @@ export async function renderInProcess(
   const child = start(program, limits);
   if (!child) {
     clearTimeout(timer);
-    return FAILED;
+    return { ...FAILED, isUntried: true };
   }
   const ended = new Promise((done) => child.once("exit", done));
   // A child that ends early breaks its pipes. How it ended decides, not the pipe.

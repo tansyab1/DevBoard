@@ -115,6 +115,23 @@ test("a sync whose item has gone back to the queue meanwhile counts it all the s
   ]);
 });
 
+test("a sync that stored nothing leaves such an item to the queue", async () => {
+  await startImport(world.appIdOf());
+  const gateway = world.interruptedAt("GET /repos/{owner}/{repo}", async () => {
+    await world.owner
+      .update(syncRunItems)
+      .set({ status: "deferred", deferredReason: "budget", expectedAt: ago(-HOUR) });
+    world.control.addFault({ match: { kind: "graphql" }, effect: { type: "answer", status: 500 } });
+  });
+
+  await world.run(SHARED, { priority: "import", gateway });
+
+  expect(await world.row()).toMatchObject({ lastSyncedAt: null, consecutiveFailures: 1 });
+  expect(await world.runItems()).toMatchObject([
+    { trigger: "import", status: "deferred", run: "running", deferredReason: "budget" },
+  ]);
+});
+
 describe("a tick without room", () => {
   test("leaves an item alone whose sync has started since the tick looked", async () => {
     await startImport(world.appIdOf());

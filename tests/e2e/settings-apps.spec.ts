@@ -1,5 +1,12 @@
 import type { Page } from "@playwright/test";
-import { answerVisits, changeApp, makeLong, removeApps, storeApps } from "./support/apps";
+import {
+  answerVisits,
+  changeApp,
+  leavePurged,
+  makeLong,
+  removeApps,
+  storeApps,
+} from "./support/apps";
 import { expect, test } from "./support/test";
 
 test.use({ app: "signed-in" });
@@ -269,12 +276,8 @@ for (const width of [320, 375, 768])
     await storeApps(stack, 23);
     await makeLong(stack, 1);
     await changeApp(stack, 1, HIDDEN);
-    await changeApp(stack, 2, HIDDEN);
+    await leavePurged(stack, 2);
     await show(21, 2);
-    await button(page, "Purge data for octo-labs/app-2…").click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Purge data" }).press("Enter");
-    await expect(page.getByText("Purged repository · ID 900002")).toBeVisible();
-    await page.goto("/settings/apps");
     await expect(button(page, "Unhide and re-import repository 900002")).toBeVisible();
     await expect(page.getByText("Page 1 of 2")).toBeVisible();
     found.push(...(await problems("all lists")));

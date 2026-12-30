@@ -1,4 +1,12 @@
-import { type ComponentType, type RefObject, useCallback, useMemo, useRef, useState } from "react";
+import {
+  type ComponentType,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslations } from "next-intl";
 import { InboxItem, type InboxItemData } from "@/components/devboard/inbox-item";
 import { Button } from "@/components/ui/button";
@@ -44,6 +52,15 @@ export function Items({
 
   /** Stays until the next try. The list itself can load again meanwhile. */
   const [showsFailure, setShowsFailure] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  // The message pushes the button down. Who has just pressed it must still see it.
+  useLayoutEffect(() => {
+    if (!showsFailure || !moreRef.current) return;
+    const { top, bottom } = moreRef.current.getBoundingClientRect();
+    if (bottom > 0 && top < window.innerHeight) {
+      moreRef.current.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  }, [showsFailure]);
   const loadMore = async () => setShowsFailure(!(await onMore()));
 
   const isSearching = useSavedPlace({
@@ -119,7 +136,7 @@ export function Items({
       {RowWindow && windowProps && <RowWindow key={view.windowKey} {...windowProps} />}
       <ScrollAnchor listRef={listRef} isOn={!RowWindow} />
       {hasMore && (
-        <div className="mt-4 flex flex-col items-start gap-4" {...focus.more}>
+        <div ref={moreRef} className="mt-4 flex flex-col items-start gap-4" {...focus.more}>
           {showsFailure && (
             <LoadFailure
               isRetrying={isLoadingMore}

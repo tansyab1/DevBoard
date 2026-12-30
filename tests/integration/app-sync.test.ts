@@ -499,7 +499,10 @@ describe("the daily full pass", () => {
   test("the daily full pass calls trends/queue-backfill", async () => {
     const appId = world.appIdOf();
     await world.run();
-    expect(queueStarBackfill).toHaveBeenCalledExactlyOnceWith(expect.anything(), { appId });
+    expect(queueStarBackfill).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      appId,
+      jobs: world.jobs,
+    });
     await world.makeDue();
     await world.run();
     expect(queueStarBackfill).toHaveBeenCalledTimes(1);

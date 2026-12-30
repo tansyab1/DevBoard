@@ -444,7 +444,7 @@ async function readAndStore<S extends Start>(
     // Jobs come last (plan.md §4.2). This one is only for the first sync (ADR-0005).
     await startTrends(transaction, { appId, jobs });
     if (hasChanges(result)) await jobs.send(transaction, JOBS.appEnrich, { appId });
-    if (isFullPass) await queueStarBackfill(transaction, { appId });
+    if (isFullPass) await queueStarBackfill(transaction, { appId, jobs });
   });
   return stored.outcome === "stored"
     ? { item: { kind: "succeeded" }, isStored: true }

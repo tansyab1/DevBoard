@@ -157,6 +157,14 @@ test("new activity brings it back, and it can be dismissed again", async () => {
   expect(await dismissals()).toMatchObject([{ activityMarker: ago(HOUR) }]);
 });
 
+test("a time with microseconds, which JavaScript would cut, does not count as new activity", async () => {
+  await db.execute(
+    sql`update activity_items set last_activity_at = date_trunc('second', now()) + interval '123456 microseconds'`,
+  );
+  await change("PUT");
+  expect(await inbox()).toEqual(NOTHING);
+});
+
 test("only the item itself changes", async () => {
   const other = make.activityItem(app, { openedAt: ago(HOUR) });
   await writeRows(db, async (tx) => {

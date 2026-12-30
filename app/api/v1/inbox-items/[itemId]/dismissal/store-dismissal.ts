@@ -21,7 +21,7 @@ export const dismiss = (db: Database, dismissal: Dismissal) =>
     const values = {
       dismissedAt: sql`clock_timestamp()`,
       // The owner can only have read what was stored before.
-      activityMarker: lastActivityAt,
+      activityMarker: sql`${lastActivityAt}::timestamptz`,
     };
     await transaction
       .insert(inboxDismissals)
@@ -35,7 +35,11 @@ export const restore = (db: Database, dismissal: Dismissal) =>
     await transaction.delete(inboxDismissals).where(eq(inboxDismissals.itemId, id));
   });
 
-type Item = Pick<typeof activityItems.$inferSelect, "id" | "lastActivityAt">;
+interface Item {
+  readonly id: string;
+  /** As text: a `Date` has no microseconds, and the item would seem to have newer activity. */
+  readonly lastActivityAt: string;
+}
 
 async function change(
   db: Database,
@@ -47,7 +51,10 @@ async function change(
     // A purge can delete the item meanwhile, and this lock waits for it. A sync does not wait: it only
     // changes the item, and activity that it stores after this counts as new.
     const [item] = await transaction
-      .select({ id: activityItems.id, lastActivityAt: activityItems.lastActivityAt })
+      .select({
+        id: activityItems.id,
+        lastActivityAt: sql<string>`${activityItems.lastActivityAt}::text`,
+      })
       .from(activityItems)
       .where(eq(activityItems.id, itemId))
       .for("key share");

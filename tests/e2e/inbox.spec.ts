@@ -240,13 +240,8 @@ test("foreign text stays text, and no width overflows, also with large text", as
   expect(links.every((href) => href.startsWith("https://github.com/octo-labs/"))).toBe(true);
 
   await expectNoOverflow(page);
-  // At 200%, the state of the sync in the top bar is wider than 320 px on every page. This is about the inbox.
   await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
-  for (const width of WIDTHS) {
-    await page.setViewportSize({ width, height: HEIGHT });
-    const beyond = await main(page).evaluate((area) => area.scrollWidth - area.clientWidth);
-    expect(beyond, `at ${width} px`).toBeLessThanOrEqual(0);
-  }
+  await expectNoOverflow(page);
 });
 
 test("on a phone the filters are in a sheet", async ({ page, stack }) => {

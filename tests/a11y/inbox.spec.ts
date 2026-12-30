@@ -57,6 +57,8 @@ for (const width of [320, 1440]) {
         if (!element.closest("main") && !element.textContent.startsWith("Account menu"))
           element.tabIndex = -1;
     });
+    // From the top. A round that begins among the rows meets them a second time as new elements.
+    await page.getByRole("heading", { level: 1 }).click();
     const { forward, backward } = await expectFocusNeverCovered(page);
     // The title and the button of each item, and the menu.
     expect(forward).toBeGreaterThan(220);

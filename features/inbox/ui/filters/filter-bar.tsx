@@ -106,7 +106,8 @@ function FilterSheet({ count, ...controls }: FilterControlsProps & { count: numb
           ) : (
             <>
               <span className="sr-only">{t("openWithCount", { count: applied })}</span>
-              <span aria-hidden="true" className="contents">
+              {/* With a box of its own: Firefox sends no click for what lies in `display: contents`. */}
+              <span aria-hidden="true" className="flex items-center gap-2">
                 {t("open")}
                 <Badge className="rounded-full tabular-nums">{applied}</Badge>
               </span>

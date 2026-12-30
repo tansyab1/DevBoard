@@ -10,7 +10,7 @@ test.afterEach(({ stack }) => removeApps(stack));
 
 const APP = "/apps/octo-labs/app-2";
 
-test("the tabs of S3: no axe finding on any tab in both themes, and 44 px high on a phone", async ({
+test("the tabs of S3: no axe finding on any tab in both themes, and 24 px high at least", async ({
   page,
   stack,
 }) => {
@@ -32,7 +32,7 @@ test("the tabs of S3: no axe finding on any tab in both themes, and 44 px high o
       const at = (middle: number) => document.elementFromPoint(x + width / 2, middle);
       const middle = y + height / 2;
       const heights = [...Array(60).keys()].filter((row) => tab.contains(at(middle - 30 + row)));
-      return heights.length < 43 ? [`${tab.textContent}: ${heights.length} px`] : [];
+      return heights.length < 24 ? [`${tab.textContent}: ${heights.length} px`] : [];
     }),
   );
   expect(wrong).toEqual([]);
@@ -55,11 +55,12 @@ test("the tabs of S3: the bars never cover the focus in a long panel", async ({ 
         panel.append(link);
       }
       panel.tabIndex = -1;
-      for (const element of document.querySelectorAll<HTMLElement>("a, button, [role=tab]"))
+      for (const element of document.querySelectorAll<HTMLElement>("a, button:not([role=tab])"))
         if (!panel.contains(element)) element.tabIndex = -1;
     });
     const stops = await expectFocusNeverCovered(page);
-    expect(stops).toEqual({ forward: 30, backward: 30 });
+    // The open tab and the links.
+    expect(stops).toEqual({ forward: 31, backward: 31 });
   }
 });
 

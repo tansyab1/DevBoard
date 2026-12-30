@@ -68,7 +68,7 @@ export function AppTabs({ children }: { children: ReactNode }) {
         ))}
       </TabsList>
       {TABS.map((tab) => (
-        <TabsContent key={tab} value={tab} aria-busy={tab !== open} className="pt-6">
+        <TabsContent key={tab} value={tab} aria-busy={tab !== open} className="mt-2 pt-4">
           {tab === open ? children : <PanelSkeleton tab={tab} />}
         </TabsContent>
       ))}

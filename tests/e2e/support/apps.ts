@@ -234,7 +234,8 @@ const readRows = async <Row>(stack: RunningStack, query: string): Promise<Row[]>
     await runSql(stack, `select coalesce(json_agg(found), '[]') from (${query}) found`),
   ) as Row[];
 
-async function runSql({ containers }: RunningStack, sql: string): Promise<string> {
+/** Runs statements in the database of the stack, in one transaction. */
+export async function runSql({ containers }: RunningStack, sql: string): Promise<string> {
   const psql = ["psql", "--username=postgres", "--dbname=devboard", "--set=ON_ERROR_STOP=1"];
   return docker(
     "exec",

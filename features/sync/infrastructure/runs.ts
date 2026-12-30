@@ -126,19 +126,40 @@ const startItems: RunStore["startItems"] = async (transaction, appId, triggers) 
   return runs;
 };
 
+/** Of an item that no sync works for. */
+const WAITS = ["waiting", "deferred"] as const;
+
+const findOpenRuns: RunStore["findOpenRuns"] = async (transaction, appId) => {
+  const runs = await transaction
+    .select({ id: syncRuns.id })
+    .from(syncRuns)
+    .where(and(inArray(syncRuns.trigger, ["manual", "import"]), isActive(transaction, [appId])));
+  return runs.map(({ id }) => id);
+};
+
 /**
  * Stores the result of one app in the runs, each with its own, and counts it. An item that is not `running`
- * any more is left alone, so nothing is counted twice.
+ * any more is left alone, so nothing is counted twice. If the sync has `stored` the app, the items that wait
+ * for it in other runs have succeeded too. All runs are locked at once and in one order.
  */
-const storeResults: RunStore["storeResults"] = async (transaction, appId, results) => {
+const storeResults: RunStore["storeResults"] = async (transaction, appId, results, stored) => {
   const runs = await transaction
     .select({ id: syncRuns.id, trigger: syncRuns.trigger })
     .from(syncRuns)
-    .where(and(inArray(syncRuns.id, [...results.keys()]), inArray(syncRuns.status, ACTIVE)))
+    .where(
+      and(
+        inArray(syncRuns.status, ACTIVE),
+        inArray(syncRuns.id, [...results.keys(), ...(stored?.runIds ?? [])]),
+      ),
+    )
     .orderBy(asc(syncRuns.id))
     .for("no key update");
   for (const { id, trigger } of runs) {
-    const result = results.get(id) as ItemResult;
+    const own = results.get(id);
+    const result = own ?? {
+      ...({ status: "succeeded", deferredReason: null, expectedAt: null } as const),
+      durationMs: stored?.durationMs ?? null,
+    };
     const { rowCount } = await transaction
       .update(syncRunItems)
       .set(result)
@@ -146,14 +167,14 @@ const storeResults: RunStore["storeResults"] = async (transaction, appId, result
         and(
           eq(syncRunItems.runId, id),
           eq(syncRunItems.appId, appId),
-          eq(syncRunItems.status, "running"),
+          inArray(syncRunItems.status, own ? ["running"] : WAITS),
         ),
       );
     if (!rowCount) continue;
     const isOwners = trigger === "manual" || trigger === "import";
     await transaction
       .update(syncRuns)
-      .set(changeOf(result.status, isOwners))
+      .set({ ...(!own && { status: "running" as const }), ...changeOf(result.status, isOwners) })
       .where(eq(syncRuns.id, id));
   }
 };
@@ -308,6 +329,7 @@ const findOwnersRun: RunStore["findOwnersRun"] = async (db) => {
 export const runStore: RunStore = {
   holdApp,
   startItems,
+  findOpenRuns,
   insertRun,
   storeResults,
   endFinishedRuns,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { deriveAttention } from "@/features/portfolio/domain/attention";
-import { authorsOfTurn, isFirstTimeContributor, type EarlierItem } from "./first-time";
+import { isFirstTimeContributor, type EarlierItem } from "./first-time";
 import {
   isCommunityAuthor,
   isInInbox,
@@ -109,22 +109,5 @@ describe("first-time contributor (R-027)", () => {
     ["an unmerged PR and then an issue", [pr(false), issue], false],
   ])("earlier items: %s", (_, earlier, isShown) => {
     expect(isFirstTimeContributor(earlier)).toBe(isShown);
-  });
-});
-
-describe("whose earlier items one job looks up", () => {
-  const authors = (count: number) => Array.from({ length: count }, (_, index) => index);
-
-  test.each([0, 1, 10, 15, 20])("all of %i authors", (count) => {
-    expect(authorsOfTurn(authors(count), 7).toSorted((a, b) => a - b)).toEqual(authors(count));
-  });
-
-  test("the newest always, and each other one in its turn", () => {
-    const turns = [0, 1, 2, 3].map((turn) => authorsOfTurn(authors(45), turn));
-    for (const turn of turns) {
-      expect(turn).toHaveLength(20);
-      expect(turn.slice(0, 10)).toEqual(authors(10));
-    }
-    expect([...new Set(turns.flat())].toSorted((a, b) => a - b)).toEqual(authors(45));
   });
 });

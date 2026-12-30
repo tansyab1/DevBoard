@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { refreshFirstTime } from "@/features/inbox/application/first-time";
+import { refreshFirstTime, type FirstTimeCheck } from "@/features/inbox/application/first-time";
 import { refreshPackageVersions } from "@/features/packages/application";
 import {
   readEnrichTarget,
@@ -8,7 +9,7 @@ import {
 } from "@/features/trends/application/contributors";
 import { activityItems } from "@/platform/db/schema";
 import { writeWithLock } from "@/platform/db/instance-lock";
-import type { GithubGateway } from "@/platform/github/gateway";
+import { GatewayError, type GatewayErrorCode, type GithubGateway } from "@/platform/github/gateway";
 import { deletionFirst, writerFirst } from "@/tests/support/deletion-race";
 import { appEnrich } from "@/worker/handlers/app-enrich";
 import { ago, DAY, HOUR, OWNER, startSyncWorld, type SyncWorld } from "./support/app-sync";
@@ -69,6 +70,17 @@ const searches = () => {
   world.control.clearRequests();
   return lists.length;
 };
+/** Whose items were asked for since the last call, in this order. */
+const creators = () => {
+  const lists = world.control
+    .requests({ kind: SEARCH })
+    .flatMap(({ query }) => query.creator ?? []);
+  world.control.clearRequests();
+  return lists;
+};
+/** `null`: nobody has looked yet. */
+const stateOf = async (number: number) =>
+  (await world.items()).find((item) => item.number === number)?.isFirstTime;
 /** The sync first, as in the product. */
 async function given(items: Parameters<SyncWorld["content"]>[0]["items"]) {
   world.content({ items });
@@ -140,7 +152,7 @@ describe("the check", () => {
     await given([issueOf(1, "mannequin-imported", 1)]);
     world.requests();
     await enrich();
-    expect(await world.items()).toMatchObject([{ number: 1, authorId: null, isFirstTime: false }]);
+    expect(await world.items()).toMatchObject([{ number: 1, authorId: null, isFirstTime: null }]);
     expect(searches()).toBe(0);
   });
 
@@ -180,15 +192,82 @@ describe("a later job", () => {
     expect((await world.items()).find(({ number }) => number === 2)?.isFirstTime).toBe(false);
   });
 
-  test("asks for 20 authors at most, and for the others later", async () => {
-    await given(
-      Array.from({ length: 30 }, (_, index) => issueOf(index + 1, `person-${index}`, 40 - index)),
-    );
-    world.requests();
+  test("20 authors in a job, the oldest item first, until each was looked up once", async () => {
+    // All have an old issue that is not stored here, so no badge says who was looked up.
+    const authors = Array.from({ length: 45 }, (_, index) => `person-${index}`);
+    await given([
+      ...authors.map((author, index) => oldItem(index + 1, author)),
+      ...authors.map((author, index) => issueOf(index + 101, author, 60 - index)),
+    ]);
+    const jobs: string[][] = [];
+    for (let day = 0; day < 4; day++) {
+      await enrich();
+      jobs.push(creators());
+      // Nothing changes at GitHub. The daily full pass asks for the next job all the same.
+      await world.owner.execute("delete from pgboss.job where name = 'app-enrich'");
+      await world.makeDue({ lastFullSyncAt: ago(DAY + HOUR) });
+      await world.run();
+      expect(await world.queued("app-enrich")).toHaveLength(1);
+      creators();
+    }
+    expect(jobs.map((asked) => asked.length)).toEqual([20, 20, 5, 0]);
+    expect(jobs.flat()).toEqual(authors);
+    expect(await badges()).toEqual([]);
+  });
+
+  test("knows the next item of an author who had no badge, without a search", async () => {
+    const pull = issueOf(11, "had-issue", 3, { kind: "pull" });
+    await given([oldItem(1, "had-issue"), pull]);
     await enrich();
-    expect([searches(), (await badges()).length]).toEqual([20, 20]);
+    expect(creators()).toEqual(["had-issue"]);
+    world.content({ items: [oldItem(1, "had-issue"), pull, issueOf(12, "had-issue", 0)] });
+    await world.makeDue();
+    await world.run();
+    expect(await stateOf(12)).toBeNull();
+    creators();
     await enrich();
-    expect([searches(), (await badges()).length]).toEqual([10, 30]);
+    expect([creators(), await stateOf(12)]).toEqual([[], false]);
+  });
+
+  test("asks and writes nothing when each item has its answer", async () => {
+    await given([
+      issueOf(1, "had-issue", 9, { state: "closed", closedAt: at(HOUR), updatedAt: at(HOUR) }),
+      issueOf(2, "had-issue", 2),
+      issueOf(3, "new-one", 1),
+    ]);
+    await enrich();
+    expect([await stateOf(2), await stateOf(3)]).toEqual([false, true]);
+    const calls: string[] = [];
+    await checkOnly(world.watched({ asked: (name) => calls.push(name) }), () => {
+      calls.push("write");
+      return Promise.resolve();
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("an earlier item of another app does not count", async () => {
+    world = await startSyncWorld(postgres, 2);
+    await given([issueOf(1, "new-one", 1)]);
+    const [item] = await world.owner.select().from(activityItems);
+    const openedAt = ago(9 * DAY);
+    await world.owner.insert(activityItems).values({
+      ...present(item),
+      id: randomUUID(),
+      appId: world.appIdOf(1),
+      number: 99,
+      openedAt,
+    });
+    await enrich();
+    expect(await stateOf(1)).toBe(true);
+  });
+
+  test("a badge does not outlive the account of its author", async () => {
+    await given([issueOf(1, "new-one", 1)]);
+    await enrich();
+    expect(await badges()).toEqual([1]);
+    await world.owner.execute("update activity_items set author_id = null");
+    await enrich();
+    expect(await badges()).toEqual([]);
   });
 });
 
@@ -197,34 +276,102 @@ describe("when something goes wrong", () => {
     world.control.addFault({ match: { kind: SEARCH }, effect: { type: "answer", status }, times });
 
   test("an author whose search GitHub refuses gets no badge", async () => {
-    await given([issueOf(1, "refused", 1), issueOf(2, "new-one", 2)]);
-    // The newest item is asked for first.
+    await given([issueOf(1, "refused", 2), issueOf(2, "new-one", 1)]);
+    // The oldest item is asked for first.
     refuse(422);
     await enrich();
     expect(await badges()).toEqual([2]);
   });
+
+  /** A gateway in which the searches for these authors fail, and with `isOut` everything after them. */
+  const failing = (authors: readonly string[], code: GatewayErrorCode, isOut = false) => {
+    let hasFailed = false;
+    return world.watched({
+      asked: (_, request) => {
+        const creator = "route" in request ? request.parameters?.creator : undefined;
+        if (!authors.includes(String(creator)) && !(isOut && hasFailed)) return;
+        hasFailed = true;
+        throw new GatewayError(code);
+      },
+    });
+  };
+
+  test.each(["invalid_response", "refused", "invalid_request"] as const)(
+    "%s for one author stops nobody else, and he is not asked for again",
+    async (code) => {
+      await given([issueOf(1, "broken", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
+      await expect(enrich(failing(["broken"], code))).resolves.toBeUndefined();
+      expect([await badges(), await stateOf(1)]).toEqual([[2, 3], false]);
+      creators();
+      await enrich();
+      expect(creators()).toEqual([]);
+    },
+  );
+
+  test.each(["timeout", "network", "server_error"] as const)(
+    "%s for one author stops nobody else, and the next job asks for him again",
+    async (code) => {
+      await given([issueOf(1, "broken", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
+      await expect(enrich(failing(["broken"], code))).resolves.toBeUndefined();
+      expect([await badges(), await stateOf(1)]).toEqual([[2, 3], null]);
+      creators();
+      await enrich();
+      expect([creators(), await badges()]).toEqual([["broken"], [1, 2, 3]]);
+    },
+  );
+
+  test("authors who always fail take no place from the others", async () => {
+    const broken = ["broken-1", "broken-2", "broken-3", "broken-4"];
+    const authors = [...broken, ...Array.from({ length: 25 }, (_, index) => `person-${index}`)];
+    await given(authors.map((author, index) => issueOf(index + 1, author, 40 - index)));
+    const gateway = failing(broken, "timeout");
+    creators();
+    await enrich(gateway);
+    expect(creators()).toEqual(authors.slice(4, 24));
+    await enrich(gateway);
+    expect(creators()).toEqual(authors.slice(24));
+    expect(await badges()).toHaveLength(25);
+  });
+
+  test("after 5 such failures the job stops and fails, and keeps what it has found", async () => {
+    const broken = ["broken-1", "broken-2", "broken-3", "broken-4", "broken-5"];
+    const authors = ["first", ...broken, "last"];
+    await given(authors.map((author, index) => issueOf(index + 1, author, 40 - index)));
+    creators();
+    await expect(enrich(failing(broken, "timeout"))).rejects.toThrow();
+    expect([creators(), await badges()]).toEqual([["first"], [1]]);
+  });
+
+  test("an outage stops the searches, and leaves the others for the next job", async () => {
+    await given([issueOf(1, "first", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
+    await expect(enrich(failing(["second"], "server_error", true))).rejects.toThrow();
+    // What was found before it is kept, and the other parts of the job go on.
+    expect([await stateOf(1), await stateOf(2), await stateOf(3)]).toEqual([true, null, null]);
+    expect(world.logged.join("\n")).toContain('"step":"first_time"');
+    expect(refreshPackageVersions).toHaveBeenCalledOnce();
+    creators();
+    await enrich();
+    expect([creators(), await badges()]).toEqual([
+      ["second", "third"],
+      [1, 2, 3],
+    ]);
+  });
+
+  test.each(["no_budget", "rate_limited", "github_unavailable", "token_refused"] as const)(
+    "%s stops the searches at once",
+    async (code) => {
+      await given([issueOf(1, "first", 3), issueOf(2, "second", 2), issueOf(3, "third", 1)]);
+      await expect(enrich(failing(["second"], code))).rejects.toThrow();
+      expect(creators()).toEqual(["first"]);
+      expect([await stateOf(1), await stateOf(2), await stateOf(3)]).toEqual([true, null, null]);
+    },
+  );
 
   test("a 422 for the creator does not fail the job", async () => {
     await given([issueOf(1, "refused", 1)]);
     refuse(422);
     await expect(enrich()).resolves.toBeUndefined();
     expect(await badges()).toEqual([]);
-    expect(refreshPackageVersions).toHaveBeenCalledOnce();
-  });
-
-  test("another error fails the job, but what was found before it is stored", async () => {
-    await given([issueOf(1, "second", 2), issueOf(2, "first", 1)]);
-    let count = 0;
-    const gateway = world.watched({
-      asked: (name) => {
-        if (!name.endsWith("/issues")) return;
-        count += 1;
-        if (count === 2) refuse(500, 20);
-      },
-    });
-    await expect(enrich(gateway)).rejects.toMatchObject({ message: "github_error" });
-    expect(await badges()).toEqual([2]);
-    expect(world.logged.join("\n")).toContain('"step":"first_time"');
     expect(refreshPackageVersions).toHaveBeenCalledOnce();
   });
 
@@ -254,13 +401,11 @@ describe("when something goes wrong", () => {
     expect(await badges()).toEqual([]);
   });
 
-  test("another repository with the same name gives no badge", async () => {
+  test("another repository with the same name is not searched, and nothing is stored", async () => {
     await given([issueOf(1, "new-one", 1)]);
-    let isSearched = false;
     const gateway = world.watched({
       answered: (name, answer) => {
-        if (name.endsWith("/issues")) isSearched = true;
-        if (name !== "Repository" || !isSearched) return answer;
+        if (name !== "Repository") return answer;
         const { data } = answer as { data: { repository: object } };
         return {
           ...(answer as object),
@@ -269,14 +414,14 @@ describe("when something goes wrong", () => {
       },
     });
     await expect(enrich(gateway)).rejects.toThrow();
-    expect(await badges()).toEqual([]);
+    expect([creators(), await stateOf(1)]).toEqual([[], null]);
   });
 
   test("a check that waits for a deletion is not stored", async () => {
     await given([issueOf(1, "new-one", 1)]);
     // Every request is answered before the deletion comes, so only the write is left to wait for it.
     const [answered, deletion] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-    const gateway = world.interruptedAt("Repository", async () => {
+    const gateway = world.interruptedAt("GET /repos/{owner}/{repo}/issues", async () => {
       answered.resolve();
       await deletion.promise;
     });
@@ -297,14 +442,17 @@ describe("when something goes wrong", () => {
 });
 
 /** The check alone: the other parts of the job wait for the deletion in their own tests. */
-async function checkOnly(gateway: GithubGateway = world.context.gateway) {
+async function checkOnly(
+  gateway: GithubGateway = world.context.gateway,
+  store?: FirstTimeCheck["store"],
+) {
   const { signal } = new AbortController();
   const appId = world.appIdOf();
   const context = { ...world.context, gateway, signal, write: writeWithLock };
   const target = present(await readEnrichTarget(context.database, appId));
   await refreshFirstTime({
-    ...{ ...context, appId, turn: 0 },
+    ...{ ...context, appId },
     request: requestOf(target, context),
-    store: (store) => storeOfApp(context, target, store),
+    store: store ?? ((write) => storeOfApp(context, target, write)),
   });
 }

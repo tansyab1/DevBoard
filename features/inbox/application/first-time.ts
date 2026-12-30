@@ -1,14 +1,26 @@
 import "server-only";
-import { and, eq, exists, lt, or, sql } from "drizzle-orm";
+import { and, eq, exists, lt, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { activityItems, githubUsers } from "@/platform/db/schema";
-import type { GithubGateway } from "@/platform/github/gateway";
+import {
+  GatewayError,
+  isOutageFailure,
+  type GatewayErrorCode,
+  type GithubGateway,
+} from "@/platform/github/gateway";
 import { earlierItemsOf, readItemsOfAuthor } from "@/platform/github/graphql";
 import { requireRepository, type RepositoryOptions } from "@/platform/github/graphql/repository";
-import { authorsOfTurn, isFirstTimeContributor } from "../domain/first-time";
+import { AUTHORS_PER_JOB, FAILURES_PER_JOB, isFirstTimeContributor } from "../domain/first-time";
 import { isWaitingItem } from "./ports/waiting";
+
+/** The answer for an author that the same question would get again. */
+const FINAL_FAILURES: ReadonlySet<GatewayErrorCode> = new Set([
+  "refused",
+  "invalid_response",
+  "invalid_request",
+]);
 
 /** What the job hands over. The features do not know each other's use cases (architecture §5). */
 export interface FirstTimeCheck {
@@ -17,8 +29,6 @@ export interface FirstTimeCheck {
   /** Who pays, for which repository, and when to stop. */
   readonly request: RepositoryOptions & { readonly signal: AbortSignal };
   readonly appId: string;
-  /** Another one for each sync, so that the authors take turns. */
-  readonly turn: number;
   /** Runs the write only if the app is still as it was before the requests, and with the lock of a sync. */
   readonly store: (write: (transaction: LockedTransaction) => Promise<void>) => Promise<void>;
 }
@@ -27,70 +37,113 @@ interface Candidate {
   readonly id: string;
   readonly number: number;
   readonly openedAt: Date;
-  readonly author: string;
-  readonly isFirstTime: boolean;
-  /** An earlier issue or merged pull request of the author that is stored here. */
+  /** The login. `null` if the account is gone, or was never known. */
+  readonly author: string | null;
+  readonly isFirstTime: true | null;
+  /** An earlier issue or merged pull request of the author is stored here. */
   readonly hasEarlier: boolean;
+  /** An earlier item of the author was looked at, and the author was no first-time contributor then. */
+  readonly isKnown: boolean;
 }
 
 /**
  * Who of the waiting items is a first-time contributor (R-027, ADR-0005). In the job and not in the sync,
  * because it costs a request for each author.
  *
- * No request is sent for an item that needs no answer, for an author without an account, for an earlier item
- * that is stored here, or for a badge that is there: what ends it is an item that a sync brings.
+ * Each author gets one answer: it is stored, and `null` means that nobody has looked. The author of the
+ * oldest item comes first, so no new item delays anybody. No request is sent for an item that needs no answer, for
+ * an author without an account, or if what is stored here gives the answer.
  *
- * Limit: "no badge" is stored as `false`, like "not looked at yet". So an author whose earlier item is too old
- * to be stored here is looked up again by later jobs, within the limit of `authorsOfTurn()`.
+ * Limits: 5 authors of one app whose searches always time out would keep the others behind them waiting. A
+ * repository that loses its name to another one between the question for it and the last search is not noticed.
  */
 export async function refreshFirstTime(check: FirstTimeCheck): Promise<void> {
-  const { gateway, request, appId, turn } = check;
+  const { gateway, request, appId } = check;
   const candidates = await readCandidates(check);
-  const isBadge = new Map<string, boolean>(
-    candidates.flatMap(({ id, isFirstTime, hasEarlier }) =>
-      isFirstTime && hasEarlier ? [[id, false]] : [],
-    ),
-  );
+  const answers = new Map(candidates.flatMap(answerFromHere));
   const unknown = Map.groupBy(
-    candidates.filter(({ isFirstTime, hasEarlier }) => !isFirstTime && !hasEarlier),
+    candidates.filter(({ id, isFirstTime }) => isFirstTime === null && !answers.has(id)),
     ({ author }) => author,
   );
+  const authors = [...unknown.keys()].filter((author) => author !== null);
 
   let failure: { readonly error: unknown } | undefined;
-  let isAsked = false;
-  for (const author of authorsOfTurn([...unknown.keys()], turn)) {
-    request.signal.throwIfAborted();
-    try {
-      const items = await readItemsOfAuthor(gateway, { ...request, author });
-      isAsked = true;
-      for (const item of unknown.get(author) ?? []) {
-        if (isFirstTimeContributor(earlierItemsOf(items, item))) isBadge.set(item.id, true);
+  try {
+    // Before the searches, whose lists do not say whose they are: another repository can have got the name.
+    if (authors.length > 0) await requireRepository(gateway, request);
+    let answered = 0;
+    let failed = 0;
+    for (const author of authors) {
+      if (answered === AUTHORS_PER_JOB) break;
+      const items = await searchFor(check, author, failed + 1 < FAILURES_PER_JOB);
+      if (items === "later") {
+        failed += 1;
+        continue;
       }
-    } catch (error) {
-      // What the searches before it have found is not asked for again.
-      failure = { error };
-      break;
+      answered += 1;
+      for (const item of unknown.get(author) ?? []) {
+        answers.set(item.id, isFirstTimeContributor(earlierItemsOf(items, item)));
+      }
     }
+  } catch (error) {
+    // What is known by now is not asked for again. After a stop, the write is refused.
+    failure = { error };
   }
-  if (isBadge.size > 0) {
-    // The list does not say whose it is, and another repository can have got the name meanwhile.
-    if (isAsked) await requireRepository(gateway, request);
-    await check.store((transaction) => storeBadges(transaction, appId, isBadge));
+  if (answers.size > 0) {
+    await check.store((transaction) => storeAnswers(transaction, appId, answers));
   }
   if (failure) throw failure.error;
 }
 
-/** The waiting items whose author has a login. The newest first. */
+/** "No badge", if what is stored here says so. A badge ends with an earlier item, or with the account. */
+function answerFromHere(item: Candidate): (readonly [string, boolean])[] {
+  const { id, author, isFirstTime, hasEarlier, isKnown } = item;
+  const isOver = hasEarlier || (isFirstTime ? author === null : isKnown);
+  return isOver ? [[id, false]] : [];
+}
+
+/**
+ * `null` if the items of this author cannot be known, and `later` if another job may know them. Fails if the
+ * next author would fare no better: GitHub does not answer for the repository either, or the budget is empty.
+ */
+async function searchFor(
+  { gateway, request }: FirstTimeCheck,
+  author: string,
+  mayFail: boolean,
+): Promise<Awaited<ReturnType<typeof readItemsOfAuthor>> | "later"> {
+  request.signal.throwIfAborted();
+  try {
+    return await readItemsOfAuthor(gateway, { ...request, author });
+  } catch (error) {
+    request.signal.throwIfAborted();
+    const isFinal = error instanceof GatewayError && FINAL_FAILURES.has(error.code);
+    if (!isFinal && !(mayFail && isOutageFailure(error))) throw error;
+    const isAnswering = await requireRepository(gateway, request).then(
+      () => true,
+      () => false,
+    );
+    if (!isAnswering) throw error;
+    return isFinal ? null : "later";
+  }
+}
+
+/** The waiting items with a badge, and those that nobody has looked at. The oldest first. */
 async function readCandidates({
   database,
   appId,
 }: Pick<FirstTimeCheck, "database" | "appId">): Promise<readonly Candidate[]> {
   const earlier = alias(activityItems, "earlier");
+  const isStored = (condition: SQL | undefined) =>
+    sql<boolean>`${exists(
+      database
+        .select({ id: earlier.id })
+        .from(earlier)
+        .where(and(ofAuthor, isEarlier, condition)),
+    )}`;
   const isEarlier = or(
     lt(earlier.openedAt, activityItems.openedAt),
     and(eq(earlier.openedAt, activityItems.openedAt), lt(earlier.number, activityItems.number)),
   );
-  const counts = or(eq(earlier.kind, "issue"), eq(earlier.state, "merged"));
   const ofAuthor = and(
     eq(earlier.appId, activityItems.appId),
     eq(earlier.authorId, activityItems.authorId),
@@ -101,29 +154,31 @@ async function readCandidates({
       number: activityItems.number,
       openedAt: activityItems.openedAt,
       author: githubUsers.login,
-      isFirstTime: activityItems.isFirstTime,
-      hasEarlier: sql<boolean>`${exists(
-        database
-          .select({ id: earlier.id })
-          .from(earlier)
-          .where(and(ofAuthor, isEarlier, counts)),
-      )}`,
+      isFirstTime: sql<true | null>`${activityItems.isFirstTime}`,
+      hasEarlier: isStored(or(eq(earlier.kind, "issue"), eq(earlier.state, "merged"))),
+      isKnown: isStored(eq(earlier.isFirstTime, false)),
     })
     .from(activityItems)
-    .innerJoin(githubUsers, eq(githubUsers.githubUserId, activityItems.authorId))
-    .where(and(eq(activityItems.appId, appId), isWaitingItem))
-    .orderBy(sql`${activityItems.openedAt} desc`, sql`${activityItems.number} desc`);
+    .leftJoin(githubUsers, eq(githubUsers.githubUserId, activityItems.authorId))
+    .where(
+      and(
+        eq(activityItems.appId, appId),
+        isWaitingItem,
+        sql`${activityItems.isFirstTime} is not false`,
+      ),
+    )
+    .orderBy(activityItems.openedAt, activityItems.number);
 }
 
-async function storeBadges(
+async function storeAnswers(
   transaction: LockedTransaction,
   appId: string,
-  isBadge: ReadonlyMap<string, boolean>,
+  answers: ReadonlyMap<string, boolean>,
 ): Promise<void> {
   await transaction.execute(sql`
       update ${activityItems} set is_first_time = found.is_first_time
       from unnest(
-        ${sql.param([...isBadge.keys()])}::uuid[], ${sql.param([...isBadge.values()])}::boolean[]
+        ${sql.param([...answers.keys()])}::uuid[], ${sql.param([...answers.values()])}::boolean[]
       ) as found (id, is_first_time)
       where ${activityItems.id} = found.id and ${activityItems.appId} = ${appId}`);
 }

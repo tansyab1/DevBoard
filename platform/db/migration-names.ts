@@ -11,4 +11,5 @@ export const MIGRATION_NAMES: readonly string[] = [
   "0004_sync_attempts",
   "0005_release_notes",
   "0006_totals_done",
+  "0007_first_time_unknown",
 ];

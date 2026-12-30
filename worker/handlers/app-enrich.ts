@@ -22,7 +22,8 @@ import type { MakeHandler } from "./make-handler";
  *
  * A failed job is not tried again, also when there was no budget (ADR-0004). What is missing comes with the next
  * sync that finds a change. For an app without changes that is the daily full pass, which reads without validators
- * and so counts as changed. This depends on what such a pass asks for, which open question 16a may change (T-150).
+ * and so counts as changed. The first-time check needs it too: it looks up a limited number of authors in a job.
+ * This depends on what such a pass asks for, which open question 16a may change (T-150).
  *
  * Known limit, open question 25: a large import can use up the share of this job for the hour. In a model with
  * `shares.ts` and 4 files per repository, 57 of 100 apps then have no contributors for about a day, and none of 50.
@@ -36,7 +37,7 @@ export const appEnrich: MakeHandler = (worker) =>
       closed_items: (target: EnrichTarget) => refreshClosedItems(context, target),
       first_time: (target: EnrichTarget) =>
         refreshFirstTime({
-          ...{ database, gateway, appId, turn: target.syncGeneration },
+          ...{ database, gateway, appId },
           request: requestOf(target, context),
           store: (store) => storeOfApp(context, target, store),
         }),

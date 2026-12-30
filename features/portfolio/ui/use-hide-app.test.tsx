@@ -274,13 +274,17 @@ describe("a failure brings it back with Retry", () => {
     }
   });
 
-  it("if only the answer was lost, the list tells the truth, and Undo comes back", async () => {
+  it.each([
+    ["only the answer was lost", new NoAnswerError("no answer")],
+    ["the server failed after it was done", refusal("internal_error")],
+    ["the server does not know", refusal("result_unknown", 503)],
+  ])("if %s, the list tells the truth, and Undo comes back", async (_what, error) => {
     await show();
     const { fail } = gate();
     await hide("app-1");
     server.hidden.add("id-1");
 
-    await fail(new NoAnswerError("no answer"));
+    await fail(error);
 
     await waitFor(() => expect(screen.queryByText("Couldn't hide octo/app-1.")).toBeNull());
     expect(await screen.findByText(HIDDEN)).toBeVisible();

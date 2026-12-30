@@ -131,6 +131,29 @@ describe("no request goes on after the job", () => {
     expect(await stored()).toEqual([]);
   });
 
+  test("the others are ended, and do not fail with the error of the first", async () => {
+    world.control.clearFaults();
+    // The first answer is late, so all are sent. A new connection each, so GitHub cannot lose two.
+    world.control.addFault({ match: isBlob, effect: { type: "answer", status: 500 }, times: 1 });
+    world.control.addFault({ match: isBlob, effect: { type: "hang" }, times: 99 });
+    const failures: unknown[] = [];
+    const { gateway } = counting();
+    const rest = gateway.rest.bind(gateway);
+    const watched = {
+      ...gateway,
+      rest: (request: Parameters<typeof rest>[0]) =>
+        rest(request).catch((error: unknown) => {
+          failures.push(error);
+          throw error;
+        }),
+    } as typeof gateway;
+    await world.run(SHARED, { gateway: watched });
+    const own = failures.filter((error) => error instanceof GatewayError);
+    expect(own).toHaveLength(1);
+    expect(failures).toHaveLength(PATHS.length);
+    expect(await world.row()).toMatchObject({ lastErrorCode: "github_error" });
+  });
+
   test("a file that fails after the first failure does not change the reason", async () => {
     const { stopped, gateway } = counting(async (index) => {
       if (index === 2) throw new GatewayError("forbidden", { status: 403 });

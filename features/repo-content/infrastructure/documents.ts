@@ -182,8 +182,9 @@ async function readTexts(
   options: PrepareOptions,
   open: readonly OpenFile[],
 ): Promise<readonly (OpenFile & { readonly text: Text })[]> {
-  const failed = new AbortController();
-  const signals = [failed.signal, ...(options.signal ? [options.signal] : [])];
+  const failures: unknown[] = [];
+  const stop = new AbortController();
+  const signals = [stop.signal, ...(options.signal ? [options.signal] : [])];
   const stoppable = { ...options, signal: AbortSignal.any(signals) };
   const read = async (one: OpenFile) => {
     try {
@@ -191,14 +192,15 @@ async function readTexts(
       const text = known && isWhole(known) ? known : await download(gateway, stoppable, file);
       return { ...one, text };
     } catch (error) {
-      // Only the first call has an effect, so its reason stays.
-      failed.abort(error);
+      failures.push(error);
+      // Without the error, or each of the others would count as such a failure too.
+      stop.abort();
       throw error;
     }
   };
   const reads = open.map(read);
   await Promise.allSettled(reads);
-  failed.signal.throwIfAborted();
+  if (failures.length > 0) throw failures[0];
   return Promise.all(reads);
 }
 

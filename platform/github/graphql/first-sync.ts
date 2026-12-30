@@ -27,7 +27,8 @@ const FIRST_SYNC_QUERY = `query FirstSync($owner: String!, $name: String!, $owne
 }`;
 const fields = defaultBranchFields.and(openItemsFields);
 
-const GATEWAY_TIMEOUT = 504;
+/** What GitHub answers when it ends a query that takes too long. */
+const ENDED_BY_GITHUB: readonly (number | undefined)[] = [502, 504];
 
 /**
  * What can come from the size of the query: too many resources, an answer that lacks a part, or no answer in
@@ -41,7 +42,7 @@ const TOO_HEAVY: ReadonlySet<GatewayErrorCode> = new Set<GatewayErrorCode>([
 
 /**
  * `null` if the query was too heavy. The gateway has retried it before, and has asked whether GitHub has an
- * outage, where ADR-0005 wants that: a `504` can mean both.
+ * outage, where ADR-0005 wants that: a `502` or a `504` can mean both.
  */
 async function readTogether(
   gateway: GithubGateway,
@@ -57,7 +58,7 @@ async function readTogether(
     });
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
-    if (TOO_HEAVY.has(error.code) || error.status === GATEWAY_TIMEOUT) return null;
+    if (TOO_HEAVY.has(error.code) || ENDED_BY_GITHUB.includes(error.status)) return null;
     throw error;
   }
 }

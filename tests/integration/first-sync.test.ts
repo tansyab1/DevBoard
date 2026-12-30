@@ -92,17 +92,15 @@ describe.each([
     return requests.join(" ");
   };
 
+  const IN_PARTS = `${FAILED_THREE_TIMES} ${outageTest} DefaultBranch Issues PullRequests`;
   test.each<[string, Effect, times: number, requests: string]>([
     ["one lost connection", LOST, 1, "FirstSync FirstSync"],
     ["two lost connections", LOST, 2, FAILED_THREE_TIMES],
     ["one 502", status(502), 1, "FirstSync FirstSync"],
     ["two times 503", status(503), 2, FAILED_THREE_TIMES],
     ["one 504", status(504), 1, "FirstSync FirstSync"],
-    [
-      "504 for this app only",
-      ...([status(504), 3] as const),
-      `${FAILED_THREE_TIMES} ${outageTest} DefaultBranch Issues PullRequests`,
-    ],
+    ["502 for this app only", status(502), 3, IN_PARTS],
+    ["504 for this app only", status(504), 3, IN_PARTS],
   ])("%s, and the app syncs without a failure", async (_, effect, times, requests) => {
     expect(await run(effect, times)).toMatch(new RegExp(`^${requests}$`));
     expect(await world.items()).toMatchObject([{ title: "Bug" }]);
@@ -112,7 +110,6 @@ describe.each([
 
   test.each<[string, Effect]>([
     ["a lost connection", LOST],
-    ["502", status(502)],
     ["503", status(503)],
   ])("%s for this app only is a failure of it, once the test got an answer", async (_, effect) => {
     const requests = new RegExp(`^${FAILED_THREE_TIMES} ${outageTest}$`);
@@ -123,6 +120,7 @@ describe.each([
 
   test.each<[string, Effect]>([
     ["a lost connection", LOST],
+    ["502", status(502)],
     ["504", status(504)],
   ])("%s for all apps pauses all sync, and is no failure of the app", async (_, effect) => {
     world.control.addFault({ match: { kind: "rate_limit" }, effect });

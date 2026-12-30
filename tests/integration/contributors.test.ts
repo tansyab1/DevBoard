@@ -2,6 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { storeWaitingState } from "@/features/inbox/application";
 import { refreshPackageVersions } from "@/features/packages/application";
+import { changeVisibility } from "@/features/portfolio/application/visibility";
 import { isContributorCountIncomplete } from "@/features/trends/application";
 import {
   activityItems,
@@ -308,7 +309,9 @@ describe("the job", () => {
     world.content({ contributors: people(2), items: [closedItem(2, 3)] });
     await enrich();
     expect([await countOf(), await numbers()]).toEqual([2, [2]]);
-    expect(vi.mocked(refreshPackageVersions).mock.calls).toEqual([[{ appId: world.appIdOf() }]]);
+    expect(refreshPackageVersions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ appId: world.appIdOf() }),
+    );
   });
 
   test("it costs 1 request and 3 queries, and one more query for each further 33 closed items", async () => {
@@ -531,6 +534,9 @@ describe("without room or access", () => {
 
   test("open, question 25: without budget after the import, the contributors wait for a change or the next full pass", async () => {
     world.content({ contributors: people(2) });
+    // The second sync stores the validator that the first one leaves out.
+    await world.run(SCHEDULED);
+    await world.makeDue();
     await world.run(SCHEDULED);
     expect(await enrichJobs()).toBe(1);
     await spendBudget();
@@ -554,5 +560,60 @@ describe("without room or access", () => {
     expect(await world.queued(ENRICH)).toMatchObject([{ data: { appId: world.appIdOf() } }]);
     expect(JOBS.appEnrich.retryLimit).toBe(0);
     expect(await world.owner.$count(instanceState)).toBe(1);
+  });
+});
+
+describe("a hide and the store at the same time", () => {
+  const hide = async () => {
+    const { dataGeneration: generation } = present(
+      (await world.owner.select().from(instanceState))[0],
+    );
+    const change = { appId: world.appIdOf(), generation, visibility: "hidden" } as const;
+    return changeVisibility(world.app, change);
+  };
+  /** Keeps every write to `apps` waiting while `act` runs. Locks on its rows are given. */
+  const whileClosed = (act: (barrier: number) => Promise<void>) =>
+    world.owner.transaction(async (transaction) => {
+      await transaction.execute(sql`lock table ${apps} in share mode`);
+      await act(await backendOf(transaction));
+    });
+  const hidden = { status: "fulfilled", value: { outcome: "written", value: true } };
+  const done = { status: "fulfilled", value: undefined };
+
+  test("the hide comes first: the store waits for it and stores nothing", async () => {
+    world.content({ contributors: people(2) });
+    const [read, goOn] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const gateway = world.interruptedAt(LIST, async () => {
+      read.resolve();
+      await goOn.promise;
+    });
+    const running = track(enrich({ gateway }));
+    await read.promise;
+    let hiding = track(Promise.resolve<unknown>(undefined));
+    await whileClosed(async (barrier) => {
+      hiding = track(hide());
+      const hider = await waitBehind(world.owner, barrier, hiding, "hold the hide open");
+      goOn.resolve();
+      await waitBehind(world.owner, hider, running, "wait for the hide");
+    });
+    expect([await hiding.settled, await running.settled]).toEqual([hidden, done]);
+    expect([await world.owner.$count(appContributors), await countOf()]).toEqual([0, null]);
+  });
+
+  test("the store comes first: the hide waits for it, and what was stored stays", async () => {
+    world.content({ contributors: people(2) });
+    let [running, hiding] = [
+      track(Promise.resolve<unknown>(undefined)),
+      track(Promise.resolve<unknown>(undefined)),
+    ];
+    await whileClosed(async (barrier) => {
+      running = track(enrich());
+      const storer = await waitBehind(world.owner, barrier, running, "hold the store open");
+      hiding = track(hide());
+      await waitBehind(world.owner, storer, hiding, "wait for the store");
+    });
+    expect([await running.settled, await hiding.settled]).toEqual([done, hidden]);
+    expect((await world.row()).visibility).toBe("hidden");
+    expect([await world.owner.$count(appContributors), await countOf()]).toEqual([2, 2]);
   });
 });

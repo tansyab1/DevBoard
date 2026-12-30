@@ -120,9 +120,10 @@ test("when its part cannot load, every entry is there as a button, and later the
   await button(page).hover();
   await page.keyboard.press("Control+k");
   await expect(palette(page).getByText("App search unavailable")).toBeVisible();
-  // Tab goes through the entries.
-  await page.keyboard.press("Tab");
+  // The field that had the focus is gone, and Tab goes on through the entries.
   await expect(palette(page).getByRole("button", { name: "Overview" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(palette(page).getByRole("button").nth(1)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(palette(page)).toHaveCount(0);
 

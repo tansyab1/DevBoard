@@ -3,6 +3,7 @@
 import { Tabs as TabsPrimitive } from "radix-ui";
 import {
   type ComponentProps,
+  type MouseEvent,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -112,9 +113,48 @@ export function TabsList({ className, children, ref, ...props }: TabsListProps) 
   );
 }
 
-export type TabsTriggerProps = Omit<ComponentProps<typeof TabsPrimitive.Trigger>, "asChild">;
+export type TabsTriggerProps = Omit<ComponentProps<typeof TabsPrimitive.Trigger>, "asChild"> & {
+  /**
+   * The address of the tab, if it has one. The tab is then a link: a plain click tells `onValueChange` only,
+   * and one that asks for a new tab or window of the browser is left to it.
+   */
+  href?: string;
+};
 
-export function TabsTrigger({ className, children, ...props }: TabsTriggerProps) {
+/** A press of another button than the first is none for Radix, and gives no `click`. */
+const isForBrowser = ({ metaKey, ctrlKey, shiftKey, altKey }: MouseEvent) =>
+  metaKey || ctrlKey || shiftKey || altKey;
+
+/** What a link does that a button does not. Whatever is prevented here is not handled by Radix either. */
+const LINK_HANDLERS = {
+  // The press selects a tab. This one must not, and must not move the focus, which selects too.
+  onMouseDown: (event) => {
+    if (isForBrowser(event)) event.preventDefault();
+  },
+  onClick: (event) => {
+    if (isForBrowser(event)) return;
+    event.preventDefault();
+    // A click without a press, as a screen reader makes it. The focus selects the tab.
+    event.currentTarget.focus();
+  },
+  // Space would scroll the page. The tab with the focus is selected already.
+  onKeyDown: (event) => {
+    if (event.key === " ") event.preventDefault();
+  },
+} satisfies Partial<ComponentProps<typeof TabsPrimitive.Trigger>>;
+
+export function TabsTrigger({ className, children, href, ...props }: TabsTriggerProps) {
+  const content = (
+    <>
+      {children}
+      <span
+        data-slot="tabs-indicator"
+        aria-hidden="true"
+        // A border and not a background, because forced-colours mode removes backgrounds.
+        className="invisible absolute inset-x-0 -bottom-1.5 origin-left border-b-(length:--border-width-indicator) border-primary transition-transform duration-(--motion-duration-normal) ease-standard group-aria-selected/tab:visible"
+      />
+    </>
+  );
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
@@ -127,15 +167,18 @@ export function TabsTrigger({ className, children, ...props }: TabsTriggerProps)
         "before:absolute before:inset-x-0 before:-top-1 before:-bottom-1.5",
         className,
       )}
+      {...(href !== undefined && LINK_HANDLERS)}
       {...props}
+      asChild={href !== undefined}
     >
-      {children}
-      <span
-        data-slot="tabs-indicator"
-        aria-hidden="true"
-        // A border and not a background, because forced-colours mode removes backgrounds.
-        className="invisible absolute inset-x-0 -bottom-1.5 origin-left border-b-(length:--border-width-indicator) border-primary transition-transform duration-(--motion-duration-normal) ease-standard group-aria-selected/tab:visible"
-      />
+      {href === undefined ? (
+        content
+      ) : (
+        // On a link, `type` would be the kind of the file behind it.
+        <a href={href} type={undefined}>
+          {content}
+        </a>
+      )}
     </TabsPrimitive.Trigger>
   );
 }

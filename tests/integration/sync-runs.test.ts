@@ -74,9 +74,10 @@ async function retry(runId: string) {
 }
 const begin = (appId: string, automatic: "scheduled" | "webhook" = "webhook") =>
   runs.startItems(db, { appId, generation, automatic });
-/** One sync of an app, from its start to its end. */
+/** One sync of an app, from its start to its end. A sync that succeeds has stored the app. */
 async function sync(appId: string, end: RunItemEnd, automatic?: "scheduled" | "webhook") {
-  await runs.endItems(db, present(await begin(appId, automatic)), end);
+  const running = present(await begin(appId, automatic));
+  await runs.endItems(db, running, end, end.kind === "succeeded");
 }
 const read = async (runId: string) => present(await runs.read(db, runId)).run;
 const itemOf = async (runId: string, appId: string) =>
@@ -454,7 +455,7 @@ describe("items that wait", () => {
     // Due in an hour, so that only the item brings the app into the queue.
     const appId = await insertApp(database, { nextSyncAt: new Date(Date.now() + 3_600_000) });
     const { jobs } = await start(database, "web");
-    await newRun("refresh_app", [appId]);
+    const runId = await newRun("refresh_app", [appId]);
     await sync(appId, NO_ROOM);
     await db.insert(githubConnection).values({ installationId: 1, status: "connected" });
     const limits = { limit: 5_000, resetAt: new Date(Date.now() + 3_600_000) };
@@ -470,8 +471,14 @@ describe("items that wait", () => {
     const runTick = () => run(null, { jobId: "", signal, write: writeWithLock });
 
     await setUsed(2_500);
+    // A time that has passed, as after a sync that was tried an hour ago.
+    await db.update(syncRunItems).set({ expectedAt: new Date(Date.now() - 3_600_000) });
     await runTick();
     expect(await jobRows(db, "app-sync")).toEqual([]);
+    // No room at all until GitHub's hour ends.
+    const item = await itemOf(runId, appId);
+    expect(item).toMatchObject({ status: "deferred", deferredReason: "budget" });
+    expect(Date.parse(item.expectedAt ?? "")).toBeGreaterThan(Date.now() + 3_500_000);
 
     await setUsed(0);
     await runTick();
@@ -529,21 +536,130 @@ describe("the active run", () => {
     ]);
   });
 
-  test("a scheduled sync leaves the items of the owner alone", async () => {
-    const [app] = (await addApps(1)) as [string];
-    const runId = await newRun("refresh_app", [app]);
-
-    await sync(app, OK, "scheduled");
-
-    expect(await read(runId)).toMatchObject({ status: "queued", succeeded: 0 });
-  });
-
   test("an app that is gone or hidden gets no run", async () => {
     const [app] = (await addApps(1)) as [string];
     await hide(app);
 
     expect([await begin(app), await begin(NO_ID)]).toEqual([null, null]);
     expect(await allRuns()).toEqual([]);
+  });
+});
+
+describe("an item that waits while a scheduled sync brings its app", () => {
+  test("is done in every run of the owner that waits for the app", async () => {
+    const [app, other] = (await addApps(2)) as [string, string];
+    const imported = await newRun("import", [app, other]);
+    const refresh = await newRun("refresh_app", [app]);
+    await sync(app, NO_ROOM);
+
+    await sync(app, OK, "scheduled");
+
+    expect(await itemOf(imported, app)).toMatchObject({
+      ...{ status: "succeeded", durationMs: 900, deferredReason: null, expectedAt: null },
+    });
+    expect(await read(imported)).toMatchObject({ status: "running", succeeded: 1, failed: 0 });
+    expect(await itemOf(imported, other)).toMatchObject({ status: "waiting" });
+    expect(await read(refresh)).toMatchObject({ status: "completed", succeeded: 1, total: 1 });
+  });
+
+  test("is done also if no job of the import has reached it yet", async () => {
+    const [app] = (await addApps(1)) as [string];
+    const runId = await newRun("import", [app]);
+
+    await sync(app, OK, "scheduled");
+
+    expect(await read(runId)).toMatchObject({ status: "completed", succeeded: 1 });
+    expect(vi.mocked(recordUsageEvent).mock.calls.map(([, { event }]) => event)).toMatchObject([
+      { name: "import_completed", fields: { repoCount: 1, failedCount: 0 } },
+    ]);
+  });
+
+  test("goes on waiting if the sync began before the run: that data is older than the click", async () => {
+    const [app] = (await addApps(1)) as [string];
+    const running = present(await begin(app, "scheduled"));
+    const runId = await newRun("refresh_all", [app]);
+    // The clock was set back between the two, so the time of the run is the earlier one.
+    const startedAt = sql`${syncRuns.startedAt} - interval '1 hour'`;
+    await db.update(syncRuns).set({ startedAt }).where(eq(syncRuns.id, runId));
+
+    await runs.endItems(db, running, OK, true);
+
+    expect(await read(runId)).toMatchObject({ status: "queued", succeeded: 0 });
+  });
+
+  test("starts a run that nobody has started, because the rest of it still waits", async () => {
+    const [app, other] = (await addApps(2)) as [string, string];
+    const runId = await newRun("import", [app, other]);
+
+    await sync(app, OK, "scheduled");
+
+    expect(await read(runId)).toMatchObject({ status: "running", succeeded: 1, total: 2 });
+  });
+
+  test.each([
+    ["webhook", "scheduled"],
+    ["scheduled", "webhook"],
+  ] as const)("in a run of the kind %s is left alone by a %s sync", async (trigger, automatic) => {
+    const [app] = (await addApps(1)) as [string];
+    const runId = present(await begin(app, trigger)).runs[0]?.id ?? "";
+    await db.update(syncRunItems).set({ status: "waiting" });
+
+    await sync(app, OK, automatic);
+
+    const items = db.select().from(syncRunItems).where(eq(syncRunItems.runId, runId));
+    expect(await items).toMatchObject([{ status: "waiting", durationMs: null }]);
+  });
+
+  test.each([
+    ["fails", FAILED],
+    ["finds no room", NO_ROOM],
+    ["is interrupted", { kind: "interrupted" }],
+  ] as const)("goes on waiting if the sync %s", async (_name, end) => {
+    const [app] = (await addApps(1)) as [string];
+    const runId = await newRun("import", [app]);
+
+    await sync(app, end, "scheduled");
+
+    expect(await read(runId)).toMatchObject({ status: "queued", succeeded: 0, failed: 0 });
+  });
+
+  test("goes on waiting if the sync has stored nothing", async () => {
+    const [app] = (await addApps(1)) as [string];
+    const runId = await newRun("import", [app]);
+
+    await runs.endItems(db, present(await begin(app, "scheduled")), OK);
+
+    expect(await read(runId)).toMatchObject({ status: "queued", succeeded: 0 });
+  });
+
+  test("is left to its own sync if that is running, and counts once", async () => {
+    const [app] = (await addApps(1)) as [string];
+    const runId = await newRun("import", [app]);
+    const own = present(await begin(app));
+
+    await sync(app, OK, "scheduled");
+    expect(await itemOf(runId, app)).toMatchObject({ status: "running" });
+    await runs.endItems(db, own, { ...OK, durationMs: 5 }, true);
+
+    expect(await itemOf(runId, app)).toMatchObject({ status: "succeeded", durationMs: 5 });
+    expect(await read(runId)).toMatchObject({ succeeded: 1, total: 1 });
+  });
+
+  test("changes nothing in a run that was stopped, nor in one whose app is hidden", async () => {
+    const [app, hidden] = (await addApps(2)) as [string, string];
+    const stopped = await newRun("import", [app]);
+    await db.update(syncRuns).set({ status: "stopped" }).where(eq(syncRuns.id, stopped));
+    const refresh = await newRun("refresh_all", [app, hidden]);
+    const running = present(await begin(hidden, "scheduled"));
+    await hide(hidden);
+
+    await sync(app, OK, "scheduled");
+    // Its sync is discarded, so it has stored nothing.
+    await runs.endItems(db, running, { kind: "interrupted" });
+
+    expect(await read(stopped)).toMatchObject({ status: "stopped", succeeded: 0 });
+    // What is hidden is no work any more, so the run is over.
+    expect(await read(refresh)).toMatchObject({ status: "completed", succeeded: 1, total: 1 });
   });
 });
 

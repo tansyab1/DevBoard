@@ -35,18 +35,25 @@ export type Connection = components["schemas"]["GithubConnection"];
 type Status = Connection["status"];
 
 const CONNECTION = ["github-connection"];
+/** Holds the status "connected" when Scope has led back here because the connection has ended. */
+export const LEFT_CONNECTED = ["left-connected"];
+export const CONNECT = "/onboarding";
 const NEXT_STEP = "/onboarding?step=scope";
 const PERMISSIONS = ["metadata", "contents", "issues", "pull_requests"] as const;
 
 const CHECK_POLL_MS = 2_000;
 /** Without a check, for what changes on GitHub or in another tab. */
-const IDLE_POLL_MS = 10_000;
+export const IDLE_POLL_MS = 10_000;
 /** A check that fails leaves the status `checking` until the next run, minutes later. */
 const LONGEST_CHECK_MS = 30_000;
 /** Every other status stays the same during a check, and nothing tells its end (openapi.yaml). */
 const LONGEST_RECHECK_MS = 15_000;
 
-const hasNoSession = (error: Error | null) =>
+/** For a large button whose text needs more than one line on a phone with large text. */
+export const WRAPPING_BUTTON =
+  "h-auto min-h-(--density-control-lg) px-2 py-2 text-center whitespace-normal md:px-6";
+
+export const hasNoSession = (error: Error | null) =>
   error instanceof ApiError && error.code === "unauthenticated";
 
 /** What the owner has asked for: nothing, a check that may still run, or one without a result. */
@@ -54,7 +61,7 @@ type Ask = "none" | "waiting" | "failed";
 const isWaiting = (ask: Ask, status: Status | undefined) =>
   ask === "waiting" || (ask === "none" && status === "checking");
 
-function useConnection(initial: Connection | null, ask: Ask) {
+export function useConnection(initial: Connection | null, ask: Ask) {
   return useQuery({
     queryKey: CONNECTION,
     queryFn: async ({ signal }) =>
@@ -77,7 +84,7 @@ function useChecks(initial: Connection | null) {
   const [unchanged, setUnchanged] = useState(0);
   /** Not `initial`, because a later visit begins with what is already known here. */
   const [seen, setSeen] = useState<{ status?: Status | undefined; before?: Status | undefined }>(
-    {},
+    () => ({ status: client.getQueryData<Status>(LEFT_CONNECTED) }),
   );
 
   const check = useMutation({
@@ -122,7 +129,7 @@ function useChecks(initial: Connection | null) {
 }
 
 /** When a change takes away the control that has the focus, the heading of the step gets it. */
-function useKeptFocus() {
+export function useKeptFocus() {
   const last = useRef<Element | null>(null);
 
   useLayoutEffect(() => {
@@ -160,11 +167,29 @@ export interface ConnectStepProps {
   isReturn: boolean;
 }
 
+/**
+ * Whether this visit is the way back from GitHub. It counts once: the address loses its step, so a reload,
+ * "Back" and a bookmark find another one. Anybody can link to the address. Then the page shows a message, or
+ * goes on to Scope if the App is installed, and does nothing else.
+ */
+function useReturn(isReturn: boolean): boolean {
+  // The router can show the page again as the server gave it, but then with the address of that moment.
+  const [isNow] = useState(
+    () => isReturn && (typeof window === "undefined" || window.location.search !== ""),
+  );
+  useEffect(() => {
+    // With the state of the router, or it does not show this page again on "Back".
+    if (isNow) window.history.replaceState(window.history.state, "", CONNECT);
+  }, [isNow]);
+  return isNow;
+}
+
 /** S1, Connect (R-003, R-004). Needs `common`, `onboarding`, `settings` and `sync`. */
-export function ConnectStep({ initial, isReturn }: ConnectStepProps) {
+export function ConnectStep({ initial, ...props }: ConnectStepProps) {
   const t = useTranslations();
   const router = useRouter();
   const { query, isChecking, unchanged, before, hasFailed, checkAgain } = useChecks(initial);
+  const isReturn = useReturn(props.isReturn);
   const { data } = query;
   const status = data?.status;
   const hasSyncError = data?.lastSyncError === "connection_error";
@@ -172,7 +197,9 @@ export function ConnectStep({ initial, isReturn }: ConnectStepProps) {
   const isUnknown = !data && (query.isFetched || query.isPaused);
   const problem = problemOf(status, before, isReturn);
 
-  const goesOn = status === "connected" && before !== undefined && !hasSyncError;
+  // The check of a return can end before the page has the first state.
+  const hasArrived = before !== undefined || isReturn;
+  const goesOn = status === "connected" && hasArrived;
   useEffect(() => {
     if (goesOn) router.push(NEXT_STEP);
   }, [goesOn, router]);
@@ -223,11 +250,7 @@ export function ConnectStep({ initial, isReturn }: ConnectStepProps) {
             <Skeleton variant="block" className="h-(--density-control-lg) md:max-w-72" />
           )}
           {data?.status === "not_installed" && (
-            <Button
-              asChild
-              size="lg"
-              className="h-auto min-h-(--density-control-lg) px-4 py-2 text-center whitespace-normal md:px-6"
-            >
+            <Button asChild size="lg" className={WRAPPING_BUTTON}>
               <GithubLink href={data.installUrl}>{t("onboarding.connect.install")}</GithubLink>
             </Button>
           )}
@@ -235,6 +258,7 @@ export function ConnectStep({ initial, isReturn }: ConnectStepProps) {
             <Button
               size="lg"
               variant={status === "not_installed" ? "outline" : "default"}
+              className={WRAPPING_BUTTON}
               loading={isUnknown ? query.isFetching : isChecking}
               onClick={isUnknown ? () => void query.refetch() : checkAgain}
             >
@@ -269,7 +293,9 @@ function Problem({
   return (
     <Alert variant="destructive" announce={false}>
       <CircleAlertIcon aria-hidden="true" />
-      <AlertDescription key={round}>{text}</AlertDescription>
+      <AlertDescription key={round} className="min-w-0 wrap-anywhere">
+        {text}
+      </AlertDescription>
       {manageUrl && (
         <AlertActions>
           <GithubLink href={manageUrl} className="py-0.5 font-medium">
@@ -298,14 +324,18 @@ function Line({
   );
 }
 
-function GithubLink({ children, ...props }: ComponentProps<"a">) {
+export function GithubLink({ children, ...props }: ComponentProps<"a"> & { children: string }) {
   const t = useTranslations("common");
 
   return (
     <a {...props} target="_blank" rel="noopener noreferrer">
-      <span>
-        {children}
-        <ExternalLinkIcon aria-hidden="true" className="ms-1.5 inline size-3 align-baseline" />{" "}
+      <span className="min-w-0 wrap-anywhere">
+        {children.slice(0, -1)}
+        {/* Otherwise the sign can stand alone in the next line. A whole word can be too long for one line. */}
+        <span className="whitespace-nowrap">
+          {children.slice(-1)}
+          <ExternalLinkIcon aria-hidden="true" className="ms-1.5 inline size-3 align-baseline" />
+        </span>{" "}
         <span className="sr-only">{t("opensGithub")}</span>
       </span>
     </a>
@@ -317,13 +347,16 @@ function Permissions() {
   const t = useTranslations("onboarding.connect");
 
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <ul aria-labelledby={STEP_HEADING} className="divide-y rounded-md border">
         {PERMISSIONS.map((name) => (
           <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-            <span className="flex min-w-0 grow items-center gap-3">
+            {/* With large text the name gets a line of its own below the sign. */}
+            <span className="flex min-w-0 grow flex-wrap items-center gap-x-3">
               <LockIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 wrap-anywhere">{t(`permissions.${name}`)}</span>
+              <span className="min-w-0 flex-1 basis-24 wrap-anywhere">
+                {t(`permissions.${name}`)}
+              </span>
             </span>
             <Badge variant="outline">{t("permissionRead")}</Badge>
           </li>

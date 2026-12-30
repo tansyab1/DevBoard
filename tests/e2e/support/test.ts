@@ -108,6 +108,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       route.fulfill({ contentType: "image/png", body: AVATAR }),
     );
     const policy = await watchPolicy(context);
+    outside.watchPages(context);
     await provide(context);
     await policy.check();
     outside.check();

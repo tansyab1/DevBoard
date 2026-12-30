@@ -24,6 +24,7 @@ const address = vi.hoisted(() => {
   const state = {
     path: "/settings/sync",
     pushed: [] as string[],
+    replaced: [] as string[],
     tell: () => listeners.forEach((listener) => listener()),
     go: (path: string) => {
       state.path = path;
@@ -43,6 +44,10 @@ vi.mock("next/navigation", () => ({
       address.pushed.push(path);
       address.go(path);
     },
+    replace: (path: string) => {
+      address.replaced.push(path);
+      address.go(path);
+    },
   }),
 }));
 
@@ -60,7 +65,7 @@ beforeEach(() => {
   address.go = go;
   action.mockReset();
   Object.assign(api, { apps: appsOf(4), answer: undefined });
-  Object.assign(address, { path: "/settings/sync", pushed: [] });
+  Object.assign(address, { path: "/settings/sync", pushed: [], replaced: [] });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(callApi).mockImplementation((async (method: string, _path: string, input: never) => {
     if (method === "patch") {
@@ -497,6 +502,35 @@ describe("App search unavailable (R-044)", () => {
     },
   );
 
+  it("moves the focus from the field to the first entry when the part does not come", async () => {
+    const part = Promise.withResolvers<never>();
+    vi.mocked(loadPalette).mockReturnValue(part.promise);
+    show();
+    pressOpen();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("textbox", { name: "Search apps and actions" }), "over");
+    await act(() => Promise.resolve(part.reject(new Error("chunk"))));
+
+    const first = await screen.findByRole("button", { name: "Overview" });
+    expect(first).toHaveFocus();
+    // The dialog moves a lost focus to itself one step later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(first).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(address.pushed).toEqual(["/"]));
+  });
+
+  it("leaves the focus where it is if it is not in the field", async () => {
+    const part = Promise.withResolvers<never>();
+    vi.mocked(loadPalette).mockReturnValue(part.promise);
+    show();
+    pressOpen();
+    act(() => dialog()?.focus());
+    await act(() => Promise.resolve(part.reject(new Error("chunk"))));
+    await screen.findByRole("button", { name: "Overview" });
+    expect(dialog()).toHaveFocus();
+  });
+
   it("keeps what the owner types while the part loads", async () => {
     const part = Promise.withResolvers<Awaited<ReturnType<typeof loadPalette>>>();
     const real = await vi.importActual<{ loadPalette: typeof loadPalette }>("./load-palette");
@@ -625,6 +659,22 @@ describe("actions", () => {
     },
   );
 
+  it("does only the first of two entries that are pressed before the palette is gone", async () => {
+    show();
+    await open();
+    const [first, second] = [/^Settings › Appearance$/, /^Toggle theme$/].map((name) =>
+      screen.getByRole("option", { name }),
+    ) as [HTMLElement, HTMLElement];
+    act(() => {
+      fireEvent.click(first);
+      fireEvent.click(second);
+    });
+    await waitFor(() => expect(address.pushed).toEqual(["/settings/appearance"]));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(address.pushed).toEqual(["/settings/appearance"]);
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it("hides the app and focuses the heading of the overview (R-007)", async () => {
     address.path = "/apps/octo/app-1";
     show();
@@ -632,7 +682,9 @@ describe("actions", () => {
     await user.type(field(), "hide");
     await user.keyboard("{Enter}");
 
-    await waitFor(() => expect(address.pushed).toEqual(["/"]));
+    // "Back" must not lead to the app again.
+    await waitFor(() => expect(address.replaced).toEqual(["/"]));
+    expect(address.pushed).toEqual([]);
     expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toHaveFocus();
     expect(
       await screen.findByText("octo/app-1 hidden. It won't sync until you unhide it."),
@@ -640,6 +692,7 @@ describe("actions", () => {
     expect(callApi).toHaveBeenCalledWith("patch", "/api/v1/apps/{appId}", {
       path: { appId: "id-1" },
       body: { visibility: "hidden" },
+      keepalive: true,
     });
     // The focus does not go back to the button of the palette later.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));

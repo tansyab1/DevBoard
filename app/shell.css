@@ -35,6 +35,11 @@
   }
 }
 
+/* S3: the tabs. */
+:root:has([data-slot="tabs-list"].sticky) {
+  --sticky-extra: var(--shell-tab-list-height);
+}
+
 /* 400 px or less: at 400% zoom or on a phone on its side, bars would cover most of the page. */
 @media (max-height: --spacing(100)) {
   :root {

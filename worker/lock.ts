@@ -18,14 +18,20 @@ const ANSWER_LIMIT_MS = 5_000;
 /** More than CHECK_MS and ANSWER_LIMIT_MS together, which is how long a loss can stay unseen. */
 export const TAKEOVER_WAIT_MS = 15_000;
 
-/** PostgreSQL asks a host that says nothing after 10 seconds, 3 times, and frees its lock after 25. */
-const KEEPALIVE =
-  "-c tcp_keepalives_idle=10 -c tcp_keepalives_interval=5 -c tcp_keepalives_count=3";
+/**
+ * PostgreSQL asks a host that says nothing after 10 seconds, 3 times, and frees its lock after 25. It does not
+ * ask while an answer of its own is unconfirmed, so the last setting ends that wait after 25 seconds too. A
+ * slow host confirms what it gets, and is not cut off.
+ */
+const VANISHED_HOST = [
+  "-c tcp_keepalives_idle=10 -c tcp_keepalives_interval=5 -c tcp_keepalives_count=3",
+  "-c tcp_user_timeout=25000",
+].join(" ");
 
 export const lockSession = (connection: ClientConfig): ClientConfig => ({
   ...connection,
   connectionTimeoutMillis: ANSWER_LIMIT_MS,
-  options: KEEPALIVE,
+  options: VANISHED_HOST,
 });
 
 interface LockOptions {

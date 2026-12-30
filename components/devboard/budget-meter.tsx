@@ -57,7 +57,7 @@ export function BudgetMeter({ budget, onRetry }: BudgetMeterProps) {
           <Button
             variant="outline"
             size="sm"
-            className="max-md:h-(--density-control-lg) md:justify-self-start"
+            className="min-w-0 max-md:h-(--density-control-lg) md:justify-self-start"
             onClick={() => {
               // The button is about to go, and the focus would go with it.
               region.current?.focus();

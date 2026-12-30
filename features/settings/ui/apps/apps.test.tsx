@@ -41,7 +41,7 @@ beforeEach(() => {
       await Promise.resolve();
       const failure = server.fail[method]?.shift();
       if (failure) {
-        if (method === "delete" && failure instanceof ApiError)
+        if (failure instanceof ApiError && failure.code === "not_found")
           server.purged = server.purged.slice(1);
         throw failure;
       }
@@ -331,6 +331,33 @@ describe("a purge", () => {
 
 describe("Unhide and re-import", () => {
   const NAME = "Unhide and re-import repository 111";
+
+  /** Both tries fail for the page. The server has done it, or not. */
+  it.each<[string, Error[]]>([
+    ["no answer to both", [new NoAnswerError(), new NoAnswerError()]],
+    ["500 to the repeat", [new NoAnswerError(), refusal(500, "internal_error")]],
+    ["429 to the repeat", [new NoAnswerError(), refusal(429, "rate_limited")]],
+    ["500 at once", [refusal(500, "internal_error")]],
+  ])("the list says that it is done, after %s", async (_, failures) => {
+    [server.purged, server.fail.delete] = [["111", "222"], failures];
+    await open({ visible: [], hidden: [] });
+    button(NAME).focus();
+    server.purged = ["222"];
+    fireEvent.click(button(NAME));
+    await screen.findByText("Repository 111 is importing again.");
+    expect(screen.queryByText("Couldn't re-import repository 111.")).toBeNull();
+    await waitFor(() => expect(button("Unhide and re-import repository 222")).toHaveFocus());
+  });
+
+  it("without a list either, nobody knows, so it can be tried again", async () => {
+    server.purged = ["111"];
+    server.fail.delete = [refusal(500, "internal_error")];
+    await open({ visible: [], hidden: [] });
+    server.fail.get = [new NoAnswerError()];
+    fireEvent.click(button(NAME));
+    await screen.findByText("Couldn't re-import repository 111.");
+    expect(button("Retry")).toBeVisible();
+  });
 
   it.each<[string, Error[], number]>([
     ["at once", [], 1],

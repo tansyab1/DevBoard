@@ -8,21 +8,20 @@ const PAGE_LIMIT = 100;
 
 /** The IDs of the purged repositories, which is all that DevBoard keeps of them (A-UX10). */
 export const usePurged = () =>
-  useQuery({
-    queryKey: PURGED,
-    queryFn: async ({ signal }) => {
-      const ids = new Set<string>();
-      for (let cursor: string | undefined; ;) {
-        const query = { limit: PAGE_LIMIT, cursor };
-        const { data, meta } = await callApi("get", "/api/v1/excluded-repositories", {
-          ...{ query, signal },
-        });
-        for (const { githubRepoId } of data) ids.add(githubRepoId);
-        if (meta.nextCursor === null) return [...ids];
-        cursor = meta.nextCursor;
-      }
-    },
-  });
+  useQuery({ queryKey: PURGED, queryFn: ({ signal }) => readPurged(signal) });
+
+async function readPurged(signal?: AbortSignal): Promise<string[]> {
+  const ids = new Set<string>();
+  for (let cursor: string | undefined; ;) {
+    const query = { limit: PAGE_LIMIT, cursor };
+    const { data, meta } = await callApi("get", "/api/v1/excluded-repositories", {
+      ...{ query, signal },
+    });
+    for (const { githubRepoId } of data) ids.add(githubRepoId);
+    if (meta.nextCursor === null) return [...ids];
+    cursor = meta.nextCursor;
+  }
+}
 
 /** Changes the list until the caller reads it again. One that is on its way can be older than the change. */
 export function changePurged(client: QueryClient, change: (ids: readonly string[]) => string[]) {
@@ -39,7 +38,14 @@ async function readmit(githubRepoId: string): Promise<void> {
       throw error;
     });
   } catch (error) {
-    if (!(error instanceof ApiError) || error.code !== "not_found") throw error;
+    if (error instanceof ApiError && error.code === "not_found") return;
+    if (error instanceof ApiError && error.code === "unauthenticated") throw error;
+    // The server can have done it all the same, and then it is no longer in the list.
+    const isStillThere = await readPurged().then(
+      (ids) => ids.includes(githubRepoId),
+      () => true,
+    );
+    if (isStillThere) throw error;
   }
 }
 

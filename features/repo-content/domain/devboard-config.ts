@@ -29,7 +29,10 @@ import { isWebAddress } from "@/lib/web-address";
 
 /** Raise it with every change of what is stored: the file is then fetched again after the next push. */
 export const CONFIG_VERSION = 1;
-/** The worst file found of this size takes 0.4 s and 180 MB. A useful one has less than 1 KB. */
+/**
+ * The worst file found of this size takes 0.4 s and 200 MB, and one of 1 MB, the limit of the other files,
+ * 7 s and 1.3 GB in the one process of the worker. A useful one has less than 1 KB.
+ */
 export const MAX_CONFIG_BYTES = 64 * 1_024;
 const MAX_URL = 2_048;
 /** The limit of the contract. */
@@ -119,6 +122,8 @@ function readSettings(text: string): Settings {
     schema: "core",
     lineCounter: counter,
     prettyErrors: false,
+    // Its check compares each key with all others. `entriesOf` does it.
+    uniqueKeys: false,
   });
   const lineAt = (offset: number) => counter.linePos(offset).line;
   const lineOf = ({ range }: Pick<ParsedNode, "range">) => lineAt(range[0]);
@@ -134,8 +139,9 @@ function readSettings(text: string): Settings {
     },
   });
 
-  /** The values of a map by their keys, each with its line. Only these keys may be there. */
+  /** The values of a map by their keys, each with its line. Only these keys may be there, and each once. */
   function* entriesOf<K extends string>(map: YAMLMap.Parsed, known: readonly K[]) {
+    const seen = new Set<K>();
     for (const pair of map.items) {
       const { key, value } = pair;
       if (!isScalar(key)) throw refuse(lineOf(key));
@@ -144,6 +150,8 @@ function readSettings(text: string): Settings {
         const shown = shownKey(key.source);
         throw new Mistake({ code: "unknown_key", line: lineOf(key), key: shown });
       }
+      if (seen.has(name)) throw refuse(lineOf(key));
+      seen.add(name);
       yield { name, value, line: value ? lineOf(value) : lineOf(key) };
     }
   }
@@ -212,8 +220,10 @@ const isLink = (url: string): boolean =>
 /** Control characters, halves of characters, line ends, and those that change the direction of text. */
 const HARMFUL = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 const isShort = (text: string): boolean => [...text].length <= MAX_LABEL;
+/** A character that shows something. Some letters and symbols are empty by design, such as U+2800. */
+const VISIBLE = /[^\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const isLabel = (text: string): boolean =>
-  text.trim() !== "" && isShort(text) && text.search(HARMFUL) === -1;
+  VISIBLE.test(text) && isShort(text) && text.search(HARMFUL) === -1;
 
 const shortened = (text: string): string =>
   isShort(text) ? text : `${[...text].slice(0, MAX_LABEL - 1).join("")}…`;

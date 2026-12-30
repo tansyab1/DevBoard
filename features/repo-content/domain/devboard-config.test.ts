@@ -150,6 +150,10 @@ describe("a link that is no web address", () => {
     "/docs",
     "a.example",
     "https://",
+    "https:/logout",
+    "https:api/v1/x",
+    '"https:\\\\\\\\a.example"',
+    "https:///a.example",
     "1",
     "[]",
     "",
@@ -198,6 +202,10 @@ describe("own links", () => {
     ["a label that turns the text around", custom(...own('"a\\u202Eb"')), 3],
     ["a label with half a character", custom(...own('"\\uD800"')), 3],
     ["a label with a zero byte", custom(...own('"\\u0000"')), 3],
+    ["nothing to see in the label", custom(...own('"\\u200B\\u2060"')), 3],
+    ["a letter of a script that shows nothing", custom(...own('"\\u3164"')), 3],
+    ["a mark for notes alone", custom(...own('"\\uFFF9"')), 3],
+    ["a joiner alone", custom(...own('"\\u200D\\uFE0F"')), 3],
     ["the same address twice", custom(...own("A"), ...own("B")), 5],
     ["no list", "links:\n  custom:\n    label: A", 3],
     ["a text in the list", custom("    - https://a.example"), 3],
@@ -226,6 +234,8 @@ describe("one test per unsafe content", () => {
     ["an alias without an anchor", "status: *a", 1],
     ["a key that is given twice", "status: idea\nstatus: idea", 2],
     ["a link that is given twice", `links:\n  docs: ${URL}\n  docs: ${URL}`, 3],
+    ["a label that is given twice", custom("    - label: A", "      label: B"), 4],
+    ["a key that is given twice in one line", `{ "status": idea,\n 'status': idea }`, 2],
     ["two documents", "status: idea\n---\nstatus: idea", 2],
     ["a list", "- status", 1],
     ["a text", "status", 1],
@@ -273,6 +283,15 @@ describe("one test per unsafe content", () => {
       throw new RangeError("Maximum call stack size exceeded");
     });
     expectWarning("status: idea", { code: "failed" });
+  });
+
+  test("many short keys do not hold up the worker", () => {
+    // The check of the parser compares each key with all others.
+    const keys = Array.from({ length: 12_000 }, (_, index) => index.toString(36)).join(",");
+    const parse = vi.mocked(yaml.parseDocument);
+    parse.mockClear();
+    expectWarning(`{${keys}}`, { code: "unknown_key", line: 1, key: "0" });
+    expect(parse.mock.lastCall?.[1]).toMatchObject({ uniqueKeys: false });
   });
 
   test("a text over the limit of 64 KB is not parsed", () => {

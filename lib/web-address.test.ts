@@ -7,7 +7,20 @@ it.each([
   ["javascript:alert(1)", false],
   ["data:text/html,x", false],
   ["app.example", false],
+  ["HTTPS://app.example", true],
+  // In a page of DevBoard, each of these can lead into DevBoard, or to a host that nobody reads in it.
+  ["https:/logout", false],
+  ["https:api/v1/x", false],
+  ["https:logout", false],
+  ["https:\\\\app.example", false],
+  ["https:/\\app.example", false],
+  ["https:///app.example", false],
+  ["https://\\app.example", false],
+  ["ht\ttps://app.example", false],
+  ["https:/\t/app.example", false],
+  ["https://\t/app.example", false],
   ["", false],
+  ["https://[app.example", false],
 ])("%s: %s", (url, isAddress) => {
   expect(isWebAddress(url)).toBe(isAddress);
 });

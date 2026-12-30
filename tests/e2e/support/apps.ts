@@ -142,6 +142,12 @@ export async function removeApp(stack: RunningStack, number: number): Promise<vo
   await deleteApps(stack, `github_repo_id = ${FIRST_ID + number}`);
 }
 
+/** What a purge leaves: only the ID. A real one counts for the limit of 5 in a minute, which all tests share. */
+export async function leavePurged(stack: RunningStack, number: number): Promise<void> {
+  await removeApp(stack, number);
+  await runSql(stack, `insert into excluded_repositories values (${FIRST_ID + number})`);
+}
+
 /** The longest name, description, topics and licence that GitHub allows. The name is this one afterwards. */
 export async function makeLong(stack: RunningStack, number: number): Promise<string> {
   const name = "W".repeat(100);

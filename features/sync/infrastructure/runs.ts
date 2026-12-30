@@ -3,7 +3,7 @@ import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
 import type { Database } from "@/platform/db";
 import type { LockedTransaction } from "@/platform/db/instance-lock";
 import { apps, syncRunItems, syncRuns } from "@/platform/db/schema";
-import type { ItemResult, RunStore, StoredSync } from "../application/runs";
+import type { ItemResult, RunStore } from "../application/runs";
 import { ACTIVE, UNFINISHED } from "../application/waiting-items";
 
 /*

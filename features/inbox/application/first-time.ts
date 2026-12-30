@@ -54,6 +54,9 @@ interface Candidate {
  * oldest item comes first, so no new item delays anybody. No request is sent for an item that needs no answer, for
  * an author without an account, or if what is stored here gives the answer.
  *
+ * No badge is the answer too if the search did not find the item itself. Asked again in each job, many renamed
+ * authors would take the places of the others.
+ *
  * Limits: 5 authors of one app whose searches always time out would keep the others behind them waiting. A
  * repository that loses its name to another one between the question for it and the last search is not noticed.
  */
@@ -82,7 +85,9 @@ export async function refreshFirstTime(check: FirstTimeCheck): Promise<void> {
       }
       answered += 1;
       for (const item of unknown.get(author) ?? []) {
-        answers.set(item.id, isFirstTimeContributor(earlierItemsOf(items, item)));
+        // A list without the item is the list of somebody else, because the author was renamed, or too short.
+        const isListed = items?.some(({ number }) => number === item.number) ?? false;
+        answers.set(item.id, isListed && isFirstTimeContributor(earlierItemsOf(items, item)));
       }
     }
   } catch (error) {

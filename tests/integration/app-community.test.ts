@@ -69,7 +69,10 @@ describe("what is read for the tab", () => {
     const app = synced({ openIssues: 7, contributors: 23 });
     const other = synced();
     await store(other, {
-      items: [1, 2].map((number) => make.activityItem(other, { kind: "pull_request", number })),
+      items: [91, 92].flatMap((number) => [
+        make.activityItem(other, { kind: "pull_request", number }),
+        make.activityItem(other, { number }),
+      ]),
     });
     await store(app, {
       items: [
@@ -80,9 +83,12 @@ describe("what is read for the tab", () => {
       ],
     });
 
-    expect(await read(app)).toMatchObject({
+    const found = await read(app);
+    expect(found).toMatchObject({
       ...{ isSynced: true, openIssues: 7, openPullRequests: 3, contributors: 23 },
     });
+    expect(numbersOf(found.issues)).toEqual([7, 6]);
+    expect(numbersOf(found.pullRequests)).toEqual([5, 4, 3, 2, 1]);
   });
 
   test("the open pull requests are all counted, not only those of the list", async () => {

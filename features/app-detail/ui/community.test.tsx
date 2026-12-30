@@ -189,6 +189,14 @@ describe("the community of an app (R-024)", () => {
   });
 });
 
+it("two accounts with one login, of which the first has been renamed, both show", () => {
+  const error = vi.spyOn(console, "error");
+  const person = { ...PERSON, contributions: 5 };
+  show({ ...FULL, topContributors: [person, person] });
+  expect(rowsOf("Contributors")).toHaveLength(2);
+  expect(error).not.toHaveBeenCalled();
+});
+
 describe("what one item says", () => {
   it.each([
     ["issue", "circle-dot"],

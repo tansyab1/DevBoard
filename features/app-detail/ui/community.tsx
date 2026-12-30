@@ -238,8 +238,9 @@ function Contributors({ people }: { people: readonly TopContributor[] }) {
         <p className="text-muted-foreground">{t("noContributors")}</p>
       ) : (
         <ol aria-labelledby={id} className="grid gap-x-8 md:grid-cols-2">
-          {people.map((person) => (
-            <li key={person.login} className="flex items-center gap-3 border-b py-2">
+          {people.map((person, index) => (
+            // The place is the key: a login that was given to somebody else can be stored twice.
+            <li key={index} className="flex items-center gap-3 border-b py-2">
               <Picture person={person} size={CONTRIBUTOR_SIZE} />
               <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
                 <bdi className="min-w-0 font-medium wrap-anywhere">{person.login}</bdi>{" "}

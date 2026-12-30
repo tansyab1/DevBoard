@@ -14,10 +14,14 @@ const toastText = (page: Page, text: string) =>
 const answerTo = (page: Page, method: string) =>
   page.waitForResponse((answer) => answer.request().method() === method && answer.ok());
 
-/** Hiding refreshes the page for the date. In Firefox, that would end a reload that begins before its end. */
+/**
+ * Hiding refreshes the page for the date. In Firefox, that ends a reload that begins before its end, so this one
+ * begins again. Not `networkidle`: with a request that was ended, it can wait for ever there.
+ */
 async function reload(page: Page) {
-  await page.waitForLoadState("networkidle");
-  await page.reload();
+  await expect(async () => {
+    await page.reload();
+  }).toPass();
 }
 
 /** `count` apps, of which the first `hidden` are hidden. */
@@ -229,4 +233,58 @@ for (const [width, text] of [
       await one.scrollIntoViewIfNeeded();
       await expect(one).toBeInViewport({ ratio: 1 });
     }
+  });
+
+for (const width of [320, 375, 768])
+  test(`nothing is too wide at ${width} px with text at 200%, whatever the lists hold`, async ({
+    page,
+    stack,
+  }) => {
+    test.slow();
+    await page.setViewportSize({ width, height: 900 });
+    const problems = async (what: string) => {
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+      const found = await page.evaluate(() => {
+        const { scrollWidth, clientWidth } = document.documentElement;
+        const isWider = scrollWidth > clientWidth ? [`the page is ${scrollWidth} px wide`] : [];
+        const cut = [...document.querySelectorAll("main :is(button, a), [role=alertdialog] button")]
+          .filter((each) => each.checkVisibility() && !each.closest("nav"))
+          .filter((each) => {
+            const { left, right } = each.getBoundingClientRect();
+            return left < 0 || right > clientWidth || each.scrollWidth > each.clientWidth + 1;
+          });
+        return [...isWider, ...cut.map((each) => `"${each.textContent}" is cut`)];
+      });
+      return found.map((problem) => `${what}: ${problem}`);
+    };
+    const show = async (visible: number, hidden: number) => {
+      await page.goto("/settings/apps");
+      for (const name of [`Visible apps (${visible})`, `Hidden apps (${hidden})`])
+        await expect(page.getByRole("heading", { name })).toBeVisible();
+    };
+
+    await show(0, 0);
+    const found = await problems("no app");
+
+    await storeApps(stack, 23);
+    await makeLong(stack, 1);
+    await changeApp(stack, 1, HIDDEN);
+    await changeApp(stack, 2, HIDDEN);
+    await show(21, 2);
+    await button(page, "Purge data for octo-labs/app-2…").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Purge data" }).press("Enter");
+    await expect(page.getByText("Purged repository · ID 900002")).toBeVisible();
+    await page.goto("/settings/apps");
+    await expect(button(page, "Unhide and re-import repository 900002")).toBeVisible();
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
+    found.push(...(await problems("all lists")));
+
+    await page.getByRole("button", { name: /^Purge data for/ }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    found.push(...(await problems("the dialog")));
+    await page.keyboard.press("Escape");
+    await page.getByLabel("Find an app").fill("W".repeat(100));
+    await expect(page.getByText(/^No apps match/)).toBeVisible();
+    found.push(...(await problems("no match")));
+    expect(found).toEqual([]);
   });

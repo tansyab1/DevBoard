@@ -67,15 +67,16 @@ const useHasOptions = () => useCommandState((state) => state.filtered.count > 0)
 function useActiveOption() {
   const field = useRef<HTMLInputElement>(null);
   const [optionId, setOptionId] = useState<string>();
-  const view = useCommandState((state) =>
-    JSON.stringify([state.value, state.search, state.filtered.count]),
-  );
   useEffect(() => {
-    const option = field.current
-      ?.closest("[cmdk-root]")
-      ?.querySelector("[cmdk-item][aria-selected=true]");
-    setOptionId(option?.id);
-  }, [view]);
+    const root = field.current?.closest("[cmdk-root]");
+    if (!root) return;
+    const find = () => setOptionId(root.querySelector("[cmdk-item][aria-selected=true]")?.id);
+    find();
+    // The options of a new list become active one step after the state of cmdk has changed.
+    const observer = new MutationObserver(find);
+    observer.observe(root, { subtree: true, childList: true, attributeFilter: ["aria-selected"] });
+    return () => observer.disconnect();
+  }, []);
   return { field, optionId };
 }
 
@@ -105,15 +106,25 @@ export type CommandListProps = Omit<
 /** cmdk takes a component and no plain element as the child of its list. */
 const ListBox = (props: ComponentProps<"div">) => <div {...props} />;
 
+/**
+ * cmdk sorts the elements by their score and leaves them so. Each time that the field is empty again, a new list
+ * has its order again. Not when the search begins: cmdk makes the best match active at that moment, and would
+ * find no option in a list that is new.
+ */
+function useListKey(): number {
+  const isFiltered = useCommandState((state) => state.search !== "");
+  const [last, setLast] = useState({ isFiltered, key: 0 });
+  if (last.isFiltered !== isFiltered) setLast({ isFiltered, key: last.key + (isFiltered ? 0 : 1) });
+  return last.key;
+}
+
 /** While the options load, set `aria-busy` and put `Skeleton`s here instead of `CommandEmpty`. */
 export function CommandList({ className, children, ...props }: CommandListProps) {
-  // cmdk sorts the elements by their score and leaves them so. A new list has its order again.
-  const isFiltered = useCommandState((state) => state.search !== "");
   // A `listbox` must hold options.
   const role = useHasOptions() ? "listbox" : "group";
   return (
     <CommandPrimitive.List
-      key={String(isFiltered)}
+      key={useListKey()}
       data-slot="command-list"
       className={cn(
         "max-h-80 min-h-24 scroll-py-1 overflow-x-hidden overflow-y-auto overscroll-contain",

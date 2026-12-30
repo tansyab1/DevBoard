@@ -44,7 +44,7 @@ export function AppRows({ labelledBy, columns, rows }: AppRowsProps) {
               <span className="font-medium wrap-anywhere">{name}</span>
               {detail}
             </div>
-            <div className="flex flex-wrap gap-2 *:h-(--density-control-lg) *:flex-1">
+            <div className="flex flex-wrap gap-2 *:h-auto *:min-h-(--density-control-lg) *:flex-1 *:whitespace-normal">
               {actions}
             </div>
           </li>

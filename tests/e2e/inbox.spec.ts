@@ -332,6 +332,39 @@ test("a page that stays open follows the syncs, and the focus stays or goes to t
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
 
+test("a row that had the focus before the scripts came gives it to the next one when it leaves", async ({
+  page,
+  stack,
+}) => {
+  await storeInbox(stack, 12);
+  await page.clock.install();
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  await page.route("**/_next/static/chunks/*.js", async (route) => {
+    await released;
+    return route.continue();
+  });
+  await page.goto("/inbox", { waitUntil: "commit" });
+  const row = page.getByRole("link", { name: "Item 6 that" });
+  await row.focus();
+  await expect(row).toBeFocused();
+  release();
+  await page.waitForLoadState();
+  // React has the list only now.
+  await expect
+    .poll(() =>
+      rows(page)
+        .first()
+        .evaluate((element) => Object.keys(element).some((key) => key.startsWith("__react"))),
+    )
+    .toBe(true);
+  await expect(row).toBeFocused();
+
+  await answerItems(stack, [6]);
+  await nextMinute(page);
+  await expect(rows(page)).toHaveCount(11);
+  await expect(page.getByRole("link", { name: "Item 7 that" })).toBeFocused();
+});
+
 for (const all of [90, 160]) {
   test(`${all} items: what is read stays in place when items come above it and an app is hidden`, async ({
     page,

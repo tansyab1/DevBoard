@@ -415,7 +415,7 @@ describe("one app", () => {
     ]);
   });
 
-  test("a private app has no link to a package", async () => {
+  test("a private app has no link to a package but that of its own file", async () => {
     const app = make.app({ isPrivate: true });
     await writeRows(db, async (tx) => {
       await insertRows(tx, schema.apps, [app]);
@@ -423,6 +423,13 @@ describe("one app", () => {
     });
 
     expect((await openOne()).links.map(({ type }) => type)).toEqual(["github"]);
+
+    // The owner has published this one, so it says nothing that is not public (R-012).
+    const own = { type: "package", label: "own", url: "https://pypi.org/project/own/" } as const;
+    vi.mocked(repoContent.readAppSettings).mockResolvedValueOnce(
+      new Map([[app.id, { status: null, links: [own] }]]),
+    );
+    expect((await openOne()).links.slice(1)).toEqual([own]);
   });
 
   test("the stage of workflow/state.json decides the status", async () => {

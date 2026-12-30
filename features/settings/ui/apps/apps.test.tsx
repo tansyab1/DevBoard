@@ -161,7 +161,10 @@ describe("the visible apps", () => {
       button(`Hide octo/app-${hidden}`).focus();
       fireEvent.click(button(`Hide octo/app-${hidden}`));
       await waitFor(() => expect(button(`Hide octo/app-${next}`)).toHaveFocus());
-      expect(screen.queryByRole("button", { name: `Hide octo/app-${hidden}` })).toBeNull();
+      // The focus goes first, and the row a moment later.
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: `Hide octo/app-${hidden}` })).toBeNull(),
+      );
     }
     fireEvent.click(button("Hide octo/app-0"));
     await waitFor(() => expect(heading("Visible apps (0)")).toHaveFocus());
@@ -330,7 +333,7 @@ describe("Unhide and re-import", () => {
     await screen.findByText("Repository 111 is importing again.");
     expect(requests("delete")).toHaveLength(count);
     await waitFor(() => expect(button("Unhide and re-import repository 222")).toHaveFocus());
-    expect(heading("Hidden apps (1)")).toBeVisible();
+    await waitFor(() => expect(heading("Hidden apps (1)")).toBeVisible());
   });
 
   it("does not take the focus from a place that the owner has gone to", async () => {

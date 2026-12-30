@@ -45,8 +45,9 @@ export async function purgeApp(
   { db, checkOwner }: PurgeParts,
 ): Promise<void> {
   const event = { action: "purge", appId, requestId } as const;
-  // From the end of the last statement on, a failure says nothing about the COMMIT.
-  const progress = { isCommitting: false };
+  // A failure says that nothing was changed only between these two. Before the app was read, this can be the
+  // repeat of a purge that has committed. From the end of the last statement on, the COMMIT can be done.
+  const progress = { hasSeenApp: false, isCommitting: false };
   let written: WriteResult<void>;
   try {
     const { dataGeneration: generation } = await readInstanceState(db);
@@ -54,13 +55,16 @@ export async function purgeApp(
       await limitTime(tx);
       // The session can have ended during the wait for the lock, and nobody can undo a purge.
       await checkOwner(tx);
-      await excludeAndDelete(tx, appId);
+      const app = await lockHiddenApp(tx, appId);
+      progress.hasSeenApp = true;
+      await excludeAndDelete(tx, app);
       progress.isCommitting = true;
     });
   } catch (error) {
     if (error instanceof ProblemError) throw error;
     recordSecurityEvent({ ...event, result: "failed" });
-    const code = progress.isCommitting ? "result_unknown" : "rolled_back";
+    const isUndone = progress.hasSeenApp && !progress.isCommitting;
+    const code = isUndone ? "rolled_back" : "result_unknown";
     throw new ProblemError(code, { cause: error });
   }
   // "Delete all data" has ended every session too.
@@ -77,12 +81,16 @@ async function limitTime(tx: Transaction): Promise<void> {
       - extract(epoch from clock_timestamp() - transaction_timestamp()) * 1000)::int::text, true)`);
 }
 
+interface HiddenApp {
+  readonly appId: string;
+  readonly githubRepoId: number;
+}
+
 /**
  * Locks in the order of plan.md §4.2: `instance_state` (by the caller), the app, then the rest. A sync, a
- * refresh, a hide or an unhide that has the app ends first. The exclusion comes with the deletion, so a
- * reconcile that waits for the lock on `instance_state` finds it.
+ * refresh, a hide or an unhide that has the app ends first.
  */
-async function excludeAndDelete(tx: Transaction, appId: string): Promise<void> {
+async function lockHiddenApp(tx: Transaction, appId: string): Promise<HiddenApp> {
   if (!z.uuid().safeParse(appId).success) throw new ProblemError("not_found");
   const [app] = await tx
     .select({ githubRepoId: apps.githubRepoId, visibility: apps.visibility })
@@ -91,7 +99,14 @@ async function excludeAndDelete(tx: Transaction, appId: string): Promise<void> {
     .for("update");
   if (!app) throw new ProblemError("not_found");
   if (app.visibility === "visible") throw new ProblemError("app_visible");
-  const { githubRepoId } = app;
+  return { appId, githubRepoId: app.githubRepoId };
+}
+
+/** The exclusion comes with the deletion, so a reconcile that waits for `instance_state` finds it. */
+async function excludeAndDelete(
+  tx: Transaction,
+  { appId, githubRepoId }: HiddenApp,
+): Promise<void> {
   await tx.insert(excludedRepositories).values({ githubRepoId }).onConflictDoNothing();
   await deleteAppData(tx, { appId });
 }

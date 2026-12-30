@@ -255,6 +255,18 @@ describe("a repository that is purged while its access is gone", () => {
     await expectPurged([]);
     expect(await grants()).toEqual([]);
   });
+
+  test("the App is uninstalled and the reconcile comes first: the purge finds no app and excludes nothing", async () => {
+    await reconcile();
+    // The reconcile deletes in the order of the IDs, so its first write has the app with the lowest one.
+    const lowest = appIds.indexOf(present(appIds.toSorted()[0]));
+    await hide(lowest);
+    world.control.removeInstallation({ id: INSTALLATION_ID });
+    const [reconciled, purged] = await inOrder(grantedRepositories, reconcile, () => purge(lowest));
+    expect(reconciled).toEqual(DONE);
+    expect(purged).toMatchObject({ status: "rejected", reason: { code: "not_found" } });
+    expect([await stored(), await grants(), await excluded()]).toEqual([[], [], []]);
+  });
 });
 
 test("a sync of the purged app writes nothing into the app that was imported again", async () => {

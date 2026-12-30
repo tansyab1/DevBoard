@@ -426,6 +426,46 @@ describe("at the same time", () => {
     expect(await jobsOf(SHARED)).toEqual([]);
   });
 
+  test("a hide comes first: the store of a sync waits for it and stores nothing", async () => {
+    fill();
+    const [read, goOn] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const gateway = world.interruptedAt(RELEASES, async () => {
+      read.resolve();
+      await goOn.promise;
+    });
+    const syncing = track(world.run(SHARED, { gateway, priority: "webhook" }));
+    await read.promise;
+    let hiding = track(Promise.resolve<unknown>(undefined));
+    await whileClosed(apps, async (barrier) => {
+      hiding = track(hide());
+      const hider = await waitBehind(world.owner, barrier, hiding, "hold the hide open");
+      goOn.resolve();
+      await waitBehind(world.owner, hider, syncing, "wait for the hide");
+    });
+    expect(await hiding.settled).toMatchObject({ status: "fulfilled" });
+    expect(await syncing.settled).toMatchObject({ status: "fulfilled" });
+    expect(await world.items()).toEqual([]);
+    expect(await world.row()).toMatchObject({ visibility: "hidden", lastSyncedAt: null });
+  });
+
+  test("a store of a sync comes first: the hide waits for it, and what was stored stays", async () => {
+    fill();
+    await webJobs(db);
+    let syncing = track(Promise.resolve<unknown>(undefined));
+    let hiding = track(Promise.resolve<unknown>(undefined));
+    await whileClosed(apps, async (barrier) => {
+      syncing = track(world.run(SHARED, { priority: "webhook" }));
+      const storer = await waitBehind(world.owner, barrier, syncing, "hold the store open");
+      hiding = track(hide());
+      await waitBehind(world.owner, storer, hiding, "wait for the store");
+    });
+    expect(await syncing.settled).toMatchObject({ status: "fulfilled" });
+    expect(await hiding.settled).toMatchObject({ status: "fulfilled" });
+    expect(await world.items()).toHaveLength(1);
+    const { visibility, lastSyncedAt } = await world.row();
+    expect([visibility, lastSyncedAt === null]).toEqual(["hidden", false]);
+  });
+
   test("a hide during a refresh waits for it, and the next tick ends the run", async () => {
     const appId = world.appIdOf();
     await webJobs(db);

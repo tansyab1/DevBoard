@@ -1,25 +1,13 @@
 import { eq, ne } from "drizzle-orm";
-import { inspect } from "node:util";
-import * as toml from "smol-toml";
-import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import {
-  prepareDocuments,
-  storeDocuments,
-} from "@/features/repo-content/application/ports/store-documents";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { storeDocuments } from "@/features/repo-content/application/ports/store-documents";
 import { readDocuments } from "@/features/repo-content/infrastructure/documents";
 import { readSyncStart, storeSync, type SyncResult } from "@/features/sync/infrastructure/store";
-import type { Database } from "@/platform/db";
 import { writeWithLock } from "@/platform/db/instance-lock";
-import { apps, instanceState, releases, repoDocuments } from "@/platform/db/schema";
-import { createGateway } from "@/platform/github/gateway";
-import { readDefaultBranch } from "@/platform/github/graphql/repository";
-import { createPauseRecorder, createProbe } from "@/platform/github/probe";
-import { createOutboundFetch } from "@/platform/http/outbound";
-import { createLogger } from "@/platform/logging";
+import { apps, releases, repoDocuments } from "@/platform/db/schema";
 import * as markdown from "@/platform/markdown";
 import * as race from "@/tests/support/deletion-race";
-import { startFakeGithub } from "@/tools/fake-github/server";
-import { setupPostgres } from "./support/postgres";
+import { forget, LOCK, LOGIN, OLD_VERSION, ROADMAP, setUp } from "./support/documents";
 import { insertApp, present } from "./support/schema";
 
 // The real pipeline, whose calls are counted. A test can give another answer for one of them.
@@ -27,97 +15,10 @@ vi.mock("@/platform/markdown", async (importOriginal) => {
   const original = await importOriginal<typeof markdown>();
   return { ...original, renderMarkdown: vi.fn(original.renderMarkdown) };
 });
-vi.mock("smol-toml", { spy: true });
 const { MAX_SOURCE_BYTES, RENDERER_VERSION } = markdown;
 const render = vi.mocked(markdown.renderMarkdown);
 beforeEach(() => void render.mockClear());
 
-const GENERATION = 3;
-const LOCK = { lock: "key share", generation: GENERATION } as const;
-const LOGIN = "demo-owner";
-const ROADMAP = "ROADMAP.md";
-const OLD_VERSION = RENDERER_VERSION - 1;
-const postgres = setupPostgres();
-
-async function connect() {
-  const fake = await startFakeGithub({ webUrl: "https://github.com" });
-  onTestFinished(() => fake.close());
-  const { api, web } = fake.urls;
-  const token = fake.installationToken();
-  const lines: string[] = [];
-  const settle = () => Promise.resolve();
-  const gateway = createGateway(
-    {
-      config: { githubApiUrl: api },
-      fetch: createOutboundFetch({ environment: "test", githubApiUrl: api, githubWebUrl: web }),
-      tokens: { get: () => Promise.resolve(token), drop: () => Promise.resolve([]) },
-      database: {} as Database,
-      clock: { now: () => Date.now(), wait: settle },
-      random: () => 0.5,
-      log: createLogger((line) => lines.push(line)),
-      onResume: () => {},
-    },
-    {
-      createPauseRecorder,
-      createProbe,
-      createBudget: () => ({ reserve: () => Promise.resolve({ isGranted: true, settle }) }),
-      createBreaker: () => ({ admit: () => true, test: () => Promise.resolve("closed") }),
-    },
-  );
-  return { fake, gateway, lines };
-}
-
-/** An app with its repository at the fake GitHub, and the two steps of a sync that concern its files. */
-type Files = Record<string, string>;
-async function setUp(files: Files = {}, links: Files = {}) {
-  const [{ fake, gateway, lines }, database] = await Promise.all([
-    connect(),
-    postgres.createDatabase(),
-  ]);
-  const { app, owner } = database;
-  await owner.update(instanceState).set({ status: "active", dataGeneration: GENERATION });
-  const { id: repositoryId, name } = present(fake.control.state().repositories[0]);
-  const appId = await insertApp(database, { githubRepoId: repositoryId, ownerLogin: LOGIN, name });
-  const repository = { owner: LOGIN, name };
-  const target = { repository, repositoryId, purpose: "scheduled" } as const;
-
-  const push = (now: Files, linked: Files = {}) =>
-    fake.control.putContent({
-      repository: repositoryId,
-      commits: 1,
-      files: now,
-      links: linked,
-    });
-  const readBranch = () => readDefaultBranch(gateway, target);
-  type Branch = Awaited<ReturnType<typeof readBranch>> | null;
-  const prepare = (branch: Branch) => prepareDocuments(app, gateway, { ...target, appId, branch });
-  const store = (prepared: Awaited<ReturnType<typeof prepare>>) =>
-    writeWithLock(app, LOCK, (transaction) => storeDocuments(transaction, prepared));
-  /** Gives the number of files that changed. `null` stands for a sync without a push. */
-  const sync = async (branch?: Branch) => {
-    const written = await store(await prepare(branch === undefined ? await readBranch() : branch));
-    if (written.outcome !== "written") throw new Error("Nothing was stored");
-    return written.value;
-  };
-  const rows = async () =>
-    // The order of the database depends on its language.
-    (await owner.select().from(repoDocuments)).toSorted((a, b) => (a.path < b.path ? -1 : 1));
-  const row = async (path = ROADMAP) => (await rows()).find((found) => found.path === path);
-  const requests = () => fake.control.requests({}).map(({ path }) => path);
-  const downloads = () => requests().filter((path) => path.includes("/git/blobs/")).length;
-  /** As a process with an older pipeline left it. */
-  const makeOld = () =>
-    owner.update(repoDocuments).set({ rendererVersion: OLD_VERSION, html: "<p>old</p>" });
-
-  push(files, links);
-  const steps = { push, readBranch, prepare, store, sync, rows, row, requests, downloads, makeOld };
-  return { fake, lines, database, app, owner, appId, repositoryId, name, ...steps };
-}
-/** Forgets what was sent and rendered up to now. */
-function forget(fake: Awaited<ReturnType<typeof setUp>>["fake"]) {
-  fake.control.clearRequests();
-  render.mockClear();
-}
 const byteLength = (text: string) => Buffer.byteLength(text);
 const OVER_LIMIT = "x".repeat(MAX_SOURCE_BYTES + 1);
 
@@ -371,177 +272,6 @@ describe("a file that cannot be shown", () => {
     fake.control.removeRepository({ id: repositoryId });
     await expect(prepare(branch)).rejects.toMatchObject({ code: "not_found" });
     expect(await rows()).toEqual(before);
-  });
-});
-
-const nested = (depth: number) => "[".repeat(depth) + "]".repeat(depth);
-const MARKER = "never stored";
-/** 215 characters: npm allows one less. */
-const LONG_NAME = MARKER + "x".repeat(215 - MARKER.length);
-
-/** Only this is stored of the text, and the file is not fetched again. */
-async function expectKept(path: string, text: string, kept: object) {
-  const { sync, row, fake, downloads } = await setUp({ [path]: text });
-  await sync();
-  const { source, warningCode } = present(await row(path));
-  expect(JSON.parse(present(source))).toEqual(kept);
-  expect(warningCode).toBeNull();
-  forget(fake);
-  expect(await sync()).toBe(0);
-  expect(await sync(null)).toBe(0);
-  expect(downloads()).toBe(0);
-}
-
-/** The file has a warning code, nothing of its text gets out, and the sync goes on. */
-async function expectRefusal(path: string, text: string) {
-  const { sync, row, fake, downloads, prepare, readBranch, lines } = await setUp({
-    [path]: text,
-    [ROADMAP]: "Good",
-  });
-  expect(inspect(await prepare(await readBranch()), { depth: null })).not.toContain(MARKER);
-  expect(await sync()).toBe(2);
-  expect(await row(path)).toMatchObject({ source: null, warningCode: "failed" });
-  expect(await row()).toMatchObject({ html: "<p>Good</p>" });
-  expect(lines.join()).not.toContain(MARKER);
-  // The answer is known for this text, so it is not fetched again.
-  forget(fake);
-  expect(await sync()).toBe(0);
-  expect(downloads()).toBe(0);
-}
-
-/** As the first version of this code stored it: the whole text, without a version. */
-async function withWholeText(path: string, text: string) {
-  const opened = await setUp({ [path]: text });
-  await opened.sync();
-  await opened.owner
-    .update(repoDocuments)
-    .set({ source: text, rendererVersion: null, warningCode: null });
-  forget(opened.fake);
-  return opened;
-}
-
-describe("package.json", () => {
-  const PATH = "package.json";
-  const more = { scripts: { build: MARKER }, dependencies: { [MARKER]: "1" }, author: MARKER };
-
-  test.each([
-    [
-      { ...more, name: "@demo/app", private: true },
-      { name: "@demo/app", private: true },
-    ],
-    [{ ...more, private: false }, { private: false }],
-    // T-085 decides which names a registry can have.
-    [{ ...more, name: "Not A Name" }, { name: "Not A Name" }],
-    [{ name: "x".repeat(214) }, { name: "x".repeat(214) }],
-    [more, {}],
-  ])("only the fields that DevBoard needs are stored: %j", (manifest, kept) =>
-    expectKept(PATH, JSON.stringify(manifest), kept),
-  );
-
-  test.each([
-    ["no JSON", `{ "name": "${MARKER}" `],
-    ["a list", `["${MARKER}"]`],
-    ["null", "null"],
-    ["a name that is no text", `{ "name": ["${MARKER}"] }`],
-    ["a name that is too long", JSON.stringify({ name: LONG_NAME })],
-    ["a name with a control character", JSON.stringify({ name: `../../${MARKER}\0?#` })],
-    ["`private` that is neither true nor false", `{ "name": "${MARKER}", "private": "yes" }`],
-    ["10,000 nested lists", `{ "name": "${MARKER}", "x": ${nested(10_000)} }`],
-    ["lists as deep as a file of 1 MB can have them", nested(MAX_SOURCE_BYTES / 2)],
-  ])("%s gives a warning code, and none of it gets out", (_, text) => expectRefusal(PATH, text));
-
-  test("lists that are not very deep are no reason for a warning", async () => {
-    const { sync, row } = await setUp({ [PATH]: `{ "name": "demo", "x": ${nested(50)} }` });
-    await sync();
-    expect(await row(PATH)).toMatchObject({ source: '{"name":"demo"}', warningCode: null });
-  });
-
-  const whole = JSON.stringify({ ...more, name: "demo" });
-  test.each(["with", "without"])(
-    "a row that holds more fields is replaced without a request, %s a push of other files",
-    async (push) => {
-      const { sync, row, requests, downloads, readBranch, fake } = await withWholeText(PATH, whole);
-      const branch = push === "with" ? await readBranch() : null;
-      forget(fake);
-      expect(await sync(branch)).toBe(1);
-      expect(await row(PATH)).toMatchObject({ source: '{"name":"demo"}', warningCode: null });
-      expect(downloads()).toBe(0);
-      expect(requests()).toEqual([]);
-      expect(await sync(branch)).toBe(0);
-    },
-  );
-
-  test("an old text that is not valid is removed too", async () => {
-    const { sync, row } = await withWholeText(PATH, `{ "name": "${MARKER}" `);
-    expect(await sync(null)).toBe(1);
-    expect(await row(PATH)).toMatchObject({ source: null, warningCode: "failed" });
-    expect(await sync(null)).toBe(0);
-  });
-
-  test("with another list of fields the file is fetched again, because the text lacks them", async () => {
-    const { sync, row, owner, downloads, fake } = await setUp({ [PATH]: '{ "name": "demo" }' });
-    await sync();
-    await owner.update(repoDocuments).set({ source: "{}", rendererVersion: 1 });
-    forget(fake);
-    expect(await sync(null)).toBe(0);
-    expect(await sync()).toBe(1);
-    expect(downloads()).toBe(1);
-    expect(await row(PATH)).toMatchObject({ source: '{"name":"demo"}', rendererVersion: 2 });
-  });
-});
-
-describe("pyproject.toml", () => {
-  const PATH = "pyproject.toml";
-  const more = `description = "${MARKER}"\nversion = "1"\n[tool.x]\ny = ["${MARKER}"]\n`;
-  const named = { project: { name: "demo" } };
-  const LIMIT = 256 * 1_024;
-  const valid = 'project.name = "demo"\n#';
-
-  test.each([
-    ["the name, and nothing beside it", `[project]\nname = "demo"\n${more}`, named],
-    ["no name", `[project]\n${more}`, { project: {} }],
-    ["no project, as for a tool alone", `[tool.x]\nname = "${MARKER}"`, {}],
-    ["an empty file", "", {}],
-    ["a 64-bit number", '[project]\nname = "demo"\nx = 9007199254740993', named],
-    ["a very long line, in a file of just 256 KB", valid.padEnd(LIMIT, "x"), named],
-    ["keys of the prototype", `[__proto__.project]\nname = "${MARKER}"`, {}],
-    ["keys of the constructor", `[constructor.prototype.project]\nname = "${MARKER}"`, {}],
-    ["prototype keys in the project", `[project.__proto__]\nname = "${MARKER}"`, { project: {} }],
-  ])("only the name is stored: %s", async (_, text, kept) => {
-    await expectKept(PATH, text, kept);
-    expect({}).not.toHaveProperty("project");
-  });
-
-  test.each([
-    ["no TOML", `[project\nname = "${MARKER}"`],
-    ["a name that is given twice", `[project]\nname = "${MARKER}"\nname = "${MARKER}"`],
-    ["a name that is no text", `[project]\nname = ["${MARKER}"]`],
-    ["a name that is too long", `project.name = "${LONG_NAME}"`],
-    ["a name with a control character", `project.name = "${MARKER}\\n"`],
-    ["a project that is no table", `project = "${MARKER}"`],
-    ["a very long line without an end", `project = "${MARKER}${"x".repeat(LIMIT - 100)}`],
-    ["10,000 nested lists", `x = ${nested(10_000)}\n[project]\nname = "${MARKER}"`],
-    ["500 nested lists", `x = ${nested(500)}\n[project]\nname = "${MARKER}"`],
-    ["a key as deep as 256 KB allow", `${"a.".repeat(LIMIT / 2 - 50)}a = "${MARKER}"`],
-  ])("%s gives a warning code, and none of it gets out", (_, text) => expectRefusal(PATH, text));
-
-  test.each([
-    ["a valid file", valid.padEnd(LIMIT + 1, "x")],
-    ["a valid file with fewer characters than bytes", valid.padEnd(LIMIT - 100, "é")],
-    ["a key of 1 MB", `${"a.".repeat(MAX_SOURCE_BYTES / 2 - 50)}a = "${MARKER}"`],
-    ["a table header of 1 MB", `[${"a.".repeat(MAX_SOURCE_BYTES / 2 - 50)}a]`],
-  ])("over 256 KB, %s is refused before it is parsed", async (_, text) => {
-    vi.mocked(toml.parse).mockClear();
-    await expectRefusal(PATH, text);
-    expect(toml.parse).not.toHaveBeenCalled();
-  });
-
-  test("a whole text of an older version is replaced without a request", async () => {
-    const text = `[project]\nname = "demo"\n${more}`;
-    const { sync, row, requests } = await withWholeText(PATH, text);
-    expect(await sync(null)).toBe(1);
-    expect(await row(PATH)).toMatchObject({ source: JSON.stringify(named), warningCode: null });
-    expect(requests()).toEqual([]);
   });
 });
 

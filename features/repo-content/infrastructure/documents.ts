@@ -461,6 +461,26 @@ export async function storeDocuments(
   return deleted.length + changed.length + outdated.length;
 }
 
+/**
+ * Takes the HTML of apps whose repository has another owner or name, because its links lead to the old place, which
+ * can belong to a stranger now. The next sync makes it anew. Warnings stay. The caller holds the rows of the apps, as
+ * every sync does that writes texts, so this waits for no other lock.
+ */
+export async function dropMovedHtml(
+  transaction: LockedTransaction,
+  appIds: readonly string[],
+): Promise<void> {
+  const ids = [...appIds];
+  await transaction
+    .update(repoDocuments)
+    .set({ html: null, rendererVersion: null })
+    .where(and(inArray(repoDocuments.appId, ids), isNotNull(repoDocuments.html)));
+  await transaction
+    .update(releases)
+    .set({ notesHtml: null, rendererVersion: null })
+    .where(and(inArray(releases.appId, ids), isNotNull(releases.notesHtml)));
+}
+
 const isSame = (
   file: StoredFile,
   stored: (Omit<Rendered, "html"> & Pick<Row, "blobSha">) | undefined,

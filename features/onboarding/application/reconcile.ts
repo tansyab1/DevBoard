@@ -2,6 +2,7 @@ import "server-only";
 import type { KeyObject } from "node:crypto";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { dropMovedHtml } from "@/features/repo-content/application";
 import { recordUsageEvent } from "@/features/usage/application";
 import type { Config } from "@/platform/config";
 import type { Database } from "@/platform/db";
@@ -377,6 +378,7 @@ async function storeNames(tx: Transaction, listed: readonly RepositoryFacts[]): 
   for (const { id, after } of changes) {
     await tx.update(apps).set({ ownerLogin: after.owner, name: after.name }).where(eq(apps.id, id));
   }
+  await dropMovedHtml(tx, ids);
 }
 
 interface Naming {

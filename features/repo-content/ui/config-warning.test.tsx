@@ -36,7 +36,7 @@ describe("the warning names what is wrong", () => {
     expect(alert).toHaveTextContent(text);
     expect(alert).toHaveAttribute("data-variant", "warning");
     // A key can be longer than a phone is wide.
-    expect(screen.getByText(text)).toHaveClass("wrap-anywhere");
+    expect(alert.querySelector("[data-slot=alert-description]")).toHaveClass("wrap-anywhere");
   });
 
   it("a key is text, and never markup or a part of the message", () => {
@@ -44,6 +44,7 @@ describe("the warning names what is wrong", () => {
     const { container } = render(pageOf({ code: "unknown_key", line: 1, key }));
     expect(container).toHaveTextContent(`unknown key \`${key}\``);
     expect(container.querySelector("b")).toBeNull();
+    expect(screen.getByText(key).tagName).toBe("BDI");
   });
 });
 

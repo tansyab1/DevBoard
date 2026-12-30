@@ -295,6 +295,11 @@ describe("what is stored", () => {
     expect(settingsOf(stored)).toEqual(NOTHING);
   });
 
+  test("a file with a mistake sets nothing, whatever is stored", () => {
+    const { source } = keepConfig("status: idea");
+    expect(settingsOf({ source, warningCode: "failed" })).toEqual(NOTHING);
+  });
+
   test("a text that this version did not write sets nothing, and breaks nothing", () => {
     for (const source of ["status: idea", "null", '{"status":"done","links":[]}', "[]"])
       expect(settingsOf({ source, warningCode: null })).toEqual(NOTHING);

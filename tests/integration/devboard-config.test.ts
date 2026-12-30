@@ -94,6 +94,16 @@ describe("the file reaches the overview", () => {
     expect(await shown()).toMatchObject({ status: "archived", statusSource: "config" });
   });
 
+  test("another link alone is taken over too", async () => {
+    const withDocs = (url: string) => ({ [FILE]: `status: idea\nlinks: { docs: "${url}" }` });
+    await syncWith(withDocs("https://a.example"));
+    await syncWith(withDocs("https://b.example"), 2);
+    expect(await world.row()).toMatchObject({
+      configStatus: "idea",
+      configLinks: [{ url: "https://b.example" }],
+    });
+  });
+
   test("a file that sets less than before takes the rest away", async () => {
     await syncWith({ [FILE]: VALID });
     await syncWith({ [FILE]: "links: { docs: https://docs.example.com }" }, 2);
@@ -147,6 +157,13 @@ describe("a file with a mistake", () => {
     expect(await warning()).toBeNull();
     expect(await world.row()).toMatchObject({ configStatus: null });
   });
+});
+
+test("a mistake in another file is none of this one", async () => {
+  await syncWith({ "package.json": "{", [FILE]: "status: idea" });
+  expect(await warning()).toBeNull();
+  await syncWith({ "package.json": "{" }, 2);
+  expect(await warning()).toBeNull();
 });
 
 describe("what a sync costs", () => {

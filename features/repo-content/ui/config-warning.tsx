@@ -1,5 +1,6 @@
 import { TriangleAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import type { ConfigWarning } from "../application";
 
@@ -14,13 +15,26 @@ export function ConfigWarningAlert({ warning }: { warning: ConfigWarning }) {
   );
 }
 
+/** Stands for the key in the message. No text of DevBoard has this character. */
+const PLACE = "\uE000";
+
 function textOf(
   warning: ConfigWarning,
   t: ReturnType<typeof useTranslations<"appDetail.config">>,
-): string {
+): ReactNode {
   switch (warning.code) {
-    case "unknown_key":
-      return t("unknownKey", { line: String(warning.line), key: warning.key });
+    case "unknown_key": {
+      const text = t("unknownKey", { line: String(warning.line), key: PLACE });
+      const [before, after] = text.split(PLACE);
+      // Its direction is its own. Without the element, WebKit also never breaks a long key in Hebrew.
+      return (
+        <p>
+          {before}
+          <bdi>{warning.key}</bdi>
+          {after}
+        </p>
+      );
+    }
     case "invalid_status":
       return t("invalidStatus", { line: String(warning.line) });
     case "invalid_link":

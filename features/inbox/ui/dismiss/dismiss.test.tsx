@@ -1,9 +1,11 @@
+import { type InfiniteData, onlineManager, type QueryClient } from "@tanstack/react-query";
 import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxItemData } from "@/components/devboard/inbox-item";
 import { toast, Toaster } from "@/components/ui/sonner";
 import { ApiError, callApi, NoAnswerError } from "@/platform/http/client";
 import {
+  askedFor,
   BOARD,
   CLI,
   inboxPage,
@@ -18,6 +20,7 @@ import { inboxItem } from "@/tests/fixtures/inbox-items";
 import { expectNoAxeViolations } from "@/tests/helpers/axe";
 import { renderInTheme } from "@/tests/helpers/theme";
 import { parseFilters } from "../filters/filters";
+import type { InboxPage } from "../list/inbox-query";
 import { waitingCount } from "../list/waiting-count";
 
 /* R-029: dismiss, "Undo", "Show dismissed" and "Restore" in the page, with an API that keeps what it is told. */
@@ -37,6 +40,10 @@ let items: InboxItemData[];
 let respond: (method: Method, id: string) => Promise<void> | void;
 let sent: string[];
 let isReduced: boolean;
+
+/** An answer that does not come during the test. Then it does, or its request would go on in the next one. */
+let unanswered: (() => void)[] = [];
+const never = () => new Promise<void>((resolve) => void unanswered.push(resolve));
 
 beforeEach(() => {
   openAddress();
@@ -59,7 +66,11 @@ beforeEach(() => {
     return undefined;
   }) as never);
 });
-afterEach(() => {
+afterEach(async () => {
+  unanswered.forEach((resolve) => resolve());
+  unanswered = [];
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  onlineManager.setOnline(true);
   act(() => void toast.dismiss());
   vi.useRealTimers();
 });
@@ -173,7 +184,7 @@ describe("dismissing", () => {
   });
 
   it("the page does not wait for the server", async () => {
-    respond = () => new Promise(() => undefined);
+    respond = never;
     await open();
     dismiss(1);
     dismiss(3);
@@ -197,7 +208,7 @@ describe("dismissing", () => {
     const old = list({});
     vi.mocked(callApi).mockReturnValueOnce(promise);
     void client.refetchQueries({ queryKey: ["inbox-items", "list"] });
-    respond = () => new Promise(() => undefined);
+    respond = never;
     dismiss(2);
     await pass(FADE + 1);
     resolve(old);
@@ -238,7 +249,7 @@ describe("dismissing", () => {
     for (const filters of counts) {
       await act(() => client.fetchQuery(waitingCount({ first: false, ...filters } as never)));
     }
-    respond = () => new Promise(() => undefined);
+    respond = never;
     dismiss(1);
     await pass(FADE + 1);
     const values = counts.map((filters) =>
@@ -248,6 +259,79 @@ describe("dismissing", () => {
     expect(client.getQueryData(waitingCount().queryKey)).toBe(2);
     count("1 item");
     first.unmount();
+  });
+});
+
+describe("while the server has not answered", () => {
+  const totalOf = (client: QueryClient, search: string) =>
+    client.getQueryData<InfiniteData<InboxPage>>(["inbox-items", "list", search])?.pages.at(-1)
+      ?.meta.total;
+
+  it("a list of other items keeps its number", async () => {
+    items = [inboxItem({ number: 1, kind: "pull_request" }), inboxItem({ number: 2 })];
+    const { client } = await open("?type=issue");
+    act(() => screen.getByRole("radio", { name: "All" }).click());
+    await pass();
+    respond = never;
+    dismiss(1);
+    await pass(FADE + 10);
+    expect(totalOf(client, "")).toBe(1);
+    expect(totalOf(client, "?type=issue")).toBe(1);
+  });
+
+  it("Undo puts the item in its place, and a count of 0 rises", async () => {
+    items = items.map((item, index) => ({
+      ...item,
+      waitingSince: `2026-12-2${index}T00:00:00.000Z`,
+      kind: index === 1 ? "pull_request" : "issue",
+    }));
+    const { client } = await open();
+    const prs = waitingCount({ first: false, type: "pull_request" });
+    await act(() => client.fetchQuery(prs));
+    respond = never;
+    dismiss(2);
+    await pass(FADE + 10);
+    expect(client.getQueryData(prs.queryKey)).toBe(0);
+    press(button("Undo"));
+    await pass();
+    expect(shown()).toEqual([1, 2, 3, 4]);
+    expect(client.getQueryData(prs.queryKey)).toBe(1);
+  });
+
+  it('with "Show dismissed" the item stays', async () => {
+    await open("?dismissed=true");
+    respond = never;
+    dismiss(2);
+    await pass();
+    expect(shown()).toEqual([1, 2, 3, 4]);
+    expect(within(rowOf(2)).getByText("Dismissed")).toBeVisible();
+    count("3 items");
+  });
+
+  it("an item that new activity has brought back leaves again", async () => {
+    await open();
+    dismiss(2);
+    await pass(FADE + 10);
+    store("item-2", false);
+    await pass(60_010);
+    respond = never;
+    dismiss(2);
+    await pass(FADE + 10);
+    expect(shown()).toEqual([1, 3, 4]);
+  });
+
+  it("the list is read again after the last of two answers, and not between them", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    respond = (_, id) => (id === "item-2" ? promise : undefined);
+    await open();
+    dismiss(1);
+    dismiss(2);
+    await pass(FADE + 10);
+    expect(sent).toHaveLength(2);
+    expect(askedFor()).toEqual([]);
+    resolve();
+    await pass();
+    expect(askedFor()).toHaveLength(1);
   });
 });
 
@@ -295,7 +379,7 @@ describe("Undo", () => {
   });
 
   it("sends what still waits when the page goes away", async () => {
-    respond = () => new Promise(() => undefined);
+    respond = never;
     await open();
     dismiss(2);
     await pass();
@@ -321,7 +405,7 @@ describe("Undo", () => {
     dismiss(1);
     await pass(FADE + 1);
     says("All caught up");
-    respond = () => new Promise(() => undefined);
+    respond = never;
     press(button("Undo"));
     await pass();
     expect(shown()).toEqual([1]);
@@ -370,8 +454,28 @@ describe("a failure", () => {
     expect(shown()).toEqual([1, 2, 3, 4]);
   });
 
+  it("the item returns also if the list cannot be read", async () => {
+    await open();
+    vi.mocked(callApi).mockRejectedValue(new NoAnswerError("down"));
+    dismiss(2);
+    await pass(FADE + 10);
+    expect(shown()).toEqual([1, 2, 3, 4]);
+    count("4 items");
+  });
+
+  it("without a session there is no message, because the page is being left", async () => {
+    respond = () => {
+      throw new ApiError("unauthenticated", 401, "", [], undefined);
+    };
+    await open();
+    dismiss(2);
+    await pass(FADE + 10);
+    expect(screen.queryByText("Couldn't dismiss the item.")).toBeNull();
+    expect(shown()).toEqual([1, 3, 4]);
+  });
+
   it("without a connection it is told at once", async () => {
-    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onlineManager.setOnline(false);
     respond = fail;
     await open();
     dismiss(2);

@@ -84,7 +84,10 @@ async function run(page: Page, change: Change): Promise<void> {
   } else if (error) {
     await show(client, progress, { item, isDismissed: !isDismissed });
     const retry = { label: common("retry"), onClick: () => void run(page, change) };
-    say(progress, toast.error(t(isDismissed ? "dismissFailed" : "restoreFailed"), { action: retry }));
+    say(
+      progress,
+      toast.error(t(isDismissed ? "dismissFailed" : "restoreFailed"), { action: retry }),
+    );
   }
   if (isNewest()) progress.newest = undefined;
   // While another item is on its way, the server could still give it as it was.

@@ -69,6 +69,10 @@ export const hideFirstApp = (stack: RunningStack) =>
     "update apps set visibility = 'hidden', hidden_at = now() where github_repo_id = 900001",
   );
 
+/** Stores a new comment, as a sync does. */
+export const commentOn = (stack: RunningStack, number: number) =>
+  runSql(stack, `update activity_items set last_activity_at = now() where number = ${number}`);
+
 export async function forgetSync(stack: RunningStack): Promise<void> {
   await runSql(stack, "update apps set last_synced_at = null where github_repo_id = 900001");
 }

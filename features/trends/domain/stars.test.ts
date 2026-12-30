@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   coversDay,
   daysOf,
+  isCutShort,
   isFalseZero,
   needsBackfill,
   MOST_PAGES,
@@ -97,6 +98,26 @@ describe("no false zero", () => {
     ["another total than the count", 118, [120, 120], false],
   ])("%s", (_name, historyTotal, counts, expected) => {
     expect(isFalseZero(historyTotal, counts)).toBe(expected);
+  });
+});
+
+describe("a first page that says that it is all", () => {
+  const WEEK = 7 * DAY;
+  /** Weeks with a star each. */
+  const pageOf = (length: number, next: number | null = null) => ({
+    weeks: Array.from({ length }, (_, age) => weekAt(SUNDAY - age * WEEK, [1, 0, 0, 0, 0, 0, 0])),
+    ...{ next, size: 30 },
+  });
+
+  test.each([
+    ["is cut short if it is full and stars are missing", pageOf(30), [31, 31], true],
+    ["is whole if it has all stars", pageOf(30), [30, 30], false],
+    ["is whole if it had all stars at one of the counts", pageOf(30), [30, 31], false],
+    ["is whole if it has more than GitHub counts", pageOf(30), [12, 12], false],
+    ["is whole if there is room for more weeks", pageOf(29), [120, 120], false],
+    ["says nothing if there is a next page", pageOf(30, 2), [120, 120], false],
+  ])("%s", (_name, page, counts, expected) => {
+    expect(isCutShort(page, counts)).toBe(expected);
   });
 });
 

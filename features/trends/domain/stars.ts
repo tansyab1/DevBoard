@@ -57,6 +57,22 @@ export const isFalseZero = (historyTotal: number, counts: readonly number[]): bo
   historyTotal === 0 && counts.some((count) => count > 0);
 
 /**
+ * Whether page 1 says that it is the whole history, but is full and lacks stars that GitHub counts. Then its
+ * link to page 2 is more likely missing than the stars, and a part must not pass for the whole.
+ */
+export const isCutShort = (
+  page1: { readonly weeks: readonly Week[]; readonly next: number | null; readonly size: number },
+  counts: readonly number[],
+): boolean => {
+  const stars = starsFrom(page1.weeks.flat(), "");
+  return (
+    page1.next === null &&
+    page1.weeks.length >= page1.size &&
+    counts.every((count) => count > stars)
+  );
+};
+
+/**
  * The page to read after this one, or `null` after the last. `invalid`: a link that would leave weeks out or
  * lead in a circle.
  */

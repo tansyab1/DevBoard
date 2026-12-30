@@ -219,6 +219,39 @@ describe("never a false zero", () => {
     },
   );
 
+  test.each([...Object.keys(answers), "202", "only zeros"])(
+    "%s in a repeated check keeps the complete history, and the next day tries again",
+    async (name) => {
+      await world.imported(YOUNG, 121);
+      await world.backfill();
+      const before = await world.progress();
+      expect(before).toMatchObject({ status: "complete", historyTotal: 120, comparedTotal: 121 });
+      await nextDay();
+      if (name === "only zeros") world.setStars({}, 121);
+      else
+        world.control.addFault({
+          match: { kind: "star_history" },
+          effect:
+            name === "202"
+              ? { type: "answer", status: 202 }
+              : answers[name as keyof typeof answers],
+          times: 20,
+        });
+      const message = name === "202" ? "invalid_response" : (codes[name] ?? "github_error");
+      await expect(world.backfill()).rejects.toMatchObject({ message });
+      expect(await world.history()).toEqual(YOUNG);
+      expect(await world.progress()).toEqual(before);
+      expect(world.logged.join("\n")).toContain("a star backfill failed");
+
+      world.control.clearFaults();
+      world.setStars(YOUNG);
+      await nextDay();
+      expect(await waitingJobs()).toBe(1);
+      await world.backfill();
+      expect(await world.progress()).toMatchObject({ historyTotal: 120, comparedTotal: 120 });
+    },
+  );
+
   test("a wrong second page also removes what the first one gave", async () => {
     await world.imported(THREE_PAGES);
     let pages = 0;
@@ -326,6 +359,58 @@ describe("the total check", () => {
     await world.backfill();
     expect(await world.progress()).toMatchObject({ historyTotal: 120, comparedTotal: 120 });
     expect(await world.history()).toEqual(daysOfAges({ 300: 25, 440: 24, 500: 1 }));
+  });
+
+  /** Adds a star while each page behind the first is read, as a busy repository gets them. */
+  const busyBehindPage1 = () =>
+    world.watched({
+      asked: (name, request) => {
+        if (name === HISTORY && "parameters" in request && Number(request.parameters?.page) > 1)
+          world.control.addStars({ repository: world.repositoryOf() });
+      },
+    });
+
+  test("a repeated check of a busy repository counts around page 1, not around all pages", async () => {
+    await world.imported(THREE_PAGES, 121);
+    await world.backfill();
+    expect(await world.progress()).toMatchObject({ historyTotal: 120, comparedTotal: 121 });
+    world.setStars(THREE_PAGES);
+    await nextDay();
+    await world.backfill({ gateway: busyBehindPage1() });
+    expect(world.requests().filter((kind) => kind === "star_count")).toHaveLength(2);
+    expect(await world.progress()).toMatchObject({ historyTotal: 120, comparedTotal: 120 });
+    expect(await world.history()).toEqual(THREE_PAGES);
+  });
+
+  test("a repeated check without two equal counts keeps the days and the totals", async () => {
+    await world.imported(YOUNG, 121);
+    await world.backfill();
+    const before = await world.progress();
+    world.setStars(daysOfAges({ 1: 20, 5: 3, 9: 100 }));
+    await nextDay();
+    const gateway = world.watched({
+      answered: (name, answer) => {
+        if (name === COUNT) world.control.addStars({ repository: world.repositoryOf() });
+        return answer;
+      },
+    });
+    await world.backfill({ gateway });
+    expect(await world.progress()).toEqual(before);
+    expect(await world.history()).toEqual(YOUNG);
+  });
+
+  test("a history that is cut after its first page is not taken for the whole", async () => {
+    await world.imported(THREE_PAGES);
+    // As from a server that has more pages and does not link to them.
+    const gateway = world.watched({
+      answered: (name, answer) =>
+        name === HISTORY ? { ...(answer as object), nextPage: null } : answer,
+    });
+    await expect(world.backfill({ gateway })).rejects.toMatchObject({
+      message: "invalid_response",
+    });
+    expect(await world.history()).toEqual({});
+    expect(await world.progress()).toMatchObject({ status: "failed", nextPage: 1 });
   });
 
   test("a repeated check that gets no answer keeps the history that is there", async () => {
@@ -549,6 +634,23 @@ describe("the app changes meanwhile", () => {
     await expect(world.backfill()).rejects.toMatchObject({ message: "github_error" });
     expect(await world.history()).toEqual({});
     expect(await world.progress()).toMatchObject({ status: "failed" });
+  });
+
+  test("another repository that gets the name during a repeated check changes nothing", async () => {
+    await world.imported(YOUNG, 121);
+    await world.backfill();
+    const before = await world.progress();
+    const { name } = await world.row();
+    const act = () => {
+      world.control.updateRepository({ id: world.repositoryOf(), name: "moved" });
+      const { id } = world.control.putRepository({ name });
+      world.control.setStars({ repository: id, days: daysOfAges({ 3: 121 }) });
+    };
+    // All that is read about stars is then right in itself, and of the other repository.
+    const gateway = world.interruptedAt(HISTORY, act);
+    await expect(world.backfill({ gateway })).rejects.toMatchObject({ message: "github_error" });
+    expect(await world.progress()).toEqual(before);
+    expect(await world.history()).toEqual(YOUNG);
   });
 
   test("two jobs for one app at the same time give the result of one", async () => {

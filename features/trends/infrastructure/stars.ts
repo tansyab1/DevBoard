@@ -17,6 +17,7 @@ import {
 import {
   coversDay,
   daysOf,
+  isCutShort,
   isFalseZero,
   needsBackfill,
   nextPageAfter,
@@ -196,41 +197,49 @@ export async function backfillPage(
   return { isStored, isLast: next === null };
 }
 
-/** The weeks from page 1 on: until they reach the first snapshot, or all of them. */
-async function readWeeks(
+/** Page 1 of the history between two counts of GitHub, which agree unless a star came or went. */
+async function readBetweenCounts(context: EnrichContext, work: StarWork) {
+  for (let times = 1; ; times += 1) {
+    const before = await readCount(context, work);
+    const page = await readPage(context, work, 1);
+    const after = await readCount(context, work);
+    if (before === after || times === MOST_COUNTS)
+      return { page, counts: [before, after] as const };
+  }
+}
+
+/** This page of the history and all after it. */
+async function readFrom(
   context: EnrichContext,
   work: StarWork,
-): Promise<{ readonly weeks: readonly Week[]; readonly isWhole: boolean }> {
-  let { weeks, next } = await readPage(context, work, 1);
-  const isEnough = next === null || coversDay(weeks, work.firstSnapshot);
-  if (isEnough && !work.isComplete) return { weeks, isWhole: false };
-  while (next !== null) {
-    const page = await readPage(context, work, next);
-    weeks = [...weeks, ...page.weeks];
+  first: number,
+): Promise<readonly Week[]> {
+  const weeks: Week[] = [];
+  for (let next: number | null = first; next !== null;) {
+    const page: HistoryPage = await readPage(context, work, next);
+    weeks.push(...page.weeks);
     ({ next } = page);
   }
-  return { weeks, isWhole: true };
+  return weeks;
 }
 
 /**
  * Compares the history with the count of GitHub, both read at the same moment, and completes the backfill
  * (ADR-0005, "Total check"). A repeated check reads the whole history and stores it anew, so that the days are
  * those that the total is about. `false` as in `store()`.
+ *
+ * New stars are on page 1, so only that one is read between the counts. The others can take minutes. They come
+ * after it: a week that begins meanwhile then puts another week on two pages, and none on no page.
  */
 export async function completeBackfill(context: EnrichContext, work: StarWork): Promise<boolean> {
-  let counts: readonly [before: number, after: number];
-  let read: Awaited<ReturnType<typeof readWeeks>>;
-  let times = 0;
-  do {
-    const before = await readCount(context, work);
-    read = await readWeeks(context, work);
-    counts = [before, await readCount(context, work)];
-    times += 1;
-  } while (counts[0] !== counts[1] && times < MOST_COUNTS);
+  const { page, counts } = await readBetweenCounts(context, work);
+  if (isCutShort({ ...page, size: PAGE_SIZE }, counts)) throw new GatewayError("invalid_response");
+  const isOnPage1 = page.next === null || coversDay(page.weeks, work.firstSnapshot);
+  const isWhole = work.isComplete || !isOnPage1;
+  const older = isWhole && page.next !== null ? await readFrom(context, work, page.next) : [];
   await requireSame(context, work);
 
-  const { weeks, isWhole } = read;
-  const days = daysOf(weeks);
+  const days = daysOf([...older, ...page.weeks]);
   const [before, comparedTotal] = counts;
   // In the transaction, because a purge meanwhile would look like a history without stars.
   return store(context, work, async (transaction) => {
@@ -262,15 +271,16 @@ async function storedStars(transaction: LockedTransaction, work: EnrichTarget): 
 }
 
 /**
- * The daily full pass tries again (R-025). A wrong answer makes all of it doubtful, so nothing is kept. If
- * GitHub only did not answer, the pages stay, and so does a history that is complete.
+ * The daily full pass tries again (R-025). A wrong answer makes the pages before it doubtful, so none is kept.
+ * If GitHub only did not answer, they stay. A complete history stays in both cases, with its totals: it was
+ * right when it was compared, and only a better one takes its place.
  */
 export async function failBackfill(
   context: EnrichContext,
   work: StarWork,
   { errorCode, isWrong }: { readonly errorCode: JobErrorCode; readonly isWrong: boolean },
 ): Promise<void> {
-  if (work.isComplete && !isWrong) return;
+  if (work.isComplete) return;
   await store(context, work, async (transaction) => {
     if (isWrong) await deleteAll(transaction, work);
     const start = { nextPage: 1, historyTotal: null, comparedTotal: null, comparedAt: null };

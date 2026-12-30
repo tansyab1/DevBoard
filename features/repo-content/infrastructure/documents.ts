@@ -54,6 +54,11 @@ export interface PreparedDocuments {
   readonly notes?: readonly (Rendered & { readonly releaseId: number; readonly source: string })[];
   /** The HTML of every file was made anew, although its SHA and its version are the same. */
   readonly isMoved?: boolean;
+  /**
+   * Parses the files that have to wait for new notes, if there is time left. The caller calls it when the store has
+   * parsed these. Until then, such a file is stored as one that nobody has parsed yet.
+   */
+  readonly finish?: () => Promise<PreparedDocuments>;
 }
 
 export interface PrepareOptions extends RepositoryOptions {
@@ -146,12 +151,15 @@ export async function prepareDocuments(
   options: PrepareOptions,
 ): Promise<PreparedDocuments> {
   const { appId, branch } = options;
-  const files = branch
+  const { finishFiles, ...files } = branch
     ? await prepareFiles(db, gateway, options, branch)
-    : { documents: [], remade: await remakeStoredFiles(db, options) };
+    : { documents: [], remade: await remakeStoredFiles(db, options), finishFiles: undefined };
   // The files come first, because more of the app page depends on them.
   const notes = options.hasNewReleases ? [] : await renderStoredNotes(db, options);
-  return { appId, ...files, notes, isMoved: options.isMoved ?? false };
+  const prepared = { appId, ...files, notes, isMoved: options.isMoved ?? false };
+  if (!finishFiles) return prepared;
+  const finish = async () => ({ ...prepared, documents: await finishFiles() });
+  return options.hasNewReleases ? { ...prepared, finish } : finish();
 }
 
 async function prepareFiles(
@@ -159,7 +167,12 @@ async function prepareFiles(
   gateway: GithubGateway,
   options: PrepareOptions,
   { files, lastCommit }: NonNullable<PrepareOptions["branch"]>,
-): Promise<Pick<PreparedDocuments, "documents" | "gone">> {
+): Promise<
+  Pick<PreparedDocuments, "documents" | "gone"> & {
+    /** The same files, with those parsed that have to wait for notes. */
+    readonly finishFiles?: () => Promise<readonly StoredFile[]>;
+  }
+> {
   const rows = await db.select().from(repoDocuments).where(eq(repoDocuments.appId, options.appId));
   const stored = new Map(rows.map((row) => [row.path, row]));
   const ref = lastCommit?.sha ?? DEFAULT_BRANCH;
@@ -180,14 +193,30 @@ async function prepareFiles(
   // One after the other, because each Markdown file is rendered in a process of its own.
   const storedOf = ({ path }: OpenFile) => (isMarkdown(path) ? stored.get(path) : undefined);
   const inOrder = inTurn(texts, storedOf, ({ known }) => !!known?.warningCode);
-  for (const one of inOrder) {
-    const { path, file, known, text } = one;
-    const mustWait = notesWait && isMarkdown(path) && !wasLeft(storedOf(one));
-    const processed = mustWait ? null : await processText(text, options, { path, ref });
+  const toFile = (
+    { path, file, known, text }: (typeof texts)[number],
+    processed: Processed | null,
+  ): StoredFile => {
     const made = processed ?? leftOver(text, options.isMoved ? undefined : known);
-    documents.push({ ...made, path, blobSha: file.sha, byteSize: file.byteSize });
-  }
-  return { documents, gone: KNOWN_PATHS.filter((path) => files[path] === null) };
+    return { ...made, path, blobSha: file.sha, byteSize: file.byteSize };
+  };
+  const process = async (some: typeof inOrder) => {
+    const made: StoredFile[] = [];
+    for (const one of some) {
+      made.push(toFile(one, await processText(one.text, options, { path: one.path, ref })));
+    }
+    return made;
+  };
+  const mustWait = (one: OpenFile) => notesWait && isMarkdown(one.path) && !wasLeft(storedOf(one));
+  const later = inOrder.filter(mustWait);
+  documents.push(...(await process(inOrder.filter((one) => !mustWait(one)))));
+  return {
+    documents: [...documents, ...later.map((one) => toFile(one, null))],
+    gone: KNOWN_PATHS.filter((path) => files[path] === null),
+    ...(later.length > 0 && {
+      finishFiles: async () => [...documents, ...(await process(later))],
+    }),
+  };
 }
 
 /** A file whose text is not processed yet. */

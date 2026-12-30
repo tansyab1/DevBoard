@@ -103,6 +103,7 @@ interface Result {
 type StoreJob = Pick<SyncJob, "signal" | "write"> & {
   readonly budget: ParseBudget;
   readonly isFullPass?: boolean;
+  readonly afterNotes?: () => Promise<void>;
 };
 /** Are functions of `infrastructure/store.ts`. */
 interface SyncStore<S extends Start> {
@@ -403,7 +404,8 @@ function endOfDiscarded(reason: string): Ending {
   if (reason === "name_taken") return NAME_TAKEN;
   // The later sync has stored newer data, so the runs of this one have what they asked for.
   if (reason === "newer_sync") return { item: { kind: "succeeded" } };
-  // Deleted, purged or hidden. The items of such an app are no work any more.
+  // Deleted, purged or hidden: the items of such an app are no work any more. Or the reconcile has stored another
+  // name: then the items wait, and the app is still due.
   return INTERRUPTED;
 }
 
@@ -494,7 +496,7 @@ async function readAndStore<S extends Start>(
   const { result, documents } = await read({ database, gateway, store }, start, plan);
   const { repository } = result;
   // Also after a sync without a change, because the pipeline can have a new version (NR-010).
-  const prepared = await prepareDocuments(database, gateway, {
+  let prepared = await prepareDocuments(database, gateway, {
     ...documents,
     budget: job.budget,
     hasNewReleases: result.releases.isChanged,
@@ -516,6 +518,9 @@ async function readAndStore<S extends Start>(
   const stored = await store.storeSync(database, start, result, alongside, {
     ...job,
     isFullPass,
+    afterNotes: async () => {
+      prepared = (await prepared.finish?.()) ?? prepared;
+    },
   });
   return stored.outcome === "stored"
     ? { item: { kind: "succeeded" }, isStored: true }

@@ -1,6 +1,5 @@
 import "server-only";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { dropMovedHtml } from "@/features/repo-content/application";
 import type { Database } from "@/platform/db";
 import { writeWithLock, type LockedTransaction } from "@/platform/db/instance-lock";
 import {
@@ -162,12 +161,12 @@ export async function storeSync(
   job: StoreJob = NO_JOB,
 ): Promise<StoreOutcome> {
   const notes = await renderReleases(db, start, result, job);
+  await job.afterNotes?.();
   const lock = { lock: "key share", generation: start.dataGeneration } as const;
   try {
     const written = await job.write(db, lock, async (transaction): Promise<StoreOutcome> => {
       const reason = await lockApp(transaction, start, "lastSyncedAt");
       if (reason) return { outcome: "discarded", reason };
-      const isMovedMeanwhile = await hasNewPlace(transaction, start, result);
       await storeApp(transaction, start, result);
       await storeItems(transaction, start.appId, result.issues);
       if (result.milestones?.isChanged) {
@@ -176,7 +175,6 @@ export async function storeSync(
       if (notes) await replaceReleases(transaction, start.appId, notes);
       await storeValidators(transaction, start.appId, result);
       await alongside(transaction);
-      if (isMovedMeanwhile) await dropMovedHtml(transaction, [start.appId]);
       return { outcome: "stored" };
     });
     return written.outcome === "written"
@@ -219,23 +217,6 @@ export async function lockApp(
     app.time !== null &&
     (written === "lastAttemptAt" ? app.time >= start.startedAt : app.time > start.startedAt);
   return isStoredSince && isNewer ? "newer_sync" : null;
-}
-
-/**
- * Whether `installation-reconcile` has stored another owner or name since the start, and not the one that this sync
- * has read. Then the links of this sync are old, and no later sync could tell.
- */
-async function hasNewPlace(
-  transaction: Transaction,
-  start: SyncStart,
-  { repository }: SyncResult,
-): Promise<boolean> {
-  const [now] = await transaction
-    .select({ owner: apps.ownerLogin, name: apps.name })
-    .from(apps)
-    .where(eq(apps.id, start.appId));
-  const read = repository.isChanged ? repository.data : start.repository;
-  return now !== undefined && hasMoved(start.repository, now) && hasMoved(read, now);
 }
 
 async function storeApp(
@@ -399,6 +380,8 @@ type StoreJob = Pick<JobContext, "signal" | "write"> & {
   readonly budget?: ParseBudget;
   /** Tries notes again whose parse failed. */
   readonly isFullPass?: boolean;
+  /** Parses what had to wait for the notes, before the transaction. */
+  readonly afterNotes?: () => Promise<void>;
 };
 
 /** The newest releases with their HTML, or `null` if they did not change. */

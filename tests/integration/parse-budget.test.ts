@@ -1,4 +1,4 @@
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { rateLimitState, releases, repoDocuments } from "@/platform/db/schema";
 import type { SanitisedHtml } from "@/lib/sanitised-html";
@@ -329,11 +329,7 @@ describe("texts that all change before every sync, on a loaded machine", () => {
 
   test("each file and each note has its turn, although there is time for five of them", async () => {
     slowMs = 12_000;
-    // The order of the lot is the same in every run of this test.
-    let seed = 1;
-    vi.spyOn(Math, "random").mockImplementation(
-      () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647,
-    );
+    useLot();
     const tried = new Set<string | undefined>();
     for (let round = 0; round < 16; round += 1) {
       // So many full passes in one minute are more than GitHub allows.
@@ -421,6 +417,74 @@ test("the new try of a full pass comes after the texts without a result, and kee
 
   // The next one goes on with the notes, although it is a full pass too.
   for (const source of await sync(0, FULL)) expect(source).toMatch(/^slow note/);
+});
+
+/** The order of the lot is the same in every run of a test. */
+function useLot() {
+  let seed = 1;
+  vi.spyOn(Math, "random").mockImplementation(
+    () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647,
+  );
+}
+
+test("each note that failed has another try, although no full pass has time for all of them", async () => {
+  push(
+    (path) => `slow ${path}`,
+    (index) => `slow note-${index}`,
+  );
+  await sync();
+  await sync();
+  useLot();
+  const tried = new Set<string>();
+  for (let round = 0; round < 8; round += 1) {
+    await world.owner.update(rateLimitState).set({ used: 0, refilledAt: ago(HOUR) });
+    for (const source of await sync(0, FULL)) tried.add(source);
+  }
+  const all = Array.from({ length: NOTES }, (_, index) => `slow note-${index}`);
+  expect(all.filter((note) => !tried.has(note))).toEqual([]);
+});
+
+describe("changed files, when an earlier sync has left notes", () => {
+  beforeEach(async () => {
+    push(
+      (path) => `old ${path}`,
+      (index) => `note ${index}`,
+    );
+    await sync();
+    await world.owner
+      .update(releases)
+      .set({ notesHtml: null, rendererVersion: null, warningCode: null });
+    push((path) => `new ${path}`, null);
+  });
+
+  test.each([
+    ["the list of releases is the same", {}],
+    ["it is read anew", FULL],
+  ])("come after the notes in the same sync, if there is time, when %s", async (_name, due) => {
+    // This file was left too, so it does not wait.
+    const [first = ""] = FILES;
+    await world.owner.update(repoDocuments).set(NOT_PARSED).where(eq(repoDocuments.path, first));
+    const [left, ...sources] = await sync(0, due);
+    expect(left).toBe(`new ${first}`);
+    expect(sources.slice(0, NOTES).every((source) => source.startsWith("note"))).toBe(true);
+    const others = FILES.slice(1).map((path) => `new ${path}`);
+    expect(sources.slice(NOTES).toSorted()).toEqual(others.toSorted());
+    for (const { path, html } of await documentsNow()) expect(html).toBe(`<p>new ${path}</p>`);
+    for (const { html } of await notesNow()) expect(html).toMatch(/^<p>note/);
+  });
+
+  test("wait for the next sync, if the notes have taken the time", async () => {
+    parse.mockImplementation(() => {
+      now += 12_000;
+      return Promise.resolve({ ok: true, html: "<p>made</p>" as SanitisedHtml });
+    });
+    const sources = await sync(0, FULL);
+    expect(sources).toHaveLength(5);
+    expect(sources.every((source) => source.startsWith("note"))).toBe(true);
+    for (const { path, ...file } of await documentsNow()) {
+      expect(file).toEqual({ source: `new ${path}`, ...NOT_PARSED });
+    }
+  });
 });
 
 describe("after a rename", () => {

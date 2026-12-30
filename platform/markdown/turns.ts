@@ -12,8 +12,8 @@ export const wasLeft = (stored: Stored | undefined): boolean =>
 
 /**
  * The order in which a sync parses the texts of an app: those that were left, then new ones, then those that get
- * another try. Among those that were left, the lot decides. In any fixed order, the last ones would never have
- * their turn in an app whose texts all change before every sync.
+ * another try. Among those that were left, and among the last ones, the lot decides. In any fixed order, some would
+ * never have their turn if there is not enough time for all, and all of them come again and again.
  */
 export function inTurn<Text>(
   texts: readonly Text[],
@@ -23,7 +23,7 @@ export function inTurn<Text>(
   const rankOf = (text: Text) => (wasLeft(storedOf(text)) ? 0 : isRetry(text) ? 2 : 1);
   return texts
     .map((text) => ({ text, rank: rankOf(text), lot: Math.random() }))
-    .toSorted((one, other) => one.rank - other.rank || (one.rank === 0 ? one.lot - other.lot : 0))
+    .toSorted((one, other) => one.rank - other.rank || (one.rank === 1 ? 0 : one.lot - other.lot))
     .map(({ text }) => text);
 }
 

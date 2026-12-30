@@ -1,5 +1,6 @@
 import { focusManager, onlineManager } from "@tanstack/react-query";
-import { act, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { callApi } from "@/platform/http/client";
 import {
@@ -7,6 +8,7 @@ import {
   askedFor,
   BOARD,
   CLI,
+  inboxPage,
   itemsOf,
   openAddress,
   pageOf,
@@ -344,6 +346,27 @@ describe('the focus of "Load more"', () => {
   });
 });
 
+it("a row that had the focus before the page could answer gives it to the next one too", async () => {
+  const start = startOf(pageOf(itemsOf(3)));
+  // React reads a promise like this at once.
+  const loaded = Object.assign(Promise.resolve(start), { status: "fulfilled", value: start });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const page = inboxPage(loaded);
+  container.innerHTML = renderToString(page);
+  title(2).focus();
+  await act(async () => {
+    render(page, { container, hydrate: true });
+    await loaded;
+  });
+  expect(title(2)).toHaveFocus();
+
+  answer(() => pageOf(itemsOf(3).filter(({ number }) => number !== 2)));
+  await nextMinute();
+  expect(shown()).toHaveLength(2);
+  expect(title(3)).toHaveFocus();
+});
+
 describe('the message of a failed "Load more"', () => {
   const start = () => startOf(pageOf(itemsOf(3), { total: 5, nextCursor: "next" }));
   const failOnce = async () => {
@@ -363,6 +386,18 @@ describe('the message of a failed "Load more"', () => {
     answer(() => pageOf(itemsOf(3), { total: 5, nextCursor: "next" }));
     await nextMinute();
     expect(screen.getByRole("alert")).toBe(alert);
+  });
+
+  it("does not show above the list too while the list reloads, only if that fails", async () => {
+    await failOnce();
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.mocked(callApi).mockReturnValue(promise);
+    await nextMinute();
+    // The request is on its way now.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    reject(new Error("down"));
+    await pass(1);
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
   });
 
   it("goes when 'Load more' tries again, and comes back if that fails", async () => {

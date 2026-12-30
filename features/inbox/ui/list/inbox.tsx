@@ -84,8 +84,11 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
   const isRetrying = retried === filters;
   // Without a list, the query forgets its failure as soon as it tries again.
   const isMissing = !items && list.errorUpdateCount > 0;
-  // `Items` says itself that a further page could not load.
-  const hasFailed = (isError && !isFetchNextPageError) || isMissing || isRetrying;
+  // `Items` says itself that a further page could not load. The query keeps that error while the list reloads,
+  // but no longer says what it was for.
+  const [pageError, setPageError] = useState<Error | null>(null);
+  const isOfPage = isFetchNextPageError || list.error === pageError;
+  const hasFailed = (isError && !isOfPage) || isMissing || isRetrying;
   const waiting = useShownCount(filters, list.total);
 
   const isEmpty = items?.length === 0;
@@ -100,6 +103,11 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
     setRetried(filters);
     await list.refetch();
     setRetried((now) => (now === filters ? undefined : now));
+  };
+  const loadMore = async () => {
+    const { error, isFetchNextPageError: isLost } = await list.fetchNextPage();
+    if (isLost) setPageError(error);
+    return !isLost;
   };
   const isCaughtUp = isEmpty && isPlain && isSynced && !hasFailed;
   const text = isCaughtUp ? t("empty.heading") : count !== undefined && t("itemCount", { count });
@@ -123,7 +131,7 @@ function List({ initial, filters, freshness, onCount, onClear, ...parts }: ListP
             hasMore={hasNextPage}
             isLoadingMore={isFetchingNextPage}
             hasMoreFailed={isFetchNextPageError}
-            onMore={async () => !(await list.fetchNextPage()).isFetchNextPageError}
+            onMore={loadMore}
             {...parts}
           />
         )}

@@ -200,7 +200,7 @@ function ItemTitle({ item: { title, number, url } }: { item: CommunityItem }) {
       className={`${className} underline-offset-4 hover:underline`}
     >
       {text}{" "}
-      <span className="whitespace-nowrap">
+      <span className="inline-block whitespace-nowrap">
         {mark} <span className="sr-only">{t("opensGithub")}</span>
         <ExternalLinkIcon aria-hidden="true" className="inline size-3 text-muted-foreground" />
       </span>
@@ -244,7 +244,7 @@ function Contributors({ people }: { people: readonly TopContributor[] }) {
               <Picture person={person} size={CONTRIBUTOR_SIZE} />
               <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
                 <bdi className="min-w-0 font-medium wrap-anywhere">{person.login}</bdi>{" "}
-                <span className="text-sm text-muted-foreground tabular-nums">
+                <span className="min-w-0 text-sm wrap-anywhere text-muted-foreground tabular-nums">
                   {t("contributions", { count: person.contributions })}
                 </span>
               </span>

@@ -183,6 +183,47 @@ for (const [width, height] of [
     expect((await again.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   });
 
+test("a second tap that the page handles late does not confirm", async ({ page, stack }) => {
+  test.skip(
+    page.context().browser()?.browserType().name() !== "chromium",
+    "Only Chromium takes the time of a press.",
+  );
+  await open(page, stack, 2, 1);
+  let count = 0;
+  await page.route("**/purge", (route) => {
+    count += 1;
+    return route.abort();
+  });
+  await button(page, "Purge data for octo-labs/app-1…").click();
+  const openedAt = Date.now();
+  const confirm = page.getByRole("alertdialog").getByRole("button", { name: "Purge data" });
+  await expect(confirm).toBeVisible();
+  const box = await confirm.boundingBox();
+  if (!box) throw new Error("It is not on the page");
+  const delay = page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const report = (event: Event) => resolve(performance.now() - event.timeStamp);
+        addEventListener("click", report, { capture: true, once: true });
+      }),
+  );
+  // Longer than the pause of the button.
+  await page.waitForTimeout(1_000);
+  const cdp = await page.context().newCDPSession(page);
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  for (const type of ["mousePressed", "mouseReleased"] as const)
+    await cdp.send("Input.dispatchMouseEvent", {
+      ...{ type, x, y, button: "left", clickCount: 1 },
+      timestamp: (openedAt + 100) / 1_000,
+    });
+  expect(await delay).toBeGreaterThan(500);
+  await page.waitForTimeout(300);
+  expect(count).toBe(0);
+
+  await confirm.click();
+  await expect.poll(() => count).toBeGreaterThan(0);
+});
+
 test("200 apps: search, 20 on a page", async ({ page, stack }) => {
   test.slow();
   await open(page, stack, 200, 0);

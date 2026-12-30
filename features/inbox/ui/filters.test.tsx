@@ -103,6 +103,15 @@ describe("the controls", () => {
     },
   );
 
+  it("the best match comes first", async () => {
+    const other = { ...CLI, id: BOARD.id, name: "a-clear-licence" };
+    await show({ ...startOf(), apps: [other, CLI] });
+    await userEvent.click(toolbar().getByRole("button", { name: "App All apps" }));
+    await userEvent.type(await screen.findByRole("combobox", { name: "Find an app" }), "cli");
+    const names = screen.getAllByRole("option").map((option) => option.textContent);
+    expect(names).toEqual([expect.stringMatching(/^cli-tool/), expect.stringMatching(/^a-clear/)]);
+  });
+
   it("marks the chosen app, and takes it back with 'All apps'", async () => {
     openAddress(`?app=${CLI.id}`);
     answer(() => pageOf());

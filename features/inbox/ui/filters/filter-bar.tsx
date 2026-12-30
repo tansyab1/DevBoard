@@ -99,14 +99,19 @@ function FilterSheet({ count, ...controls }: FilterControlsProps & { count: numb
   return (
     <Sheet open={isOpen} onOpenChange={setIsOpen}>
       <SheetTrigger asChild>
-        <Button
-          variant="outline"
-          aria-label={applied > 0 ? t("openWithCount", { count: applied }) : undefined}
-          className="h-(--density-control-lg) md:hidden"
-        >
+        <Button variant="outline" className="h-(--density-control-lg) md:hidden">
           <SlidersHorizontalIcon aria-hidden="true" />
-          {t("open")}
-          {applied > 0 && <Badge className="rounded-full tabular-nums">{applied}</Badge>}
+          {applied === 0 ? (
+            t("open")
+          ) : (
+            <>
+              <span className="sr-only">{t("openWithCount", { count: applied })}</span>
+              <span aria-hidden="true" className="contents">
+                {t("open")}
+                <Badge className="rounded-full tabular-nums">{applied}</Badge>
+              </span>
+            </>
+          )}
         </Button>
       </SheetTrigger>
       <SheetContent side="bottom" closeLabel={common("close")}>

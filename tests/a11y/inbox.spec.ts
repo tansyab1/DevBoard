@@ -51,8 +51,15 @@ for (const width of [320, 1440]) {
       await page.getByRole("button", { name: "Load more" }).click();
       await expect(page.getByRole("link", { name: `Item ${first} that` })).toBeFocused();
     }
+    // Only the content, as in the test of the overview. The account menu stays, where a round ends.
+    await page.evaluate(() => {
+      for (const element of document.querySelectorAll<HTMLElement>("a, button"))
+        if (!element.closest("main") && !element.textContent.startsWith("Account menu"))
+          element.tabIndex = -1;
+    });
     const { forward, backward } = await expectFocusNeverCovered(page);
-    // The title and the button of each item.
-    expect(Math.min(forward, backward)).toBeGreaterThan(220);
+    // The title and the button of each item, and the menu.
+    expect(forward).toBeGreaterThan(220);
+    expect(backward).toBe(forward);
   });
 }

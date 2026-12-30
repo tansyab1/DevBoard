@@ -15,16 +15,18 @@ export function Select(props: SelectProps) {
 const selectTriggerVariants = cva(
   [
     // The text size of `Input`, which often stands beside it.
-    "inline-flex w-fit max-w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-base text-foreground md:text-sm",
+    "inline-flex w-fit max-w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-0.5 text-base text-foreground md:text-sm",
     "transition-[border-color] duration-(--motion-duration-instant) ease-standard",
     "not-disabled:not-aria-disabled:not-aria-invalid:hover:border-muted-foreground",
     "data-placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive",
-    // One line. The open list shows a long text in full.
-    "[&>[data-slot=select-value]]:min-w-0 [&>[data-slot=select-value]]:truncate",
+    // Large text on a phone needs the room for its words. With normal text the first value counts.
+    "max-md:gap-[min(--spacing(2),3.2%)] max-md:px-[min(--spacing(3),5%)]",
+    // A text that is too long for one line wraps, and the control grows.
+    "[&>[data-slot=select-value]]:min-w-0 [&>[data-slot=select-value]]:text-start [&>[data-slot=select-value]]:wrap-break-word",
   ],
   {
     variants: {
-      size: { sm: "h-(--density-control-sm)", default: "h-(--density-control-md)" },
+      size: { sm: "min-h-(--density-control-sm)", default: "min-h-(--density-control-md)" },
     },
     defaultVariants: { size: "default" },
   },

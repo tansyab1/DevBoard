@@ -17,7 +17,7 @@ export function ChoiceMenu<Value extends string>({
   return (
     // The list has no other values.
     <Select value={value} onValueChange={(next) => onChoose(next as Value)}>
-      <SelectTrigger id={id} className="w-full max-md:h-(--density-control-lg) md:w-40">
+      <SelectTrigger id={id} className="w-full max-md:min-h-(--density-control-lg) md:w-40">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

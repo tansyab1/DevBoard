@@ -51,15 +51,44 @@ export interface GetAppParts {
 const NAME = /^[\w.-]{1,100}$/;
 const ADDRESSES = { npm: "https://www.npmjs.com/package/", pypi: "https://pypi.org/project/" };
 
+export interface AppAddress {
+  readonly owner: string;
+  readonly name: string;
+}
+
+const isName = ({ owner, name }: AppAddress) => NAME.test(owner) && NAME.test(name);
+/** The unique index `apps_full_name`. */
+const isAt = ({ owner, name }: AppAddress) =>
+  and(
+    eq(sql`lower(${apps.ownerLogin})`, sql`lower(${owner})`),
+    eq(sql`lower(${apps.name})`, sql`lower(${name})`),
+  );
+
+/** What a tab needs to know of its app. */
+export type TabApp = Pick<App, "id" | "owner" | "name">;
+
+/** The visible app at an address for a tab, without what only the header shows. */
+export async function findVisibleApp(
+  address: AppAddress,
+  db: GetAppParts["db"],
+): Promise<TabApp | null> {
+  if (!isName(address)) return null;
+  const [found] = await db
+    .select({ id: apps.id, owner: apps.ownerLogin, name: apps.name })
+    .from(apps)
+    .where(and(isAt(address), eq(apps.visibility, "visible")));
+  return found ?? null;
+}
+
 /**
  * The app at `/apps/{owner}/{repo}`. Upper and lower case do not matter, as on GitHub. The number of queries
  * never depends on the data.
  */
 export async function getApp(
-  address: { readonly owner: string; readonly name: string },
+  address: AppAddress,
   { db, readListedApp }: GetAppParts,
 ): Promise<FoundApp> {
-  if (!NAME.test(address.owner) || !NAME.test(address.name)) return { state: "unknown" };
+  if (!isName(address)) return { state: "unknown" };
   const [found] = await db
     .select({
       ...{ id: apps.id, owner: apps.ownerLogin, name: apps.name, visibility: apps.visibility },
@@ -67,13 +96,7 @@ export async function getApp(
       lastErrorCode: apps.lastErrorCode,
     })
     .from(apps)
-    // The unique index `apps_full_name`.
-    .where(
-      and(
-        eq(sql`lower(${apps.ownerLogin})`, sql`lower(${address.owner})`),
-        eq(sql`lower(${apps.name})`, sql`lower(${address.name})`),
-      ),
-    );
+    .where(isAt(address));
   if (!found) return { state: "unknown" };
   const { id, owner, name, visibility, stars, forks, licence, lastErrorCode } = found;
   if (visibility === "hidden") return { state: "hidden", id, owner, name };

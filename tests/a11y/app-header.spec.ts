@@ -70,8 +70,8 @@ test("the header of S3: the bars never cover the focus, also with the longest te
     });
 
     const stops = await expectFocusNeverCovered(page);
-    // The help, the menu and three links.
-    expect(stops.forward).toBe(5);
+    // The help, the menu, three links, the open tab and its panel.
+    expect(stops.forward).toBe(7);
     expect(stops.backward).toBe(stops.forward);
   }
 });

@@ -28,7 +28,7 @@ export function changed(list: AppList, { app, visibility, before }: VisibilityCh
 type VisibilityAnswer = { readonly meta: { readonly serverTime: string } };
 type VisibilityMutation = Mutation<VisibilityAnswer, Error, VisibilityChange>;
 
-/** The oldest first. React Query drops each one a few minutes after its end. */
+/** The oldest first, since the browser has opened DevBoard. */
 const visibilityMutations = (client: QueryClient) =>
   client.getMutationCache().findAll({ mutationKey: VISIBILITY }) as unknown as VisibilityMutation[];
 
